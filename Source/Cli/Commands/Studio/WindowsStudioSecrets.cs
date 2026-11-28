@@ -9,15 +9,21 @@ namespace Cratis.Cli.Commands.Studio;
 
 /// <summary>Stores a complete serialized Studio refresh grant in one Windows generic credential.</summary>
 /// <param name="api">The native credential API.</param>
-internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api) : IDirectSecretStore
+/// <param name="prefix">The credential target prefix; defaults to the one Studio grants use.</param>
+internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api, string prefix = WindowsStudioSecrets.GrantPrefix) : IDirectSecretStore
 {
+    /// <summary>The target prefix Studio grants use.</summary>
+    internal const string GrantPrefix = "Cratis.Studio.";
+
+    /// <summary>The target prefix the builder token has always used, kept so stored entries are not orphaned.</summary>
+    internal const string BuilderPrefix = "Cratis.Direct.";
+
     const int MaximumBlobBytes = 2560;
-    const string Prefix = "Cratis.Studio.";
 
     public Task<string?> Read(string key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(api.Read(Prefix + key));
+        return Task.FromResult(api.Read(prefix + key));
     }
 
     public Task Write(string key, string value, CancellationToken cancellationToken)
@@ -31,7 +37,7 @@ internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api) : IDirectS
         var bytes = Encoding.UTF8.GetBytes(value);
         try
         {
-            api.Write(Prefix + key, bytes);
+            api.Write(prefix + key, bytes);
         }
         catch (DirectAuthError)
         {
@@ -48,7 +54,7 @@ internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api) : IDirectS
     public Task Delete(string key, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        api.Delete(Prefix + key);
+        api.Delete(prefix + key);
         return Task.CompletedTask;
     }
 }
