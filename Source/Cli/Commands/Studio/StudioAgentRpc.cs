@@ -12,6 +12,11 @@ internal sealed class StudioAgentRpc(StudioMcpClient client, StudioAgentAdmissio
 {
     internal async Task<JsonObject?> Dispatch(JsonObject message, CancellationToken cancellationToken)
     {
+        if (message["method"]?.ToString() == "notifications/cancelled")
+        {
+            await client.NotifyCancellation(message, cancellationToken);
+            return null;
+        }
         var permit = admission.Admit(message);
         JsonObject response = new() { ["jsonrpc"] = "2.0", ["id"] = message["id"]?.DeepClone() };
         try
@@ -23,7 +28,7 @@ internal sealed class StudioAgentRpc(StudioMcpClient client, StudioAgentAdmissio
         {
             response["error"] = Error(-32001, refused.Message);
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception)
         {
             response["error"] = Error(-32000, "Studio tool unavailable or not permitted for this prompt.");
         }

@@ -1,18 +1,15 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Cratis.Cli.Commands.Direct;
 
 namespace Cratis.Cli.Commands.Studio;
 
-/// <summary>Multiplexes one agent connection, cancelling only the request named by the agent.</summary>
+/// <summary>Multiplexes one agent connection without coupling request or notification lifetimes.</summary>
 /// <param name="dispatch">The host's admission-checked RPC dispatcher.</param>
 internal sealed class StudioPipeExchange(Func<JsonObject, CancellationToken, Task<JsonObject?>> dispatch)
 {
-    readonly ConcurrentDictionary<string, DirectMcpRequest> _requests = new(StringComparer.Ordinal);
-
     internal async Task Run(TextReader input, TextWriter output, CancellationToken cancellationToken)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -34,7 +31,6 @@ internal sealed class StudioPipeExchange(Func<JsonObject, CancellationToken, Tas
                     await finished;
                 }
                 if (JsonNode.Parse(line) is not JsonObject rpc) break;
-                if (await Cancel(rpc)) continue;
                 if (pending.Count >= 128) throw new IOException("Studio agent exceeded its in-flight request limit.");
                 pending.Add(Forward(rpc, output, writes, lifetime.Token));
             }
@@ -46,39 +42,18 @@ internal sealed class StudioPipeExchange(Func<JsonObject, CancellationToken, Tas
         }
     }
 
-    async Task<bool> Cancel(JsonObject rpc)
-    {
-        if (rpc["method"]?.ToString() != "notifications/cancelled") return false;
-        var key = (rpc["params"] as JsonObject)?["requestId"]?.ToJsonString();
-        if (key is not null && _requests.TryGetValue(key, out var request)) await request.Cancel();
-        return true;
-    }
-
     async Task Forward(JsonObject rpc, TextWriter output, SemaphoreSlim writes, CancellationToken cancellationToken)
     {
-        using var call = new DirectMcpRequest(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
-        var key = rpc["id"]?.ToJsonString();
-        if (key is not null && !_requests.TryAdd(key, call)) throw new IOException("Duplicate agent request id.");
+        var answer = await dispatch(rpc, cancellationToken);
+        if (answer is null) return;
+        await writes.WaitAsync(cancellationToken);
         try
         {
-            var answer = await dispatch(rpc, call.Token);
-            if (answer is null) return;
-            await writes.WaitAsync(call.Token);
-            try
-            {
-                await output.WriteLineAsync(answer.ToJsonString().AsMemory(), call.Token);
-            }
-            finally
-            {
-                writes.Release();
-            }
-        }
-        catch (OperationCanceledException) when (call.Token.IsCancellationRequested)
-        {
+            await output.WriteLineAsync(answer.ToJsonString().AsMemory(), cancellationToken);
         }
         finally
         {
-            if (key is not null) _requests.TryRemove(key, out _);
+            writes.Release();
         }
     }
 }

@@ -97,52 +97,6 @@ public class when_forwarding_a_prompt
         }
     }
 
-    [Fact]
-    public async Task should_process_another_request_and_cancel_the_matching_inflight_call()
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var token = timeout.Token;
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var pipe = new StudioAgentPipe(async (request, ct) =>
-        {
-            if (request["id"]!.ToString() == "1")
-            {
-                started.SetResult();
-                try
-                {
-                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                }
-                finally
-                {
-                    cancelled.SetResult();
-                }
-            }
-            return new JsonObject { ["id"] = request["id"]!.DeepClone(), ["result"] = new JsonObject() };
-        });
-        var binary = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Cratis.Cli.exe" : "Cratis.Cli");
-        var start = new ProcessStartInfo(binary) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
-        foreach (var arg in new[] { "studio", "_bridge", "--pipe", pipe.Id.ToString("N") }) start.ArgumentList.Add(arg);
-        using var child = Process.Start(start)!;
-        try
-        {
-            await child.StandardInput.WriteLineAsync("""{"method":"tools/call","id":1}""");
-            await started.Task.WaitAsync(token);
-            await child.StandardInput.WriteLineAsync("""{"method":"ping","id":2}""");
-            var reply = await child.StandardOutput.ReadLineAsync(token);
-            JsonNode.Parse(reply!)!["id"]!.GetValue<int>().ShouldEqual(2);
-            cancelled.Task.IsCompleted.ShouldBeFalse();
-            await child.StandardInput.WriteLineAsync("""{"method":"notifications/cancelled","params":{"requestId":1}}""");
-            await cancelled.Task.WaitAsync(token);
-        }
-        finally
-        {
-            child.StandardInput.Close();
-            if (!child.HasExited) child.Kill(entireProcessTree: true);
-            await child.WaitForExitAsync(token);
-        }
-    }
-
     [Theory]
     [InlineData("error")]
     [InlineData("result")]

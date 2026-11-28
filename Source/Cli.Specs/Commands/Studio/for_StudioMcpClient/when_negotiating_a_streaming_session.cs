@@ -71,6 +71,20 @@ public class when_negotiating_a_streaming_session
         failure!.ToString().ShouldNotContain("credential-marker");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task should_charge_the_initial_bom_and_entire_final_crlf(bool exactBudget)
+    {
+        const string text = "\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n\r\n";
+        using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(text));
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+        var limit = Encoding.UTF8.GetByteCount(text) - (exactBudget ? 0 : 1);
+        var failure = await Catch.Exception(() => new StudioResponse(limit, "fixture").Read(content, 1, TestContext.Current.CancellationToken));
+        if (exactBudget) failure.ShouldBeNull();
+        else failure.ShouldBeOfExactType<StudioMcpError>();
+    }
+
     [Fact]
     public async Task malformed_nested_properties_must_not_enter_host_diagnostics()
     {

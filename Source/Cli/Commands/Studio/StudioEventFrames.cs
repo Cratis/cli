@@ -27,7 +27,8 @@ internal sealed class StudioEventFrames
     {
         var buffer = new byte[8192];
         await using var line = new MemoryStream();
-        var skipLf = false;
+        var carriageReturn = false;
+        var first = true;
         int count;
         while ((count = await stream.ReadAsync(buffer, cancellationToken)) != 0)
         {
@@ -35,20 +36,23 @@ internal sealed class StudioEventFrames
             {
                 if (--remaining < 0) throw Invalid();
                 var next = buffer[index];
-                var skip = skipLf && next == '\n';
-                skipLf = next == '\r';
-                if (skip) continue;
-                if (next is (byte)'\n' or (byte)'\r')
+                if (carriageReturn || next == '\n')
                 {
-                    yield return Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length);
+                    yield return Decode(line, first);
+                    first = false;
                     line.SetLength(0);
                 }
-                else
-                {
-                    line.WriteByte(next);
-                }
+                carriageReturn = next == '\r';
+                if (!carriageReturn && next != '\n') line.WriteByte(next);
             }
         }
+        if (carriageReturn) yield return Decode(line, first);
+    }
+
+    static string Decode(MemoryStream line, bool first)
+    {
+        var text = Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length);
+        return first && text.StartsWith('\uFEFF') ? text[1..] : text;
     }
 
     static StudioMcpError Invalid() => new("Studio returned no matching successful MCP response.");
