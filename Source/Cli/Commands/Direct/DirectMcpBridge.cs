@@ -275,14 +275,21 @@ internal sealed class DirectMcpBridge(HttpClient http, Uri resource, Func<string
         }
     }
 
+    void UpdateSession(HttpResponseMessage response, string? method)
+    {
+        response.Headers.TryGetValues("Mcp-Session-Id", out var sessions);
+        var session = sessions?.FirstOrDefault();
+        if (string.IsNullOrEmpty(session))
+        {
+            if (method != "initialize" || !response.IsSuccessStatusCode) return;
+            session = null;
+        }
+        Volatile.Write(ref _sessionId, session);
+    }
+
     async Task Relay(HttpResponseMessage response, DirectMcpExchange exchange, string? sentSession, TextWriter output, CancellationToken cancellationToken)
     {
-        var session = response.Headers.TryGetValues("Mcp-Session-Id", out var sessions) && sessions.FirstOrDefault() is { Length: > 0 } issued ? issued : null;
-        if (session is not null || (exchange.Message.Method == "initialize" && response.IsSuccessStatusCode))
-        {
-            Volatile.Write(ref _sessionId, session);
-        }
-
+        UpdateSession(response, exchange.Message.Method);
         if (!response.IsSuccessStatusCode)
         {
             await RelayFailure(response, exchange, sentSession, output, cancellationToken);
@@ -350,12 +357,14 @@ internal sealed class DirectMcpBridge(HttpClient http, Uri resource, Func<string
             return;
         }
 
-        if (exchange.Message.Method == "initialize" && !relay.ContainsKey("method") && relay["result"] is JsonObject result && result["protocolVersion"] is JsonValue version && version.TryGetValue<string>(out var negotiated))
-        {
-            Volatile.Write(ref _protocolVersion, negotiated);
-        }
-
+        if (exchange.Message.Method == "initialize" && !relay.ContainsKey("method")) RecordNegotiatedVersion(relay);
         await Write(output, relay);
+    }
+
+    void RecordNegotiatedVersion(JsonObject relay)
+    {
+        if (relay["result"] is not JsonObject result) return;
+        if (result["protocolVersion"] is JsonValue version && version.TryGetValue<string>(out var negotiated)) Volatile.Write(ref _protocolVersion, negotiated);
     }
 
     async Task RelayFailure(HttpResponseMessage response, DirectMcpExchange exchange, string? sentSession, TextWriter output, CancellationToken cancellationToken)

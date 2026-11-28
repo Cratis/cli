@@ -20,7 +20,7 @@ internal sealed class StudioMcpTokens(StudioMcpBinding binding, StudioMcpGrants 
     internal static StudioMcpTokens Open(StudioMcpBinding binding, StudioMcpGrants grants) => new(binding, grants, SharedLock(), async (grant, token) =>
     {
         var endpoints = await new StudioOAuthDiscovery(StudioOAuthHttp.Client).Discover(binding, token);
-        return await StudioOAuthTokens.Exchange(endpoints.Token, binding, new() { ["grant_type"] = "refresh_token", ["refresh_token"] = grant.RefreshToken }, token);
+        return await new StudioTokenEndpoint(StudioOAuthHttp.Client, endpoints.Token, binding).Refresh(grant, token);
     });
 
     internal async Task<string> Access(string? rejected, CancellationToken cancellationToken)

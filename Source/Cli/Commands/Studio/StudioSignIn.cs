@@ -78,7 +78,7 @@ internal static class StudioSignIn
         {
             await browser.Open(new UriBuilder(endpoints.Authorize) { Query = await query.ReadAsStringAsync(deadline.Token) }.Uri.AbsoluteUri, deadline.Token);
             var code = await browser.WaitForCallback(listener, redirect, proof.State, new Uri(binding.Issuer), deadline.Token);
-            return await StudioOAuthTokens.Exchange(endpoints.Token, binding, new() { ["grant_type"] = "authorization_code", ["code"] = code, ["redirect_uri"] = redirect.AbsoluteUri, ["code_verifier"] = proof.Verifier }, deadline.Token);
+            return await new StudioTokenEndpoint(StudioOAuthHttp.Client, endpoints.Token, binding).Redeem(code, redirect, proof.Verifier, deadline.Token);
         }
         catch (DirectAuthorizationDeclined)
         {

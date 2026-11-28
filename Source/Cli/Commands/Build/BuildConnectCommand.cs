@@ -26,7 +26,7 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         var configuration = CliConfiguration.Load();
         var requested = StudioAddress.From(settings.Studio, settings.Organization);
         var studio = SelectConnection(configuration.Studio, requested.Url, requested.Organization);
-        if (studio.Url.Length == 0 || studio.Organization.Length == 0 || !Uri.TryCreate(studio.Url, UriKind.Absolute, out _))
+        if (!Valid(studio))
         {
             OutputFormatter.WriteError(format, "Name the organization with --organization <name>. Add --studio <url> only for a Studio other than the hosted one.", errorCode: ExitCodes.ValidationErrorCode);
             return ExitCodes.ValidationError;
@@ -37,23 +37,11 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
             _ = StudioOAuthAddress.Https(studio.Url);
             var credentials = StudioCredentials.For(studio);
             var client = new StudioBuilderClient(StudioConnection.Http, new Uri(studio.Url), studio.Organization);
-            var token = settings.Force ? null : await credentials.BuilderToken(studio, cancellationToken);
-            if (studio.BuilderId is null || token is null)
-            {
-                token = StudioCredentials.NewToken();
-                var name = settings.Name ?? studio.BuilderName ?? Environment.MachineName;
-                var registration = await client.Register(name, Environment.MachineName, token, cancellationToken);
-                studio.BuilderId = registration.BuilderId;
-                studio.BuilderName = name;
-                await credentials.SaveBuilderToken(studio, token, cancellationToken);
-                AnsiConsole.MarkupLineInterpolated($"Registered [bold]{name}[/] with {studio.Organization}. Ask a maintainer to approve it in Studio under Settings > Builders with the code [bold]{registration.Code}[/] before {registration.Expires.ToLocalTime():t}.");
-            }
-
+            await AuthenticateBuilder(settings, studio, client, cancellationToken);
             configuration.Studio = studio;
             configuration.Save();
             await StudioSignIn.Connect(settings, studio, configuration, cancellationToken);
             await credentials.DeleteLegacy(studio, cancellationToken);
-            client.Authenticate(studio.BuilderId, token);
             if (settings.NoWait) return ExitCodes.Success;
 
             var loop = new BuildLoop(client, (order, _, _) => Task.FromResult(new JsonObject()), BuildHostFactory.Log);
@@ -79,10 +67,35 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         }
     }
 
+    static async Task AuthenticateBuilder(BuildConnectSettings settings, StudioConfiguration studio, StudioBuilderClient client, CancellationToken cancellationToken)
+    {
+        var credentials = StudioCredentials.For(studio);
+        var token = settings.Force ? null : await credentials.BuilderToken(studio, cancellationToken);
+        if (studio.BuilderId is null || token is null)
+        {
+            token = StudioCredentials.NewToken();
+            var name = settings.Name ?? studio.BuilderName ?? Environment.MachineName;
+            var registration = await client.Register(name, Environment.MachineName, token, cancellationToken);
+            studio.BuilderId = registration.BuilderId;
+            studio.BuilderName = name;
+            await credentials.SaveBuilderToken(studio, token, cancellationToken);
+            AnsiConsole.MarkupLineInterpolated($"Registered [bold]{name}[/] with {studio.Organization}. Ask a maintainer to approve it in Studio under Settings > Builders with the code [bold]{registration.Code}[/] before {registration.Expires.ToLocalTime():t}.");
+        }
+        client.Authenticate(studio.BuilderId, token);
+    }
+
     static StudioConfiguration SelectConnection(StudioConfiguration? current, string? url, string? organization)
     {
-        if (current is not null && (url is null || Same(current.Url, url)) && (organization is null || organization == current.Organization)) return current;
+        if (current is not null && Matches(current, url, organization)) return current;
         return new() { Url = url ?? StudioAddress.Hosted, Organization = organization ?? string.Empty };
+    }
+
+    static bool Valid(StudioConfiguration studio) => studio.Organization.Length != 0 && Uri.TryCreate(studio.Url, UriKind.Absolute, out _);
+
+    static bool Matches(StudioConfiguration current, string? url, string? organization)
+    {
+        if (url is not null && !Same(current.Url, url)) return false;
+        return organization is null || organization == current.Organization;
     }
 
     static bool Same(string left, string right) => string.Equals(left.TrimEnd('/'), right.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);

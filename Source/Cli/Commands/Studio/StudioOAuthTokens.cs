@@ -14,17 +14,13 @@ internal sealed record StudioOAuthTokens(string Access, DateTimeOffset Expires, 
 {
     public override string ToString() => nameof(StudioOAuthTokens);
 
-    internal static async Task<StudioOAuthTokens> Exchange(Uri endpoint, StudioMcpBinding binding, Dictionary<string, string> fields, CancellationToken cancellationToken)
+    internal static async Task<StudioOAuthTokens> Read(HttpResponseMessage response, StudioMcpBinding binding, string? previousRefresh, CancellationToken cancellationToken)
     {
-        fields.Add("client_id", binding.ClientId);
-        fields.Add("resource", binding.Resource);
-        using var form = new FormUrlEncodedContent(fields);
-        using var response = await StudioOAuthHttp.Client.PostAsync(endpoint, form, cancellationToken);
         if (!response.IsSuccessStatusCode) await Refused(response, cancellationToken);
         var json = await StudioOAuthHttp.Object(response, cancellationToken);
         if (!string.Equals(json["token_type"]?.ToString(), "Bearer", StringComparison.OrdinalIgnoreCase)) throw StudioOAuthHttp.Invalid();
         if (!int.TryParse(json["expires_in"]?.ToString(), out var seconds) || seconds <= 0) throw StudioOAuthHttp.Invalid();
-        var renewal = Value(json, "refresh_token", fields.GetValueOrDefault("refresh_token"));
+        var renewal = Value(json, "refresh_token", previousRefresh);
         var scopes = Value(json, "scope", StudioMcpBinding.RequestedScopes);
         var grant = new StudioMcpGrant(1, binding, scopes, renewal);
         if (!StudioMcpGrants.IsValid(grant)) throw StudioOAuthHttp.Invalid();
