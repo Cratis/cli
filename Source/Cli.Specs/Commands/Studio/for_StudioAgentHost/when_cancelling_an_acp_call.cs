@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -12,16 +13,21 @@ namespace Cratis.Cli.Commands.Studio.for_StudioAgentHost;
 
 public class when_cancelling_an_acp_call
 {
+    [Fact]
+    public Task should_forward_cancellation_during_body_read_and_preserve_the_whole_batch() => Run("cancel");
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task should_notify_the_original_session_and_release_only_the_matching_http_waiter(bool checkEndpoint)
+    [InlineData("bearer")]
+    [InlineData("budget")]
+    public Task should_return_a_per_call_error_and_preserve_the_concurrent_success(string failure) => Run(failure);
+
+    static async Task Run(string scenario)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var ct = timeout.Token;
         var endpoint = new Endpoint();
         using var upstream = new HttpClient(endpoint);
-        var client = new StudioMcpClient(upstream, new Uri(an_oauth_server.Binding.Resource), (_, _) => Task.FromResult("test-access"));
+        var client = new StudioMcpClient(upstream, new Uri(an_oauth_server.Binding.Resource), (_, _) => Task.FromResult("test-access")) { ResponseLimit = 512 };
         await using var pipe = new StudioAgentPipe(new StudioAgentRpc(client, new StudioAgentAdmission()).Dispatch);
         var binary = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Cratis.Cli.exe" : "Cratis.Cli");
         await using var bridge = McpHttpBridge.Start(binary, ["studio", "_bridge", "--pipe", pipe.Id.ToString("N")], AppContext.BaseDirectory);
@@ -30,29 +36,31 @@ public class when_cancelling_an_acp_call
         agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tool.BearerToken);
         using var init = await Post("""{"jsonrpc":"2.0","method":"initialize","id":800}""");
         using var ready = await Post("""{"jsonrpc":"2.0","method":"notifications/initialized"}""");
-        var original = Post("""{"jsonrpc":"2.0","method":"tools/list","id":"original"}""");
+        var batch = Post("""[{"jsonrpc":"2.0","method":"tools/list","id":"original"},{"jsonrpc":"2.0","method":"ping","id":901}]""");
         var upstreamId = await endpoint.Started.Task.WaitAsync(ct);
-        var unrelated = Post("""{"jsonrpc":"2.0","method":"ping","id":901}""");
         await endpoint.Ping.Task.WaitAsync(ct);
-        using var notification = await Post("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"original"}}""");
-        using var stopped = await original.WaitAsync(ct);
-        var notice = await endpoint.Notice.Task.WaitAsync(ct);
-        if (checkEndpoint)
+        if (scenario == "cancel")
         {
+            using var notification = await Post("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"original"}}""");
+            var notice = await endpoint.Notice.Task.WaitAsync(ct);
             notice.Id.ShouldEqual(upstreamId);
             notice.Session.ShouldEqual("the-session");
             notice.Protocol.ShouldEqual("2025-03-26");
+            notice.Bearer.ShouldEqual("test-access");
+            batch.IsCompleted.ShouldBeFalse();
         }
-        else
-        {
-            stopped.IsSuccessStatusCode.ShouldBeFalse();
-            unrelated.IsCompleted.ShouldBeFalse();
-        }
+        var note = scenario switch { "budget" => new string('x', 1024), "bearer" => "test-access", _ => "ok" };
+        await endpoint.Body.Writer.WriteAsync(Encoding.UTF8.GetBytes($$"""data: {"jsonrpc":"2.0","id":{{upstreamId}},"result":{"note":"{{note}}"} }""" + "\n\n"), ct);
+        await endpoint.Body.Writer.CompleteAsync();
         endpoint.Release.SetResult();
-        using var finished = await unrelated.WaitAsync(ct);
-        var answer = JsonNode.Parse(await finished.Content.ReadAsStringAsync(ct));
-        answer!["id"]!.GetValue<int>().ShouldEqual(901);
-        answer["result"].ShouldNotBeNull();
+        using var finished = await batch.WaitAsync(ct);
+        finished.IsSuccessStatusCode.ShouldBeTrue();
+        var answers = JsonNode.Parse(await finished.Content.ReadAsStringAsync(ct))!.AsArray();
+        answers.Count.ShouldEqual(2);
+        answers[0]!["id"]!.GetValue<string>().ShouldEqual("original");
+        answers[0]![scenario == "cancel" ? "result" : "error"].ShouldNotBeNull();
+        answers[1]!["id"]!.GetValue<int>().ShouldEqual(901);
+        answers[1]!["result"].ShouldNotBeNull();
 
         async Task<HttpResponseMessage> Post(string body)
         {
@@ -63,10 +71,11 @@ public class when_cancelling_an_acp_call
 
     sealed class Endpoint : HttpMessageHandler
     {
+        internal Pipe Body { get; } = new();
         internal TaskCompletionSource<long> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Ping { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal TaskCompletionSource<(long Id, string Session, string Protocol)> Notice { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<(long Id, string Session, string Protocol, string Bearer)> Notice { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -79,14 +88,15 @@ public class when_cancelling_an_acp_call
                     return init;
                 case "tools/list":
                     Started.SetResult(body["id"]!.GetValue<long>());
-                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-                    break;
+                    var content = new StreamContent(Body.Reader.AsStream());
+                    content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
                 case "ping":
                     Ping.SetResult();
                     await Release.Task.WaitAsync(cancellationToken);
                     return an_oauth_server.Json(new JsonObject { ["id"] = body["id"]!.DeepClone(), ["jsonrpc"] = "2.0", ["result"] = new JsonObject() }.ToJsonString());
                 case "notifications/cancelled":
-                    Notice.SetResult((body["params"]!["requestId"]!.GetValue<long>(), request.Headers.GetValues("Mcp-Session-Id").Single(), request.Headers.GetValues("MCP-Protocol-Version").Single()));
+                    Notice.SetResult((body["params"]!["requestId"]!.GetValue<long>(), request.Headers.GetValues("Mcp-Session-Id").Single(), request.Headers.GetValues("MCP-Protocol-Version").Single(), request.Headers.Authorization!.Parameter!));
                     break;
             }
             return new HttpResponseMessage(HttpStatusCode.Accepted);

@@ -242,11 +242,6 @@ public sealed class McpHttpBridge : IAsyncDisposable
     void Track(JsonNode? message, List<Task<string>> answers)
     {
         if (message?["method"] is null) return;
-        if (message["method"]!.ToString() == "notifications/cancelled" && message["params"]?["requestId"] is JsonValue target)
-        {
-            if (_waiting.TryRemove(target.ToJsonString(), out var cancelled)) cancelled.TrySetCanceled();
-            return;
-        }
         if (IdOf(message) is not { } id) return;
         var waiting = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_waiting.TryAdd(id, waiting)) throw new IOException("Duplicate MCP request id.");
