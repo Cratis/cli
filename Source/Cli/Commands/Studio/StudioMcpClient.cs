@@ -102,18 +102,28 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
         if (!initialize) SetSessionHeaders(request);
 
         if (admitted?.Invoke() == false) throw new StudioMcpError("Studio prompt is no longer approved.");
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        try
         {
-            if (rejected is not null) throw new StudioSignInRequired();
-            return await Send(message, cancellationToken, request.Headers.Authorization.Parameter, admitted);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            if (response.StatusCode != System.Net.HttpStatusCode.Unauthorized)
+                return await Read(message, request, response, cancellationToken);
         }
+        catch (OperationCanceledException) when (admitted is not null && cancellationToken.IsCancellationRequested && !initialize && message["id"] is not null)
+        {
+            await StudioCancellation.Notify(http, request, message["id"]!);
+            throw;
+        }
+        if (rejected is not null) throw new StudioSignInRequired();
+        return await Send(message, cancellationToken, request.Headers.Authorization.Parameter, admitted);
+    }
 
+    async Task<JsonNode?> Read(JsonObject message, HttpRequestMessage request, HttpResponseMessage response, CancellationToken cancellationToken)
+    {
         if (!response.IsSuccessStatusCode) throw new StudioMcpError($"Studio's MCP server answered {(int)response.StatusCode}.");
         if (message["id"] is null) return null;
 
-        var result = await StudioResponse.Read(response.Content, message["id"]!.GetValue<long>(), ResponseLimit, cancellationToken);
-        if (initialize) AcceptSession(result, response);
+        var result = await new StudioResponse(ResponseLimit, request.Headers.Authorization!.Parameter!).Read(response.Content, message["id"]!.GetValue<long>(), cancellationToken);
+        if (message["method"]?.ToString() == "initialize") AcceptSession(result, response);
         return result;
     }
 

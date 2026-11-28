@@ -146,7 +146,7 @@ public class when_forwarding_a_prompt
     [Theory]
     [InlineData("error")]
     [InlineData("result")]
-    public async Task should_preserve_results_but_not_remote_diagnostics(string field)
+    public async Task should_refuse_the_current_bearer_in_any_response(string field)
     {
         var server = new an_oauth_server(_ => an_oauth_server.Json(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 1, [field] = new JsonObject { ["message"] = Marker } }.ToJsonString()));
         using var http = new HttpClient(server);
@@ -154,14 +154,7 @@ public class when_forwarding_a_prompt
         gate.Begin(true);
         var rpc = new StudioAgentRpc(new StudioMcpClient(http, new Uri(an_oauth_server.Binding.Resource), (_, _) => Task.FromResult(Marker)), gate);
         var answer = await rpc.Dispatch(JsonNode.Parse(Mutation)!.AsObject(), CancellationToken.None);
-        if (field == "result")
-        {
-            answer!["result"]!["message"]!.ToString().ShouldEqual(Marker);
-        }
-        else
-        {
-            answer!["error"].ShouldNotBeNull();
-            answer.ToJsonString().ShouldNotContain(Marker);
-        }
+        answer!["error"].ShouldNotBeNull();
+        answer.ToJsonString().ShouldNotContain(Marker);
     }
 }

@@ -39,7 +39,7 @@ public class when_negotiating_a_streaming_session
         var rpc = new StudioAgentRpc(client, new StudioAgentAdmission());
         await rpc.Dispatch(JsonNode.Parse("""{"method":"initialize","id":25,"params":{"protocolVersion":"2025-11-25"}}""")!.AsObject(), token);
         await rpc.Dispatch(new() { ["method"] = "notifications/initialized" }, token);
-        await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n\n"), token);
+        await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("data:\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n\n"), token);
         try
         {
             var reply = await rpc.Dispatch(new() { ["method"] = "tools/list", ["id"] = 26 }, token);
@@ -52,11 +52,30 @@ public class when_negotiating_a_streaming_session
         }
     }
 
+    [Theory]
+    [InlineData("comment bytes")]
+    [InlineData("empty events")]
+    [InlineData("reflected bearer")]
+    public async Task should_refuse_an_unsafe_or_over_budget_event_stream(string scenario)
+    {
+        var prefix = scenario switch
+        {
+            "comment bytes" => ":" + new string('é', 3000) + "\n",
+            "empty events" => string.Concat(Enumerable.Repeat("data:\n\n", 257)),
+            _ => string.Empty
+        };
+        var note = scenario == "reflected bearer" ? "credential-marker" : "ok";
+        using var content = new StringContent(prefix + $$"""data: {"jsonrpc":"2.0","id":1,"result":{"note":"{{note}}"} }""" + "\n\n", Encoding.UTF8, "text/event-stream");
+        var failure = await Catch.Exception(() => new StudioResponse(4096, "credential-marker").Read(content, 1, TestContext.Current.CancellationToken));
+        failure.ShouldBeOfExactType<StudioMcpError>();
+        failure!.ToString().ShouldNotContain("credential-marker");
+    }
+
     [Fact]
     public async Task malformed_nested_properties_must_not_enter_host_diagnostics()
     {
         using var content = new StringContent("""{"jsonrpc":"2.0","id":1,"result":{"nested":{"sensitive-marker":1,"sensitive-marker":2}}}""");
-        var failure = await Catch.Exception(() => StudioResponse.Read(content, 1, 4096, TestContext.Current.CancellationToken));
+        var failure = await Catch.Exception(() => new StudioResponse(4096, "fixture").Read(content, 1, TestContext.Current.CancellationToken));
         failure.ShouldBeOfExactType<StudioMcpError>();
         failure!.ToString().ShouldNotContain("sensitive-marker");
     }
