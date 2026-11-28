@@ -130,10 +130,15 @@ public sealed class McpHttpBridge : IAsyncDisposable
             }
 
             // Only responses go back; what the server sends on its own (logging, progress) has no request waiting for it.
-            if (message?["method"] is null && IdOf(message) is { } id && _waiting.TryRemove(id, out var waiting)) waiting.TrySetResult(line);
+            if (message?["method"] is null) Complete(IdOf(message), line);
         }
 
         foreach (var waiting in _waiting.Values) waiting.TrySetException(new IOException("The MCP server stopped."));
+    }
+
+    void Complete(string? id, string response)
+    {
+        if (id is not null && _waiting.TryRemove(id, out var waiting)) waiting.TrySetResult(response);
     }
 
     async Task Serve()
@@ -216,16 +221,10 @@ public sealed class McpHttpBridge : IAsyncDisposable
         var answers = new List<Task<string>>();
         foreach (var message in messages)
         {
-            if (IdOf(message) is { } id && message?["method"] is not null)
-            {
-                var waiting = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _waiting[id] = waiting;
-                answers.Add(waiting.Task);
-            }
-
             await _writing.WaitAsync(_stop.Token);
             try
             {
+                Track(message, answers);
                 await _server.StandardInput.WriteLineAsync(message!.ToJsonString().AsMemory(), _stop.Token);
                 await _server.StandardInput.FlushAsync(_stop.Token);
             }
@@ -238,5 +237,19 @@ public sealed class McpHttpBridge : IAsyncDisposable
         if (answers.Count == 0) return null;
         var lines = await Task.WhenAll(answers);
         return node is JsonArray ? $"[{string.Join(',', lines)}]" : lines[0];
+    }
+
+    void Track(JsonNode? message, List<Task<string>> answers)
+    {
+        if (message?["method"] is null) return;
+        if (message["method"]!.ToString() == "notifications/cancelled" && message["params"]?["requestId"] is JsonValue target)
+        {
+            if (_waiting.TryRemove(target.ToJsonString(), out var cancelled)) cancelled.TrySetCanceled();
+            return;
+        }
+        if (IdOf(message) is not { } id) return;
+        var waiting = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_waiting.TryAdd(id, waiting)) throw new IOException("Duplicate MCP request id.");
+        answers.Add(waiting.Task);
     }
 }
