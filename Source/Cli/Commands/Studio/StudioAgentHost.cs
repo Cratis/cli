@@ -50,7 +50,7 @@ internal sealed class StudioAgentHost(IBuildAgent agent, StudioAgentPipe pipe, S
         var pipe = new StudioAgentPipe(new StudioAgentRpc(client, admission).Dispatch);
         try
         {
-            var tools = session.Tools.Select(tool => tool.Name == BuildSessionTools.Studio ? tool with { Arguments = [.. tool.Arguments, "--pipe", pipe.Name["cratis-studio-".Length..]] } : tool);
+            var tools = session.Tools.Select(tool => tool.Name == BuildSessionTools.Studio ? tool with { Arguments = [.. tool.Arguments, "--pipe", pipe.Id.ToString("N")] } : tool);
             var inner = session with { Tools = [.. tools] };
             return new StudioAgentHost(create(inner), pipe, admission, session) { Client = http, Inner = inner };
         }

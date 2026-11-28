@@ -25,7 +25,7 @@ public sealed class StudioBridgeCommand : AsyncCommand<StudioBridgeSettings>
     public override async Task<int> ExecuteAsync(CommandContext context, StudioBridgeSettings settings, CancellationToken cancellationToken)
     {
         if (!Guid.TryParseExact(settings.Pipe, "N", out var id)) return ExitCodes.AuthenticationError;
-        await using var pipe = new NamedPipeClientStream(".", $"cratis-studio-{id:N}", PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await using var pipe = new NamedPipeClientStream(".", StudioAgentPipe.Address(id), PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         await pipe.ConnectAsync(5000, cancellationToken);
         var input = new DirectMcpBoundedReader(Console.In, 1024 * 1024);
         using var replies = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);

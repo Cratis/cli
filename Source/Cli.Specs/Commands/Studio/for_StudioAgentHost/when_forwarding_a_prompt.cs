@@ -15,6 +15,15 @@ public class when_forwarding_a_prompt
     const string Mutation = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"studio_perform_command","arguments":{}}}""";
     const string Marker = "fixture-access-marker";
 
+    [Fact]
+    public void the_unix_socket_should_fit_even_when_the_users_temp_directory_is_long()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var address = StudioAgentPipe.Address(Guid.NewGuid());
+        Path.IsPathFullyQualified(address).ShouldBeTrue();
+        Encoding.UTF8.GetByteCount(address).ShouldBeLessThan(104);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -31,7 +40,7 @@ public class when_forwarding_a_prompt
         var inner = Substitute.For<IBuildAgent>();
         await using var host = new StudioAgentHost(inner, pipe, admission, session);
         var binary = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Cratis.Cli.exe" : "Cratis.Cli");
-        string[] arguments = ["studio", "_bridge", "--pipe", pipe.Name["cratis-studio-".Length..]];
+        string[] arguments = ["studio", "_bridge", "--pipe", pipe.Id.ToString("N")];
         if (acpHttp)
         {
             await using var bridge = McpHttpBridge.Start(binary, arguments, AppContext.BaseDirectory);

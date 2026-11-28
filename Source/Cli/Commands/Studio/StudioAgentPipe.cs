@@ -12,14 +12,16 @@ namespace Cratis.Cli.Commands.Studio;
 internal sealed class StudioAgentPipe : IAsyncDisposable
 {
     readonly CancellationTokenSource _stop = new();
+    readonly NamedPipeServerStream _pipe;
     readonly Task _serving;
 
     internal StudioAgentPipe(Func<JsonObject, CancellationToken, Task<JsonObject?>> dispatch)
     {
+        _pipe = new NamedPipeServerStream(Address(Id), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         _serving = Serve(dispatch);
     }
 
-    internal string Name { get; } = $"cratis-studio-{Guid.NewGuid():N}";
+    internal Guid Id { get; } = Guid.NewGuid();
 
     public async ValueTask DisposeAsync()
     {
@@ -33,9 +35,12 @@ internal sealed class StudioAgentPipe : IAsyncDisposable
         }
         finally
         {
+            await _pipe.DisposeAsync();
             _stop.Dispose();
         }
     }
+
+    internal static string Address(Guid id) => OperatingSystem.IsWindows() ? $"cratis-studio-{id:N}" : $"/tmp/cratis-studio-{id:N}";
 
     static async Task Exchange(Stream stream, Func<JsonObject, CancellationToken, Task<JsonObject?>> dispatch, CancellationToken cancellationToken)
     {
@@ -54,16 +59,16 @@ internal sealed class StudioAgentPipe : IAsyncDisposable
     {
         while (!_stop.IsCancellationRequested)
         {
-            await using var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            await pipe.WaitForConnectionAsync(_stop.Token);
+            await _pipe.WaitForConnectionAsync(_stop.Token);
             try
             {
-                await Exchange(pipe, dispatch, _stop.Token);
+                await Exchange(_pipe, dispatch, _stop.Token);
             }
             catch (Exception ex) when (ex is IOException or JsonException or DirectMcpMessageTooLarge)
             {
                 // The agent closed its transport. A resumed agent can reconnect to this session only.
             }
+            _pipe.Disconnect();
         }
     }
 }
