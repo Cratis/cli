@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Cli.Commands.Studio;
+
 namespace Cratis.Cli.Commands.Build;
 
 /// <summary>
@@ -53,7 +55,7 @@ internal static class BuildHostFactory
         }
 
         var guidance = settings.NoGuidance ? null : await Guidance(connection, cancellationToken);
-        var selector = connection?.Mcp is null ? null : Cratis.Cli.Commands.Studio.StudioMcpBinding.From(connection.Configuration)?.Key;
+        var binding = connection?.Mcp is null ? null : StudioMcpBinding.From(connection.Configuration);
         var redaction = new BuildRedaction([.. connection?.Secrets ?? [], ai?.Token()]);
 
         return new BuildHostOptions(
@@ -62,8 +64,8 @@ internal static class BuildHostFactory
             settings.Verify,
             push,
             guidance,
-            model => BuildSessionTools.For(model, selector),
-            session => AgentFor(settings, agent, session),
+            model => BuildSessionTools.For(model, binding?.Key),
+            session => StudioAgentHost.Start(binding, session, bound => AgentFor(settings, agent, bound)),
             redaction,
             line => Log(redaction.Redact(line))) { Ai = ai };
     }

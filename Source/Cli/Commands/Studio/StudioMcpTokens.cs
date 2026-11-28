@@ -32,16 +32,18 @@ internal sealed class StudioMcpTokens(StudioMcpBinding binding, StudioMcpGrants 
         StudioOAuthTokens fresh;
         try
         {
-            fresh = await refresh(stored, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            fresh = await refresh(stored, CancellationToken.None);
         }
         catch (StudioSignInRequired)
         {
-            await grants.Delete(binding, cancellationToken);
+            await grants.Delete(binding, CancellationToken.None);
             throw;
         }
         await grants.Save(fresh.Grant, CancellationToken.None);
         if (fresh.Access == rejected) throw new StudioSignInRequired();
         _current = fresh;
+        cancellationToken.ThrowIfCancellationRequested();
         return fresh.Access;
     }
 }

@@ -46,7 +46,7 @@ public static class BuildSessionTools
         if (selector is not null)
         {
             var (program, arguments) = CurrentCli();
-            tools.Add(new(Studio, program, [.. arguments, "studio", "_bridge", "--binding", selector], null, null, StudioReadOnlyTools));
+            tools.Add(new(Studio, program, [.. arguments, "studio", "_bridge"], null, null, StudioReadOnlyTools));
         }
 
         return tools;

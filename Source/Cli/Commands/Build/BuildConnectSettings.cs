@@ -29,6 +29,11 @@ public sealed class BuildConnectSettings : GlobalSettings
     [Description("What maintainers see this builder as. Defaults to the machine's name.")]
     public string? Name { get; set; }
 
+    /// <summary>Gets or sets the deprecated option, retained only for command-line compatibility.</summary>
+    [CommandOption("--mcp-client-id <ID>")]
+    [Description("Deprecated and ignored. Studio now uses browser sign-in.")]
+    public string? McpClientId { get; set; }
+
     /// <summary>
     /// Gets or sets the trusted Identity issuer for a custom Studio.
     /// </summary>
@@ -63,4 +68,10 @@ public sealed class BuildConnectSettings : GlobalSettings
     [CommandOption("--insecure-file-store")]
     [Description("Store the builder token in a 0600 file instead of the operating system's credential store.")]
     public bool InsecureFileStore { get; set; }
+
+    internal void WarnIfDeprecated(TextWriter warnings)
+    {
+        if (McpClientId is not null || Environment.GetEnvironmentVariable("CRATIS_STUDIO_MCP_SECRET") is not null)
+            warnings.WriteLine("Deprecated Studio credential settings are ignored. Use browser sign-in with `cratis build connect`.");
+    }
 }

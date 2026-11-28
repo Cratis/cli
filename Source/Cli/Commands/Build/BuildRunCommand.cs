@@ -105,10 +105,11 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
                 kit is null ? string.Empty : kit.ReadText(kit.Instructions),
                 options.Guidance,
                 kit?.Skills is { } skills ? kit.PathOf(skills) : null,
-                [.. studioTools.Select(tool => tool with { Arguments = [.. tool.Arguments, "--session", Guid.Parse(sessionId).ToString("D")] })],
+                studioTools,
                 new BuildPermissions(settings.ProjectPath, [], [], [workspace, .. options.Guidance is { } guidance ? [guidance.Root] : Array.Empty<string>()], []),
                 options.Log)
             {
+                StudioSession = Guid.Parse(sessionId),
                 MayChangeTools = false
             };
             return new(options.Agent(session), session);

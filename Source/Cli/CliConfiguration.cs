@@ -51,6 +51,9 @@ public class CliConfiguration
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StudioConfiguration? Studio { get; set; }
 
+    /// <summary>Gets or sets a registered builder awaiting verification; never used for active tool or builder calls.</summary>
+    public StudioConfiguration? PendingStudio { get; set; }
+
     /// <summary>
     /// Gets the name of the active context, falling back to the default name.
     /// </summary>

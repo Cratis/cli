@@ -9,8 +9,7 @@ namespace Cratis.Cli.Commands.Build;
 
 /// <summary>
 /// The credentials this machine uses with Studio, kept in the operating system's credential store and never in the CLI's
-/// configuration, an order, a prompt or a log: the builder token this machine created, and the organization's MCP client
-/// secret that gives agents Studio's tools.
+/// configuration, an order, a prompt or a log.
 /// </summary>
 /// <param name="secrets">The credential store.</param>
 internal sealed class StudioCredentials(IDirectSecretStore secrets)
@@ -31,6 +30,26 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
         new(Select(studio.InsecureFileStore, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
 
     /// <summary>
+    /// Deletes the obsolete Studio tool entry after a verified sign-in.
+    /// </summary>
+    /// <param name="studio">The Studio connection.</param>
+    /// <param name="cancellationToken">Cancels deletion.</param>
+    public static async Task DeleteLegacy(StudioConfiguration studio, CancellationToken cancellationToken)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        await DirectSecretStores.Select(false, home).Delete(studio.LegacyToolKey, cancellationToken);
+        if (OperatingSystem.IsWindows()) return;
+        try
+        {
+            await DirectSecretStores.Select(true, home).Delete(studio.LegacyToolKey, cancellationToken);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // No plaintext store was created for this user.
+        }
+    }
+
+    /// <summary>
     /// Reads the builder token.
     /// </summary>
     /// <param name="studio">The Studio connection.</param>
@@ -46,13 +65,6 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task that completes when the token is stored.</returns>
     public Task SaveBuilderToken(StudioConfiguration studio, string token, CancellationToken cancellationToken) => secrets.Write(studio.BuilderTokenKey, token, cancellationToken);
-
-    /// <summary>
-    /// Deletes the obsolete Studio tool entry after a verified sign-in.
-    /// </summary>
-    /// <param name="studio">The Studio connection.</param>
-    /// <param name="cancellationToken">Cancels deletion.</param>
-    public Task DeleteLegacy(StudioConfiguration studio, CancellationToken cancellationToken) => secrets.Delete(studio.LegacyToolKey, cancellationToken);
 
     /// <summary>
     /// Selects the credential store. Windows uses an opaque store, because Direct's Windows store only accepts Direct token JSON.
