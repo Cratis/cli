@@ -21,7 +21,7 @@ public class when_verifying_the_candidate
         var count = 0;
         var server = new an_oauth_server(_ => ++count switch
         {
-            1 => an_oauth_server.Json("""{"jsonrpc":"2.0","id":1,"result":{}}"""),
+            1 => an_oauth_server.Json("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}"""),
             2 => new HttpResponseMessage(HttpStatusCode.Accepted),
             _ => Answer(scenario)
         });

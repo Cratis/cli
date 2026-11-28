@@ -11,9 +11,11 @@ namespace Cratis.Cli.Commands.Studio;
 /// <param name="candidate">The registered candidate, not yet active.</param>
 internal sealed class StudioSelection(CliConfiguration snapshot, StudioConfiguration candidate)
 {
-    readonly DirectConfigurationStore _configurations = new(StudioMcpTokens.SharedLock());
+    internal IDirectRefreshLock Lease { get; init; } = StudioMcpTokens.SharedLock();
+    internal DirectConfigurationStore Configurations { get; init; } = new(StudioMcpTokens.SharedLock());
+    internal Func<StudioConfiguration, CancellationToken, Task> Cleanup { get; init; } = StudioCredentials.DeleteLegacy;
 
-    internal Task Stage(CancellationToken cancellationToken) => _configurations.Update(
+    internal Task Stage(CancellationToken cancellationToken) => Configurations.Update(
     (latest, save) =>
     {
         Check(latest, snapshot.PendingStudio);
@@ -23,15 +25,15 @@ internal sealed class StudioSelection(CliConfiguration snapshot, StudioConfigura
     },
     cancellationToken);
 
-    internal Task Publish(StudioMcpBinding binding, StudioMcpGrants grants, StudioMcpGrant? grant, CancellationToken cancellationToken) => _configurations.Update(
+    internal Task Publish(StudioMcpBinding binding, StudioMcpGrants grants, StudioMcpGrant? grant, CancellationToken cancellationToken) => Configurations.Update(
     async (latest, save) =>
     {
         Check(latest, candidate);
-        await using var lease = await StudioMcpTokens.SharedLock().Acquire(binding.Key, cancellationToken);
+        await using var lease = await Lease.Acquire(binding.Key, cancellationToken);
         var old = await grants.Read(binding, cancellationToken);
         if (old is null && grant is null) throw new StudioSignInRequired();
-        await StudioCredentials.DeleteLegacy(candidate, cancellationToken);
-        if (latest.Studio is { } prior && prior.LegacyToolKey != candidate.LegacyToolKey) await StudioCredentials.DeleteLegacy(prior, cancellationToken);
+        await Cleanup(candidate, cancellationToken);
+        if (latest.Studio is { } prior && prior.LegacyToolKey != candidate.LegacyToolKey) await Cleanup(prior, cancellationToken);
         if (grant is not null) await grants.Save(grant, cancellationToken);
         try
         {

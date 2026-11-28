@@ -37,16 +37,9 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     public static async Task DeleteLegacy(StudioConfiguration studio, CancellationToken cancellationToken)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        await DirectSecretStores.Select(false, home).Delete(studio.LegacyToolKey, cancellationToken);
-        if (OperatingSystem.IsWindows()) return;
-        try
-        {
-            await DirectSecretStores.Select(true, home).Delete(studio.LegacyToolKey, cancellationToken);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // No plaintext store was created for this user.
-        }
+        var native = DirectSecretStores.Select(false, home);
+        var file = OperatingSystem.IsWindows() ? null : DirectSecretStores.Select(true, home);
+        await DeleteLegacy(studio, native, file, cancellationToken);
     }
 
     /// <summary>
@@ -78,4 +71,18 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
         !insecureFileStore && (platform == "windows" || (platform is null && OperatingSystem.IsWindows()))
             ? new WindowsStudioSecrets(windowsApi ?? new NativeWindowsCredentialApi(), WindowsStudioSecrets.BuilderPrefix)
             : DirectSecretStores.Select(insecureFileStore, home, platform);
+
+    internal static async Task DeleteLegacy(StudioConfiguration studio, IDirectSecretStore native, IDirectSecretStore? file, CancellationToken cancellationToken)
+    {
+        await native.Delete(studio.LegacyToolKey, cancellationToken);
+        if (file is null) return;
+        try
+        {
+            await file.Delete(studio.LegacyToolKey, cancellationToken);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // No plaintext store was created for this user.
+        }
+    }
 }

@@ -17,6 +17,7 @@ internal sealed class StudioAgentPipe : IAsyncDisposable
 
     internal StudioAgentPipe(Func<JsonObject, CancellationToken, Task<JsonObject?>> dispatch)
     {
+        // The OS user is the security boundary. The socket name routes a session; it does not authenticate another process of the same user.
         _pipe = new NamedPipeServerStream(Address(Id), PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         _serving = Serve(dispatch);
     }
@@ -46,13 +47,7 @@ internal sealed class StudioAgentPipe : IAsyncDisposable
     {
         using var input = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
         await using var output = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-        var reader = new DirectMcpBoundedReader(input, 1024 * 1024);
-        while (await reader.ReadLine(cancellationToken) is { } line)
-        {
-            if (JsonNode.Parse(line) is not JsonObject rpc) return;
-            var response = await dispatch(rpc, cancellationToken);
-            if (response is not null) await output.WriteLineAsync(response.ToJsonString().AsMemory(), cancellationToken);
-        }
+        await new StudioPipeExchange(dispatch).Run(input, output, cancellationToken);
     }
 
     async Task Serve(Func<JsonObject, CancellationToken, Task<JsonObject?>> dispatch)

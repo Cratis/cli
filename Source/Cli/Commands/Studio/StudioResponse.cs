@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.Json.Nodes;
+using Cratis.Cli.Commands.Direct;
 
 namespace Cratis.Cli.Commands.Studio;
 
@@ -10,30 +11,39 @@ internal static class StudioResponse
 {
     internal static async Task<JsonNode> Read(HttpContent content, long id, int limit, CancellationToken cancellationToken)
     {
-        await content.LoadIntoBufferAsync(limit, cancellationToken);
-        var body = await content.ReadAsStringAsync(cancellationToken);
-        foreach (var text in content.Headers.ContentType?.MediaType == "text/event-stream" ? Events(body) : [body])
+        try
         {
-            if (JsonNode.Parse(text) is not JsonObject message || !Matches(message["id"], id)) continue;
-            if (!Success(message)) break;
-            if (message["result"] is JsonObject result) return result;
+            if (content.Headers.ContentType?.MediaType == "text/event-stream")
+            {
+                using var stream = new StreamReader(await content.ReadAsStreamAsync(cancellationToken));
+                var reader = new DirectMcpBoundedReader(stream, limit);
+                await foreach (var text in DirectMcpServerSentEvents.Read(reader, cancellationToken))
+                {
+                    if (Result(text, id) is { } result) return result;
+                }
+            }
+            else
+            {
+                await content.LoadIntoBufferAsync(limit, cancellationToken);
+                return Result(await content.ReadAsStringAsync(cancellationToken), id) ?? throw Invalid();
+            }
         }
-        throw new StudioMcpError("Studio returned no matching successful MCP response.");
+        catch (Exception ex) when (ex is JsonException or ArgumentException or DirectMcpMessageTooLarge)
+        {
+            throw Invalid();
+        }
+        throw Invalid();
     }
 
-    internal static bool Contains(JsonNode? node, string bearer) => node switch
+    static StudioMcpError Invalid() => new("Studio returned no matching successful MCP response.");
+
+    static JsonObject? Result(string text, long id)
     {
-        JsonValue value when value.TryGetValue<string>(out var text) => text.Contains(bearer, StringComparison.Ordinal),
-        JsonArray array => array.Any(item => Contains(item, bearer)),
-        JsonObject obj => obj.Any(pair => pair.Key.Contains(bearer, StringComparison.Ordinal) || Contains(pair.Value, bearer)),
-        _ => false
-    };
+        if (JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false }) is not JsonObject message || !Matches(message["id"], id)) return null;
+        return Success(message) && message["result"] is JsonObject result ? result : throw Invalid();
+    }
 
     static bool Matches(JsonNode? node, long id) => node is JsonValue value && value.TryGetValue<long>(out var number) && number == id;
 
     static bool Success(JsonObject message) => message["jsonrpc"]?.ToString() == "2.0" && !message.ContainsKey("method") && !message.ContainsKey("error");
-
-    static IEnumerable<string> Events(string body) => body.Replace("\r\n", "\n", StringComparison.Ordinal).Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
-        .Select(data => string.Join('\n', data.Split('\n').Where(line => line.StartsWith("data:", StringComparison.Ordinal)).Select(line => line[5..].TrimStart())))
-        .Where(text => text.Length != 0);
 }

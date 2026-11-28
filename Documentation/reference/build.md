@@ -51,6 +51,9 @@ An agent is never run with its permission checks switched off. It may read the p
 
 No credential is written into a prompt, a file the agent reads, an outcome or the log. A CLI bridge handles Studio access for Claude Code and ACP agents without giving them the bearer token. What the builder logs and reports is scrubbed of every credential it holds and of anything that looks like one.
 
+The builder host keeps the refresh grant out of the agent and its bridge child. It sends the access token only in the outgoing `Authorization` header to the pinned Studio MCP resource, never as agent configuration, protocol data or logs. The pinned resource is trusted not to reflect its credentials: successful tool data is forwarded unchanged. The local pipe restricts connections to the builder’s OS user. Its session identifier is for routing, not a security boundary between processes under the same account. A process running as that user can run the CLI and access the same credential store. Use separate OS accounts for mutually untrusted workloads.
+
+
 ## Verification, commits and outcomes
 
 The agent writes an outcome (`built`, `blocked`, `nothingToDo` or `failed`); the builder keeps only what Studio's build contract declares for that kind. Then:
