@@ -22,10 +22,11 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
     /// <inheritdoc/>
     public override async Task<int> ExecuteAsync(CommandContext context, BuildConnectSettings settings, CancellationToken cancellationToken)
     {
+        settings.WarnIfDeprecated(Console.Error);
         var format = settings.ResolveOutputFormat();
         var configuration = CliConfiguration.Load();
         var requested = StudioAddress.From(settings.Studio, settings.Organization);
-        var studio = SelectConnection(configuration.Studio, requested.Url, requested.Organization);
+        var studio = SelectConnection(configuration, requested.Url, requested.Organization);
         if (!Valid(studio))
         {
             OutputFormatter.WriteError(format, "Name the organization with --organization <name>. Add --studio <url> only for a Studio other than the hosted one.", errorCode: ExitCodes.ValidationErrorCode);
@@ -35,13 +36,11 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         try
         {
             _ = StudioOAuthAddress.Https(studio.Url);
-            var credentials = StudioCredentials.For(studio);
             var client = new StudioBuilderClient(StudioConnection.Http, new Uri(studio.Url), studio.Organization);
             await AuthenticateBuilder(settings, studio, client, cancellationToken);
-            configuration.Studio = studio;
-            configuration.Save();
-            await StudioSignIn.Connect(settings, studio, configuration, cancellationToken);
-            await credentials.DeleteLegacy(studio, cancellationToken);
+            var selection = new StudioSelection(configuration, studio);
+            await selection.Stage(cancellationToken);
+            await StudioSignIn.Connect(settings, studio, selection, cancellationToken);
             if (settings.NoWait) return ExitCodes.Success;
 
             var loop = new BuildLoop(client, (order, _, _) => Task.FromResult(new JsonObject()), BuildHostFactory.Log);
@@ -84,9 +83,11 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         client.Authenticate(studio.BuilderId, token);
     }
 
-    static StudioConfiguration SelectConnection(StudioConfiguration? current, string? url, string? organization)
+    static StudioConfiguration SelectConnection(CliConfiguration configuration, string? url, string? organization)
     {
-        if (current is not null && Matches(current, url, organization)) return current;
+        var current = configuration.Studio;
+        if (configuration.PendingStudio is { } pending && Matches(pending, url, organization)) return pending with { };
+        if (current is not null && Matches(current, url, organization)) return current with { };
         return new() { Url = url ?? StudioAddress.Hosted, Organization = organization ?? string.Empty };
     }
 

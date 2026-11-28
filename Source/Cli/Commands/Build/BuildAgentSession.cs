@@ -56,6 +56,8 @@ public sealed record BuildAgentSession(
 
     /// <summary>Gets the optional progress sink; modeling sessions default to no telemetry.</summary>
     public Action<BuildProgress> Progress { get; init; } = _ => { };
+
+    internal Guid? StudioSession { get; init; }
 }
 
 /// <summary>

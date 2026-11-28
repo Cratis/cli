@@ -1,7 +1,9 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using Cratis.Cli.Commands.Build;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json.Nodes;
 using Cratis.Cli.Commands.Direct;
 
 namespace Cratis.Cli.Commands.Studio;
@@ -9,13 +11,9 @@ namespace Cratis.Cli.Commands.Studio;
 /// <summary>Options fixed when the parent creates an agent session.</summary>
 public sealed class StudioBridgeSettings : CommandSettings
 {
-    /// <summary>Gets or sets the nonsecret binding selector.</summary>
-    [CommandOption("--binding <KEY>")]
-    public string? Binding { get; set; }
-
-    /// <summary>Gets or sets the modeling session identifier.</summary>
-    [CommandOption("--session <ID>")]
-    public Guid? Session { get; set; }
+    /// <summary>Gets or sets the local host endpoint, not a credential-store selector.</summary>
+    [CommandOption("--pipe <ID>")]
+    public string? Pipe { get; set; }
 }
 
 /// <summary>Forwards Studio MCP without handing agents a bearer credential.</summary>
@@ -26,33 +24,21 @@ public sealed class StudioBridgeCommand : AsyncCommand<StudioBridgeSettings>
     /// <inheritdoc/>
     public override async Task<int> ExecuteAsync(CommandContext context, StudioBridgeSettings settings, CancellationToken cancellationToken)
     {
-        try
+        if (!Guid.TryParseExact(settings.Pipe, "N", out var id)) return ExitCodes.AuthenticationError;
+        await using var pipe = new NamedPipeClientStream(".", $"cratis-studio-{id:N}", PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await pipe.ConnectAsync(5000, cancellationToken);
+        var input = new DirectMcpBoundedReader(Console.In, 1024 * 1024);
+        using var replies = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
+        await using var requests = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+        while (await input.ReadLine(cancellationToken) is { } line)
         {
-            var binding = StudioMcpBinding.From(CliConfiguration.Load().Studio);
-            if (binding is null || binding.Key != settings.Binding) throw new StudioSignInRequired();
-            var provider = StudioMcpTokens.Open(binding, StudioMcpGrants.Open());
-            using var http = new HttpClient(StudioOAuthHttp.Transport()) { Timeout = Timeout.InfiniteTimeSpan };
-            if (settings.Session is { } session) http.DefaultRequestHeaders.Add(ModelingSession.SessionHeader, session.ToString("D"));
-            using var bridge = new DirectMcpBridge(http, new Uri(binding.Resource), Access, TextWriter.Null, new StudioSignInRequired().Message);
-            await bridge.Run(Console.In, Console.Out, cancellationToken);
-            return ExitCodes.Success;
-
-            async Task<string> Access(string? rejected, CancellationToken token)
-            {
-                try
-                {
-                    return await provider.Access(rejected, token);
-                }
-                catch (StudioSignInRequired refused)
-                {
-                    throw new DirectAuthError(refused.Message);
-                }
-            }
+            if (JsonNode.Parse(line) is not JsonObject rpc) return ExitCodes.ValidationError;
+            await requests.WriteLineAsync(line.AsMemory(), cancellationToken);
+            if (rpc["id"] is null) continue;
+            var reply = await replies.ReadLineAsync(cancellationToken);
+            if (reply is null) return ExitCodes.AuthenticationError;
+            await Console.Out.WriteLineAsync(reply.AsMemory(), cancellationToken);
         }
-        catch (Exception ex) when (ex is StudioSignInRequired or StudioMcpError or DirectAuthError)
-        {
-            await Console.Error.WriteLineAsync("Studio tools unavailable. Run `cratis build connect` to sign in again.");
-            return ExitCodes.AuthenticationError;
-        }
+        return ExitCodes.Success;
     }
 }
