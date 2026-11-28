@@ -10,7 +10,8 @@ namespace Cratis.Cli.Commands.Studio;
 /// <summary>Stores a complete serialized Studio refresh grant in one Windows generic credential.</summary>
 /// <param name="api">The native credential API.</param>
 /// <param name="prefix">The credential target prefix; defaults to the one Studio grants use.</param>
-internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api, string prefix = WindowsStudioSecrets.GrantPrefix) : IDirectSecretStore
+/// <param name="credential">What the store holds, as named in failure messages.</param>
+internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api, string prefix = WindowsStudioSecrets.GrantPrefix, string credential = "Studio sign-in") : IDirectSecretStore
 {
     /// <summary>The target prefix Studio grants use.</summary>
     internal const string GrantPrefix = "Cratis.Studio.";
@@ -31,7 +32,7 @@ internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api, string pre
         cancellationToken.ThrowIfCancellationRequested();
         if (Encoding.UTF8.GetByteCount(value) > MaximumBlobBytes)
         {
-            throw new StudioMcpError("Could not save Studio sign-in: the grant exceeds the Windows credential size limit.");
+            throw new StudioMcpError($"Could not save {credential}: it exceeds the Windows credential size limit.");
         }
 
         var bytes = Encoding.UTF8.GetBytes(value);
@@ -41,7 +42,7 @@ internal sealed class WindowsStudioSecrets(IWindowsCredentialApi api, string pre
         }
         catch (DirectAuthError)
         {
-            throw new StudioMcpError("Could not save Studio sign-in in Windows Credential Manager.");
+            throw new StudioMcpError($"Could not save {credential} in Windows Credential Manager.");
         }
         finally
         {

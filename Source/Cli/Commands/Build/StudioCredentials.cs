@@ -69,7 +69,7 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     /// <returns>The credential store.</returns>
     internal static IDirectSecretStore Select(bool insecureFileStore, string home, string? platform = null, IWindowsCredentialApi? windowsApi = null) =>
         !insecureFileStore && (platform == "windows" || (platform is null && OperatingSystem.IsWindows()))
-            ? new WindowsStudioSecrets(windowsApi ?? new NativeWindowsCredentialApi(), WindowsStudioSecrets.BuilderPrefix)
+            ? new WindowsStudioSecrets(windowsApi ?? new NativeWindowsCredentialApi(), WindowsStudioSecrets.BuilderPrefix, "the Studio builder token")
             : DirectSecretStores.Select(insecureFileStore, home, platform);
 
     internal static async Task DeleteLegacy(StudioConfiguration studio, IDirectSecretStore native, IDirectSecretStore? file, CancellationToken cancellationToken)
