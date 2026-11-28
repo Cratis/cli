@@ -41,7 +41,7 @@ public class when_the_token_has_expired : Specification
         {
             var message = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
             if (message["id"] is null) return new HttpResponseMessage(HttpStatusCode.Accepted);
-            var result = new JsonObject();
+            var result = new JsonObject { ["protocolVersion"] = "2025-06-18" };
             if (message["method"]!.GetValue<string>() == "tools/call")
             {
                 Calls.Add(message.ToJsonString());

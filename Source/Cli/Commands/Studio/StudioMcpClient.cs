@@ -18,6 +18,7 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
     const string ProtocolVersion = "2025-06-18";
 
     string? _session;
+    string? _version;
     long _nextId;
 
     internal int ResponseLimit { get; init; } = 16 * 1024 * 1024;
@@ -38,13 +39,9 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
         cancellationToken = deadline.Token;
         await Open(cancellationToken);
         var result = await Request("tools/call", new JsonObject { ["name"] = name, ["arguments"] = arguments }, cancellationToken);
-        var text = string.Concat((result?["content"] as JsonArray ?? []).Select(block => block?["text"]?.GetValue<string>()));
-        if (result?["isError"] is JsonValue isError && isError.TryGetValue<bool>(out var failed) && failed)
-        {
-            throw new StudioMcpError($"The tool {name} failed.");
-        }
-
+        if (Failed(result)) throw new StudioMcpError($"The tool {name} failed.");
         if (result?["structuredContent"] is JsonNode structured) return structured.DeepClone();
+        var text = string.Concat((result?["content"] as JsonArray ?? []).Select(Text));
         try
         {
             return JsonNode.Parse(text);
@@ -62,9 +59,15 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
         var message = new JsonObject { ["jsonrpc"] = "2.0", ["method"] = input["method"]?.DeepClone(), ["params"] = input["params"]?.DeepClone() };
         if (input["id"] is not null) message["id"] = Interlocked.Increment(ref _nextId);
         var result = await Send(message, deadline.Token, admitted: admitted);
-        if (result is JsonObject tool && tool["isError"]?.GetValue<bool>() == true) throw new StudioMcpError("Studio tool failed.");
+        if (Failed(result)) throw new StudioMcpError("Studio tool failed.");
         return result;
     }
+
+    static bool Failed(JsonNode? result) => result?["isError"]?.GetValueKind() == JsonValueKind.True;
+
+    static string? Text(JsonNode? block) => block is JsonObject obj ? StringValue(obj["text"]) : null;
+
+    static string? StringValue(JsonNode? field) => field?.GetValueKind() == JsonValueKind.String ? field.GetValue<string>() : null;
 
     async Task Open(CancellationToken cancellationToken)
     {
@@ -95,8 +98,8 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await access(rejected, cancellationToken));
         request.Headers.Accept.ParseAdd("application/json");
         request.Headers.Accept.ParseAdd("text/event-stream");
-        request.Headers.Add("MCP-Protocol-Version", ProtocolVersion);
-        if (!string.IsNullOrEmpty(_session)) request.Headers.Add("Mcp-Session-Id", _session);
+        var initialize = message["method"]?.ToString() == "initialize";
+        if (!initialize) SetSessionHeaders(request);
 
         if (admitted?.Invoke() == false) throw new StudioMcpError("Studio prompt is no longer approved.");
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
@@ -106,12 +109,26 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
             return await Send(message, cancellationToken, request.Headers.Authorization.Parameter, admitted);
         }
 
-        if (response.Headers.TryGetValues("Mcp-Session-Id", out var sessions)) _session = sessions.FirstOrDefault() ?? _session;
         if (!response.IsSuccessStatusCode) throw new StudioMcpError($"Studio's MCP server answered {(int)response.StatusCode}.");
         if (message["id"] is null) return null;
 
         var result = await StudioResponse.Read(response.Content, message["id"]!.GetValue<long>(), ResponseLimit, cancellationToken);
-        if (StudioResponse.Contains(result, request.Headers.Authorization.Parameter!)) throw new StudioMcpError("Studio returned unsafe content.");
+        if (initialize) AcceptSession(result, response);
         return result;
+    }
+
+    void AcceptSession(JsonNode result, HttpResponseMessage response)
+    {
+        var version = StringValue(result["protocolVersion"]);
+        if (!DateOnly.TryParseExact(version, "yyyy-MM-dd", out _))
+            throw new StudioMcpError("Studio returned an invalid MCP protocol version.");
+        _version = version;
+        _session = response.Headers.TryGetValues("Mcp-Session-Id", out var sessions) ? sessions.FirstOrDefault() : null;
+    }
+
+    void SetSessionHeaders(HttpRequestMessage request)
+    {
+        if (_version is not null) request.Headers.Add("MCP-Protocol-Version", _version);
+        if (!string.IsNullOrEmpty(_session)) request.Headers.Add("Mcp-Session-Id", _session);
     }
 }
