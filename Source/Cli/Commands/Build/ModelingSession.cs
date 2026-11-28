@@ -78,6 +78,11 @@ public sealed class ModelingSession(
                 if (!_ended) await _delay(PollInterval, cancellationToken);
             }
         }
+        catch (StudioSignInRequired)
+        {
+            _ended = true;
+            throw;
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
@@ -158,6 +163,12 @@ public sealed class ModelingSession(
         }
         catch (OperationCanceledException)
         {
+        }
+        catch (StudioSignInRequired)
+        {
+            _ended = true;
+            stopWorking();
+            throw;
         }
         catch (StudioMcpError error)
         {

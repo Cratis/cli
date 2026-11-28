@@ -6,6 +6,10 @@ using Cratis.Cli.Commands.Direct;
 namespace Cratis.Cli.Commands.Studio;
 
 /// <summary>Serializes rotation across CLI processes. Only publishes access after durable replacement.</summary>
+/// <param name="binding">binding for the bound Studio connection.</param>
+/// <param name="grants">grants for the bound Studio connection.</param>
+/// <param name="gate">gate for the bound Studio connection.</param>
+/// <param name="refresh">refresh for the bound Studio connection.</param>
 internal sealed class StudioMcpTokens(StudioMcpBinding binding, StudioMcpGrants grants, IDirectRefreshLock gate,
     Func<StudioMcpGrant, CancellationToken, Task<StudioOAuthTokens>> refresh)
 {
@@ -35,7 +39,7 @@ internal sealed class StudioMcpTokens(StudioMcpBinding binding, StudioMcpGrants 
             await grants.Delete(binding, cancellationToken);
             throw;
         }
-        await grants.Save(fresh.Grant, cancellationToken);
+        await grants.Save(fresh.Grant, CancellationToken.None);
         if (fresh.Access == rejected) throw new StudioSignInRequired();
         _current = fresh;
         return fresh.Access;

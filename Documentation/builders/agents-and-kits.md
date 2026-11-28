@@ -29,7 +29,7 @@ cratis build run --agent claude --verify "dotnet test"
 - **A prompt** filled from the order, telling it which slices to build and where to write its outcome. The order itself is in a folder outside the project.
 - **The Screenplay session guidance**, the version Studio pins, unless you add `--no-guidance`.
 - **The kit's instructions and skills**, when the project has a kit.
-- **Tools**: Screenplay's tools on the order's model, and Studio's board tools when the organization's MCP credential is configured.
+- **Tools**: Screenplay's tools on the order's model, and Studio's board tools when Studio sign-in is configured.
 
 The agent writes the same [outcome](write-a-generator.mdx#the-outcome) a generator does. If it stops without one, the CLI asks it to go on, up to twice.
 
@@ -44,11 +44,10 @@ Progress is redacted and best effort: a bounded queue may drop updates with a lo
 ### Give agents Studio's tools
 
 ```bash
-export CRATIS_STUDIO_MCP_SECRET=...   # the organization's MCP client secret
-cratis build connect --studio --organization acme --mcp-client-id <client id>
+cratis build connect --studio --organization acme
 ```
 
-The client id and secret come from **Organization settings › MCP** in Studio. The secret is read from `CRATIS_STUDIO_MCP_SECRET`, or asked for in the terminal; it is never taken on the command line. The same credential lets `cratis studio fetch` export the context of a slice, feature, event model or domain.
+Sign in through the browser and select the same organization. The CLI stores the renewable Studio grant in your OS credential store. A CLI bridge renews access for agent tools; the agent never receives the Studio bearer. Prompt confirmation and the agent’s read-tool list are unchanged.
 
 ## Build kits
 

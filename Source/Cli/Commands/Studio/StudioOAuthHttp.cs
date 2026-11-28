@@ -8,12 +8,15 @@ namespace Cratis.Cli.Commands.Studio;
 /// <summary>Credential-isolated transport for Studio metadata and OAuth exchanges.</summary>
 internal static class StudioOAuthHttp
 {
-    internal static readonly HttpClient Client = new(new HttpClientHandler
+    internal static readonly HttpClient Client = new(Transport()) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 65536 };
+    internal static readonly HttpClient Tools = new(Transport()) { Timeout = TimeSpan.FromMinutes(5) };
+
+    internal static HttpClientHandler Transport() => new()
     {
         AllowAutoRedirect = false,
         CheckCertificateRevocationList = true,
         UseCookies = false
-    }) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 65536 };
+    };
 
     internal static async Task<JsonObject> Get(HttpClient http, Uri address, CancellationToken cancellationToken)
     {

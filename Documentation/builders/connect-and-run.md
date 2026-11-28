@@ -22,6 +22,9 @@ cratis build connect --studio --organization acme
 
 The command creates a token on this machine, registers it with the organization and prints a short code. The token is kept in the operating system's credential store and never leaves the machine except to Studio. `--name` sets what maintainers see the builder as; it defaults to the machine's name.
 
+Connect also opens Cratis Identity in your browser. Select the same organization and grant Studio read, write and offline access. Builder approval and Studio sign-in are separate: if sign-in fails, rerun `cratis build connect` without `--force`. For a service, sign in interactively as its OS user first. Tools renew access automatically; if renewal is refused, run `cratis build connect` again. `--insecure-file-store` applies only to the builder token.
+
+
 ## Have it approved
 
 `connect` waits until a maintainer approves the builder. In Studio, the maintainer opens **Organization settings › Builders**, finds the builder marked **Waiting for approval**, selects **Approve** and types the code the builder printed. The code is good for 15 minutes; after that, run `cratis build connect` again for a new one.
@@ -83,7 +86,7 @@ cratis build service uninstall
 cratis build status
 ```
 
-Shows the Studio and organization, whether the builder token and Studio's MCP credential are stored, and the kit and agent of the current folder. It changes nothing.
+Shows the Studio and organization, whether the builder token and the Studio sign-in grant are stored, and the kit and agent of the current folder. It changes nothing.
 
 ## Exit codes
 

@@ -7,7 +7,7 @@ namespace Cratis.Cli.Commands.Build;
 
 /// <summary>
 /// The Studio this machine is connected to, with its credentials read from the credential store: the builder client and,
-/// when the organization's MCP credential is configured, the client for Studio's MCP tools.
+/// when Studio sign-in is configured, the client for Studio's MCP tools.
 /// </summary>
 /// <param name="Configuration">The connection's configuration.</param>
 /// <param name="Builder">The builder client, authenticated when the builder is registered.</param>
@@ -54,11 +54,9 @@ internal sealed record StudioConnection(StudioConfiguration Configuration, Studi
         var token = await credentials.BuilderToken(configuration, cancellationToken);
         if (configuration.BuilderId is { } builderId && token is not null) builder.Authenticate(builderId, token);
 
-        var secret = await credentials.McpSecret(configuration, cancellationToken);
-        var mcp = configuration is { McpUrl: { } url, McpClientId: { } clientId } && secret is not null
-            ? new StudioMcpClient(Http, new Uri(url), clientId, secret)
-            : null;
-        return new(configuration, builder, mcp, [.. new[] { token, secret }.OfType<string>()], configuration.BuilderId is not null && token is not null, token);
+        var binding = StudioMcpBinding.From(configuration);
+        var mcp = binding is null ? null : new StudioMcpClient(StudioOAuthHttp.Tools, new Uri(binding.Resource), StudioMcpTokens.Open(binding, StudioMcpGrants.Open()).Access);
+        return new(configuration, builder, mcp, token is null ? [] : [token], configuration.BuilderId is not null && token is not null, token);
     }
 
     /// <summary>

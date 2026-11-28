@@ -7,10 +7,20 @@ using Cratis.Cli.Commands.Build;
 namespace Cratis.Cli.Commands.Studio;
 
 /// <summary>Establishes independent trust pins before credential use.</summary>
+/// <param name="http">http for the bound Studio connection.</param>
 internal sealed class StudioOAuthAddress(HttpClient http)
 {
     const string HostedResource = "https://mcp.cratis.studio/mcp";
     const string HostedIssuer = "https://identity.cratis.studio/";
+
+    internal static Uri Https(string? value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri is not { Scheme: "https", UserInfo.Length: 0, Fragment.Length: 0, Query.Length: 0 })
+            throw new StudioMcpError("Studio OAuth requires an HTTPS address without user information, query or fragment.");
+        return uri;
+    }
+
+    internal static bool SameOrigin(Uri left, Uri right) => left.GetLeftPart(UriPartial.Authority) == right.GetLeftPart(UriPartial.Authority);
 
     internal async Task<StudioMcpBinding> Resolve(StudioConfiguration studio, string? resourcePin, string? issuerPin, CancellationToken cancellationToken)
     {
@@ -30,15 +40,6 @@ internal sealed class StudioOAuthAddress(HttpClient http)
     {
         if (!hostedPair && !SameOrigin(site, resource)) throw new StudioMcpError("Specify the independent cross-origin Studio tool address with --mcp-url.");
     }
-
-    internal static Uri Https(string? value)
-    {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri is not { Scheme: "https", UserInfo.Length: 0, Fragment.Length: 0, Query.Length: 0 })
-            throw new StudioMcpError("Studio OAuth requires an HTTPS address without user information, query or fragment.");
-        return uri;
-    }
-
-    internal static bool SameOrigin(Uri left, Uri right) => left.GetLeftPart(UriPartial.Authority) == right.GetLeftPart(UriPartial.Authority);
 
     static Uri Resource(string value)
     {

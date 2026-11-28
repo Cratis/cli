@@ -17,7 +17,7 @@ public class when_the_token_has_expired : Specification
     async Task Because()
     {
         using var http = new HttpClient(_server);
-        _answer = await new StudioMcpClient(http, new Uri("https://mcp.studio.test"), "acme", "client-secret").Call("studio_get_structure", [], CancellationToken.None);
+        _answer = await new StudioMcpClient(http, new Uri("https://mcp.studio.test"), _server.Access).Call("studio_get_structure", [], CancellationToken.None);
     }
 
     [Fact] void should_exchange_the_credential_again() => _server.Tokens.ShouldEqual(2);
@@ -27,14 +27,14 @@ public class when_the_token_has_expired : Specification
     {
         public int Tokens { get; private set; }
 
+        public Task<string> Access(string? rejected, CancellationToken cancellationToken)
+        {
+            if (Tokens == 0 || rejected is not null) Tokens++;
+            return Task.FromResult($"token-{Tokens}");
+        }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri!.AbsolutePath == "/.cratis/token")
-            {
-                Tokens++;
-                return Json($"{{\"access_token\":\"token-{Tokens}\"}}");
-            }
-
             if (request.Headers.Authorization?.Parameter == "token-1") return new HttpResponseMessage(HttpStatusCode.Unauthorized);
             var message = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!;
             if (message["id"] is null) return new HttpResponseMessage(HttpStatusCode.Accepted);

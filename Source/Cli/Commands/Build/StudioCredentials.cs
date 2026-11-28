@@ -47,19 +47,9 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     public Task SaveBuilderToken(StudioConfiguration studio, string token, CancellationToken cancellationToken) => secrets.Write(studio.BuilderTokenKey, token, cancellationToken);
 
     /// <summary>
-    /// Reads the MCP client secret.
+    /// Deletes the obsolete Studio tool entry after a verified sign-in.
     /// </summary>
     /// <param name="studio">The Studio connection.</param>
-    /// <param name="cancellationToken">Cancels the read.</param>
-    /// <returns>The secret, or <see langword="null"/> when none is stored.</returns>
-    public Task<string?> McpSecret(StudioConfiguration studio, CancellationToken cancellationToken) => secrets.Read(studio.McpSecretKey, cancellationToken);
-
-    /// <summary>
-    /// Stores the MCP client secret.
-    /// </summary>
-    /// <param name="studio">The Studio connection.</param>
-    /// <param name="secret">The secret.</param>
-    /// <param name="cancellationToken">Cancels the write.</param>
-    /// <returns>A task that completes when the secret is stored.</returns>
-    public Task SaveMcpSecret(StudioConfiguration studio, string secret, CancellationToken cancellationToken) => secrets.Write(studio.McpSecretKey, secret, cancellationToken);
+    /// <param name="cancellationToken">Cancels deletion.</param>
+    public Task DeleteLegacy(StudioConfiguration studio, CancellationToken cancellationToken) => secrets.Delete(studio.LegacyToolKey, cancellationToken);
 }

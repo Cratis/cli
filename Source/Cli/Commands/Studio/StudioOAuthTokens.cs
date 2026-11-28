@@ -7,6 +7,9 @@ using System.Text.Json.Nodes;
 namespace Cratis.Cli.Commands.Studio;
 
 /// <summary>Token endpoint response. Only the renewable grant may enter the vault.</summary>
+/// <param name="Access">Access for the bound Studio connection.</param>
+/// <param name="Expires">Expires for the bound Studio connection.</param>
+/// <param name="Grant">Grant for the bound Studio connection.</param>
 internal sealed record StudioOAuthTokens(string Access, DateTimeOffset Expires, StudioMcpGrant Grant)
 {
     public override string ToString() => nameof(StudioOAuthTokens);
@@ -30,7 +33,8 @@ internal sealed record StudioOAuthTokens(string Access, DateTimeOffset Expires, 
 
     static string Value(JsonObject json, string name, string? fallback = null)
     {
-        var value = json.ContainsKey(name) ? (json[name] as JsonValue)?.GetValue<string>() : fallback;
+        var value = fallback;
+        if (json.ContainsKey(name) && (json[name] is not JsonValue scalar || !scalar.TryGetValue<string>(out value))) throw StudioOAuthHttp.Invalid();
         return !string.IsNullOrWhiteSpace(value) ? value : throw StudioOAuthHttp.Invalid();
     }
 
@@ -39,7 +43,8 @@ internal sealed record StudioOAuthTokens(string Access, DateTimeOffset Expires, 
         if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
         {
             var error = await StudioOAuthHttp.Object(response, cancellationToken);
-            if (error["error"]?.ToString() is "invalid_grant" or "access_denied") throw new StudioSignInRequired();
+            var code = error["error"]?.ToString();
+            if (code == "invalid_grant" || code == "access_denied") throw new StudioSignInRequired();
         }
         throw new StudioMcpError($"Studio token exchange returned HTTP {(int)response.StatusCode}. No Studio tool was called.");
     }

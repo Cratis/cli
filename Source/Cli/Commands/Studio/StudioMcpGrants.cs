@@ -13,6 +13,10 @@ internal sealed class StudioMcpGrants(IDirectSecretStore store)
         ? new WindowsStudioSecrets(new NativeWindowsCredentialApi())
         : DirectSecretStores.Select(false, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
 
+    internal static bool IsValid(StudioMcpGrant grant) => grant.Version == 1 && !string.IsNullOrWhiteSpace(grant.RefreshToken) &&
+        grant.Scopes is not null && StudioMcpBinding.RequestedScopes.Split(' ').ToHashSet(StringComparer.Ordinal)
+            .SetEquals(grant.Scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
     internal async Task<StudioMcpGrant?> Read(StudioMcpBinding binding, CancellationToken cancellationToken)
     {
         var value = await store.Read(binding.Key, cancellationToken);
@@ -37,8 +41,4 @@ internal sealed class StudioMcpGrants(IDirectSecretStore store)
     }
 
     internal Task Delete(StudioMcpBinding binding, CancellationToken cancellationToken) => store.Delete(binding.Key, cancellationToken);
-
-    internal static bool IsValid(StudioMcpGrant grant) => grant.Version == 1 && !string.IsNullOrWhiteSpace(grant.RefreshToken) &&
-        grant.Scopes is not null && StudioMcpBinding.RequestedScopes.Split(' ').ToHashSet(StringComparer.Ordinal)
-            .SetEquals(grant.Scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries));
 }

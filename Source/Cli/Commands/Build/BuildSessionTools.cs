@@ -32,10 +32,9 @@ public static class BuildSessionTools
     /// Describes the servers of a session.
     /// </summary>
     /// <param name="modelRoot">The folder holding the Screenplay documents, or <see langword="null"/> to leave Screenplay's tools out.</param>
-    /// <param name="studioMcp">The address of Studio's MCP server, or <see langword="null"/>.</param>
-    /// <param name="studioToken">The bearer token for Studio's MCP server, or <see langword="null"/>.</param>
+    /// <param name="selector">The fixed nonsecret Studio binding selector.</param>
     /// <returns>The servers.</returns>
-    public static IReadOnlyList<BuildAgentTool> For(string? modelRoot, string? studioMcp, string? studioToken)
+    public static IReadOnlyList<BuildAgentTool> For(string? modelRoot, string? selector)
     {
         var tools = new List<BuildAgentTool>();
         if (modelRoot is not null)
@@ -44,9 +43,10 @@ public static class BuildSessionTools
             tools.Add(new(Screenplay, program, [.. arguments, "screenplay", "mcp", modelRoot], null, null, []));
         }
 
-        if (studioMcp is not null && studioToken is not null)
+        if (selector is not null)
         {
-            tools.Add(new(Studio, null, [], $"{studioMcp.TrimEnd('/')}/mcp", studioToken, StudioReadOnlyTools));
+            var (program, arguments) = CurrentCli();
+            tools.Add(new(Studio, program, [.. arguments, "studio", "_bridge", "--binding", selector], null, null, StudioReadOnlyTools));
         }
 
         return tools;

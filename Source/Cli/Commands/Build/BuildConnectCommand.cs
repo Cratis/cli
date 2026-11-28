@@ -3,6 +3,7 @@
 
 using System.Text.Json.Nodes;
 using Cratis.Cli.Commands.Direct;
+using Cratis.Cli.Commands.Studio;
 
 namespace Cratis.Cli.Commands.Build;
 
@@ -16,7 +17,6 @@ namespace Cratis.Cli.Commands.Build;
     Branch = typeof(BuildBranch))]
 [CliExample("build", "connect", "--studio", "--organization", "acme")]
 [CliExample("build", "connect", "--studio", "https://studio.example.com", "--organization", "acme")]
-[CliExample("build", "connect", "--studio", "--organization", "acme", "--mcp-client-id", "acme")]
 public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
 {
     /// <inheritdoc/>
@@ -25,9 +25,7 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         var format = settings.ResolveOutputFormat();
         var configuration = CliConfiguration.Load();
         var requested = StudioAddress.From(settings.Studio, settings.Organization);
-        var studio = configuration.Studio is { } current && (requested.Url is null || Same(current.Url, requested.Url)) && (requested.Organization is null || current.Organization == requested.Organization)
-            ? current
-            : new StudioConfiguration { Url = requested.Url ?? StudioAddress.Hosted, Organization = requested.Organization ?? string.Empty };
+        var studio = SelectConnection(configuration.Studio, requested.Url, requested.Organization);
         if (studio.Url.Length == 0 || studio.Organization.Length == 0 || !Uri.TryCreate(studio.Url, UriKind.Absolute, out _))
         {
             OutputFormatter.WriteError(format, "Name the organization with --organization <name>. Add --studio <url> only for a Studio other than the hosted one.", errorCode: ExitCodes.ValidationErrorCode);
@@ -36,6 +34,7 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         studio.InsecureFileStore = settings.InsecureFileStore || studio.InsecureFileStore;
         try
         {
+            _ = StudioOAuthAddress.Https(studio.Url);
             var credentials = StudioCredentials.For(studio);
             var client = new StudioBuilderClient(StudioConnection.Http, new Uri(studio.Url), studio.Organization);
             var token = settings.Force ? null : await credentials.BuilderToken(studio, cancellationToken);
@@ -50,9 +49,10 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
                 AnsiConsole.MarkupLineInterpolated($"Registered [bold]{name}[/] with {studio.Organization}. Ask a maintainer to approve it in Studio under Settings > Builders with the code [bold]{registration.Code}[/] before {registration.Expires.ToLocalTime():t}.");
             }
 
-            await ConfigureMcp(settings, studio, credentials, cancellationToken);
             configuration.Studio = studio;
             configuration.Save();
+            await StudioSignIn.Connect(settings, studio, configuration, cancellationToken);
+            await credentials.DeleteLegacy(studio, cancellationToken);
             client.Authenticate(studio.BuilderId, token);
             if (settings.NoWait) return ExitCodes.Success;
 
@@ -61,6 +61,11 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
             await client.Disconnect(cancellationToken);
             OutputFormatter.WriteMessage(format, $"{welcome.Name} is approved and connected to {studio.Organization}. Start building with 'cratis build run'.");
             return ExitCodes.Success;
+        }
+        catch (Exception exception) when (exception is StudioSignInRequired or StudioMcpError)
+        {
+            OutputFormatter.WriteError(format, exception.Message, errorCode: ExitCodes.AuthenticationErrorCode);
+            return ExitCodes.AuthenticationError;
         }
         catch (StudioBuilderRefused refused)
         {
@@ -74,36 +79,11 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         }
     }
 
+    static StudioConfiguration SelectConnection(StudioConfiguration? current, string? url, string? organization)
+    {
+        if (current is not null && (url is null || Same(current.Url, url)) && (organization is null || organization == current.Organization)) return current;
+        return new() { Url = url ?? StudioAddress.Hosted, Organization = organization ?? string.Empty };
+    }
+
     static bool Same(string left, string right) => string.Equals(left.TrimEnd('/'), right.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
-
-    static async Task ConfigureMcp(BuildConnectSettings settings, StudioConfiguration studio, StudioCredentials credentials, CancellationToken cancellationToken)
-    {
-        if (settings.McpClientId is null) return;
-        var secret = Environment.GetEnvironmentVariable(BuildConnectSettings.McpSecretVariable);
-        if (string.IsNullOrEmpty(secret))
-        {
-            if (!GlobalSettings.IsInteractiveEnvironment()) throw new DirectAuthError($"Give the MCP client secret in {BuildConnectSettings.McpSecretVariable}.");
-            secret = await new TextPrompt<string>("MCP client secret:").Secret().ShowAsync(AnsiConsole.Console, cancellationToken);
-        }
-
-        studio.McpClientId = settings.McpClientId;
-        studio.McpUrl = settings.McpUrl?.TrimEnd('/') ?? await StudioMcpAddress(studio, cancellationToken);
-        await credentials.SaveMcpSecret(studio, secret, cancellationToken);
-    }
-
-    static async Task<string> StudioMcpAddress(StudioConfiguration studio, CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var response = await StudioConnection.Http.GetAsync(new Uri(new Uri(studio.Url), "/api/builders/session"), cancellationToken);
-            var tools = response.IsSuccessStatusCode ? JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken))?["tools"] as JsonArray : null;
-            var url = tools?.OfType<JsonObject>().FirstOrDefault(tool => tool["name"]?.GetValue<string>() == BuildSessionTools.Studio)?["url"]?.GetValue<string>();
-            if (url is not null) return url.EndsWith("/mcp", StringComparison.Ordinal) ? url[..^4] : url;
-        }
-        catch (Exception exception) when (exception is HttpRequestException or JsonException)
-        {
-        }
-
-        return "https://mcp.cratis.studio";
-    }
 }
