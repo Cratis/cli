@@ -19,34 +19,38 @@ public class SetValueCommand : AsyncCommand<SetValueSettings>
     public override Task<int> ExecuteAsync(CommandContext context, SetValueSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
-        var config = CliConfiguration.Load();
-        var ctx = config.GetCurrentContext();
-
-        switch (settings.Key.ToLowerInvariant().Replace(' ', '-').Replace('_', '-'))
+        return CliConfiguration.Update(
+        (config, save) =>
         {
-            case "server":
-                ctx.Server = settings.Value;
-                break;
-            case "event-store":
-                ctx.EventStore = settings.Value;
-                break;
-            case "namespace":
-                ctx.Namespace = settings.Value;
-                break;
-            case "client-id":
-                ctx.ClientId = settings.Value;
-                break;
-            case "client-secret":
-                ctx.ClientSecret = settings.Value;
-                break;
-            default:
-                OutputFormatter.WriteError(format, $"Unknown context key: '{settings.Key}'", "Valid keys: server, event-store, namespace, client-id, client-secret", ExitCodes.NotFoundCode);
-                return Task.FromResult(ExitCodes.NotFound);
-        }
+            var ctx = config.GetCurrentContext();
 
-        config.Save();
-        var displayValue = settings.Key.ToLowerInvariant().Replace(' ', '-').Replace('_', '-') == "client-secret" ? "********" : settings.Value;
-        OutputFormatter.WriteMessage(format, $"Set '{settings.Key}' to '{displayValue}' in context '{config.ActiveContextName}'");
-        return Task.FromResult(ExitCodes.Success);
+            switch (settings.Key.ToLowerInvariant().Replace(' ', '-').Replace('_', '-'))
+            {
+                case "server":
+                    ctx.Server = settings.Value;
+                    break;
+                case "event-store":
+                    ctx.EventStore = settings.Value;
+                    break;
+                case "namespace":
+                    ctx.Namespace = settings.Value;
+                    break;
+                case "client-id":
+                    ctx.ClientId = settings.Value;
+                    break;
+                case "client-secret":
+                    ctx.ClientSecret = settings.Value;
+                    break;
+                default:
+                    OutputFormatter.WriteError(format, $"Unknown context key: '{settings.Key}'", "Valid keys: server, event-store, namespace, client-id, client-secret", ExitCodes.NotFoundCode);
+                    return ExitCodes.NotFound;
+            }
+
+            save();
+            var displayValue = settings.Key.ToLowerInvariant().Replace(' ', '-').Replace('_', '-') == "client-secret" ? "********" : settings.Value;
+            OutputFormatter.WriteMessage(format, $"Set '{settings.Key}' to '{displayValue}' in context '{config.ActiveContextName}'");
+            return ExitCodes.Success;
+        },
+        cancellationToken);
     }
 }

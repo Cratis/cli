@@ -68,7 +68,20 @@ public class UseLlmCommand : AsyncCommand<UseLlmSettings>
             model = await PromptForModel(kind, cancellationToken);
         }
 
-        SaveConfiguration(kind, endpoint, apiKey, model);
+        await CliConfiguration.Update(
+        (config, save) =>
+        {
+            config.Llm = new LlmConfiguration
+            {
+                Kind = kind,
+                Endpoint = NullIfEmpty(endpoint),
+                ApiKey = NullIfEmpty(apiKey),
+                Model = NullIfEmpty(model)
+            };
+            save();
+            return ExitCodes.Success;
+        },
+        cancellationToken);
 
         OutputFormatter.WriteMessage(format, ConfirmationMessage(kind, model));
         return ExitCodes.Success;
@@ -99,19 +112,6 @@ public class UseLlmCommand : AsyncCommand<UseLlmSettings>
         }
 
         return await AnsiConsole.PromptAsync(prompt, cancellationToken);
-    }
-
-    static void SaveConfiguration(string kind, string? endpoint, string? apiKey, string? model)
-    {
-        var config = CliConfiguration.Load();
-        config.Llm = new LlmConfiguration
-        {
-            Kind = kind,
-            Endpoint = NullIfEmpty(endpoint),
-            ApiKey = NullIfEmpty(apiKey),
-            Model = NullIfEmpty(model)
-        };
-        config.Save();
     }
 
     static string ConfirmationMessage(string kind, string? model) =>

@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Text.Json.Nodes;
 using Cratis.Cli.Commands.Direct;
 using Cratis.Cli.Commands.Studio;
 
@@ -37,16 +36,13 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         {
             _ = StudioOAuthAddress.Https(studio.Url);
             var client = BuilderTransport.Connect(studio.Url, studio.Organization);
-            await AuthenticateBuilder(settings, studio, client, cancellationToken);
             var selection = new StudioSelection(configuration, studio);
-            await selection.Stage(cancellationToken);
-            await StudioSignIn.Connect(settings, studio, selection, cancellationToken);
-            if (settings.NoWait) return ExitCodes.Success;
-
-            var loop = new BuildLoop(client, (order, _, _) => Task.FromResult(new JsonObject()), BuildHostFactory.Log);
-            var welcome = await loop.Connect(BuilderManifests.For(null, "cratis build"), cancellationToken);
-            await client.Disconnect(cancellationToken);
-            OutputFormatter.WriteMessage(format, $"{welcome.Name} is approved and connected to {studio.Organization}. Start building with 'cratis build run'.");
+            var connection = new StudioBuilderConnection(studio, client, StudioCredentials.For(studio), selection);
+            var welcome = await connection.Connect(settings, ct => StudioSignIn.VerifyConnection(settings, studio, ct), cancellationToken);
+            if (welcome is not null)
+            {
+                OutputFormatter.WriteMessage(format, $"{welcome.Name} is approved and connected to {studio.Organization}. Start building with 'cratis build run'.");
+            }
             return ExitCodes.Success;
         }
         catch (Exception exception) when (exception is StudioSignInRequired or StudioMcpError)
@@ -69,23 +65,6 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
             OutputFormatter.WriteError(format, exception.Message, errorCode: ExitCodes.ConnectionErrorCode);
             return ExitCodes.ConnectionError;
         }
-    }
-
-    static async Task AuthenticateBuilder(BuildConnectSettings settings, StudioConfiguration studio, StudioBuilderClient client, CancellationToken cancellationToken)
-    {
-        var credentials = StudioCredentials.For(studio);
-        var token = settings.Force ? null : await credentials.BuilderToken(studio, cancellationToken);
-        if (studio.BuilderId is null || token is null)
-        {
-            token = StudioCredentials.NewToken();
-            var name = settings.Name ?? studio.BuilderName ?? Environment.MachineName;
-            var registration = await client.Register(name, Environment.MachineName, token, cancellationToken);
-            studio.BuilderId = registration.BuilderId;
-            studio.BuilderName = name;
-            await credentials.SaveBuilderToken(studio, token, cancellationToken);
-            AnsiConsole.MarkupLineInterpolated($"Registered [bold]{name}[/] with {studio.Organization}. Ask a maintainer to approve it in Studio under Settings > Builders with the code [bold]{registration.Code}[/] before {registration.Expires.ToLocalTime():t}.");
-        }
-        client.Authenticate(studio.BuilderId, token);
     }
 
     static StudioConfiguration SelectConnection(CliConfiguration configuration, string? url, string? organization)

@@ -37,7 +37,7 @@ public class when_switching_organizations
         live.PendingStudio.ShouldEqual(candidate);
         var pending = scenario == "superseded" ? candidate with { Organization = "C" } : candidate;
         live.PendingStudio = pending;
-        Task Publish() => selection.Publish(b, grants, new(1, b, StudioMcpBinding.RequestedScopes, "replacement"), CancellationToken.None);
+        Task Publish() => selection.Publish((b, grants, new(1, b, StudioMcpBinding.RequestedScopes, "replacement")), CancellationToken.None);
         var count = 0;
         var organization = scenario == "wrong organization" ? a.Organization : b.Organization;
         using var http = new HttpClient(new an_oauth_server(_ => ++count switch
@@ -47,7 +47,11 @@ public class when_switching_organizations
             _ => an_oauth_server.Json($$"""{"jsonrpc":"2.0","id":2,"result":{"structuredContent":{"organization":"{{organization}}"} } }""")
         }));
         var client = new StudioMcpClient(http, new Uri(b.Resource), (_, _) => Task.FromResult("fixture"));
-        (await Catch.Exception(() => StudioSignIn.VerifyThenPublish(client, b, Publish, CancellationToken.None))).ShouldNotBeNull();
+        (await Catch.Exception(async () =>
+        {
+            await StudioSignIn.Verify(client, b, CancellationToken.None);
+            await Publish();
+        })).ShouldNotBeNull();
         live.Studio.ShouldEqual(prior);
         live.PendingStudio.ShouldEqual(pending);
         (await grants.Read(a, CancellationToken.None))!.RefreshToken.ShouldEqual("original");

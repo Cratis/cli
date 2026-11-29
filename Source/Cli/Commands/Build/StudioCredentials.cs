@@ -85,4 +85,22 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
             // No plaintext store was created for this user.
         }
     }
+
+    internal Task DeleteBuilderToken(StudioConfiguration studio) => secrets.Delete(studio.BuilderTokenKey, CancellationToken.None);
+
+    internal async Task PublishBuilderToken(StudioConfiguration studio, string token, Action publish, CancellationToken cancellationToken)
+    {
+        // The new slot is unreachable through the active configuration until publication succeeds.
+        try
+        {
+            await SaveBuilderToken(studio, token, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            publish();
+        }
+        catch
+        {
+            await secrets.Delete(studio.BuilderTokenKey, CancellationToken.None);
+            throw;
+        }
+    }
 }

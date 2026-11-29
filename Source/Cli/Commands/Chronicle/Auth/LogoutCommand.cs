@@ -17,32 +17,36 @@ public class LogoutCommand : AsyncCommand<GlobalSettings>
     public override Task<int> ExecuteAsync(CommandContext context, GlobalSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
-        var config = CliConfiguration.Load();
-        var ctx = config.GetCurrentContext();
-
-        if (!HasSession(ctx))
+        return CliConfiguration.Update(
+        (config, save) =>
         {
-            OutputFormatter.WriteMessage(format, "No active login session.");
-            return Task.FromResult(ExitCodes.Success);
-        }
+            var ctx = config.GetCurrentContext();
 
-        var cacheClientId = ctx.ClientId ?? ctx.LoggedInUser;
-        var clientId = cacheClientId ?? "unknown";
-        ctx.ClientId = null;
-        ctx.ClientSecret = null;
-        ctx.AccessToken = null;
-        ctx.TokenExpiry = null;
-        ctx.TokenServer = null;
-        ctx.LoggedInUser = null;
-        config.Save();
+            if (!HasSession(ctx))
+            {
+                OutputFormatter.WriteMessage(format, "No active login session.");
+                return ExitCodes.Success;
+            }
 
-        if (!string.IsNullOrWhiteSpace(cacheClientId))
-        {
-            ChronicleTokenCache.ClearIdentity(config.ActiveContextName, cacheClientId);
-        }
+            var cacheClientId = ctx.ClientId ?? ctx.LoggedInUser;
+            var clientId = cacheClientId ?? "unknown";
+            ctx.ClientId = null;
+            ctx.ClientSecret = null;
+            ctx.AccessToken = null;
+            ctx.TokenExpiry = null;
+            ctx.TokenServer = null;
+            ctx.LoggedInUser = null;
+            save();
 
-        OutputFormatter.WriteMessage(format, $"Logged out '{clientId}'. Credentials cleared.");
-        return Task.FromResult(ExitCodes.Success);
+            if (!string.IsNullOrWhiteSpace(cacheClientId))
+            {
+                ChronicleTokenCache.ClearIdentity(config.ActiveContextName, cacheClientId);
+            }
+
+            OutputFormatter.WriteMessage(format, $"Logged out '{clientId}'. Credentials cleared.");
+            return ExitCodes.Success;
+        },
+        cancellationToken);
     }
 
     static bool HasSession(CliContext context) =>
