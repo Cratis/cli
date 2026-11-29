@@ -54,9 +54,10 @@ public class when_running_the_frontend_harness : Cratis.Cli.Extensions.given.a_v
         runner.Workspace.ShouldBeNull();
     }
 
-    [Unix.Fact]
+    [Fact]
     async Task should_fail_before_running_node_if_a_shipped_file_is_a_symbolic_link()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows requires elevated privileges.");
         File.CreateSymbolicLink(Path.Combine(Folder, "frontend", "link.js"), Path.Combine(Folder, "frontend", "index.js"));
         var runner = new given.delegating_node_runner(_supportedNode);
         (await RunCheck(runner)).Status.ShouldEqual(VerifyStatus.Failed);
