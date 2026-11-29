@@ -36,7 +36,7 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         try
         {
             _ = StudioOAuthAddress.Https(studio.Url);
-            var client = new StudioBuilderClient(StudioConnection.Http, new Uri(studio.Url), studio.Organization);
+            var client = BuilderTransport.Connect(studio.Url, studio.Organization);
             await AuthenticateBuilder(settings, studio, client, cancellationToken);
             var selection = new StudioSelection(configuration, studio);
             await selection.Stage(cancellationToken);
@@ -53,6 +53,11 @@ public sealed class BuildConnectCommand : AsyncCommand<BuildConnectSettings>
         {
             OutputFormatter.WriteError(format, exception.Message, errorCode: ExitCodes.AuthenticationErrorCode);
             return ExitCodes.AuthenticationError;
+        }
+        catch (StudioNotConnected invalid)
+        {
+            OutputFormatter.WriteError(format, invalid.Message, errorCode: ExitCodes.ValidationErrorCode);
+            return ExitCodes.ValidationError;
         }
         catch (StudioBuilderRefused refused)
         {

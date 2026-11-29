@@ -371,7 +371,8 @@ public class RunCommand : AsyncCommand<RunSettings>
     static async Task<int> ServeReady(StageSession session, RunStackHost? host, RunLaunch launch, CancellationToken cancellationToken)
     {
         var settings = launch.Settings;
-        RunOutput.WriteReady(launch.Format, new(session.Startup, launch.Target.FullName, launch.Endpoints, session.RuntimeStatus?.Engine, session.RuntimeStatus?.Notes, launch.Stack, settings.Detach ? session.Name : null), settings.Verbose);
+        var warnings = await StageAdmissionWarnings.Fetch(new Uri($"{launch.Endpoints.Api}/stage/semantic/admission"), cancellationToken);
+        RunOutput.WriteReady(launch.Format, new(session.Startup, launch.Target.FullName, launch.Endpoints, session.RuntimeStatus?.Engine, session.RuntimeStatus?.Notes, launch.Stack, settings.Detach ? session.Name : null) { Warnings = [.. warnings.Select(launch.SourceLocation.Translate)] }, settings.Verbose);
         if (!settings.Detach) return await WaitForRunExit(session, host, launch.Format, cancellationToken);
 
         session.Detach();
@@ -437,7 +438,7 @@ public class RunCommand : AsyncCommand<RunSettings>
     {
         if (session.RuntimeStatus is { IsUnsupported: true } refused)
         {
-            RunOutput.WriteRefusal(launch.Format, refused, launch.Settings);
+            RunOutput.WriteRefusal(launch.Format, refused with { Issues = refused.Issues?.Select(launch.SourceLocation.Translate).ToArray() }, launch.Settings);
             if (!await WaitForStop(session)) RunOutput.WriteStopTimedOut(launch.Format, _stopTimeout);
             return ExitCodes.ValidationError;
         }
@@ -594,6 +595,7 @@ public class RunCommand : AsyncCommand<RunSettings>
 
     sealed record RunLaunch(FileSystemInfo Target, RunSettings Settings, string Format)
     {
+        public RunSourceLocation SourceLocation => new(Target, SampleDataFile is not null);
         public StagePackageMounts? Packages { get; init; }
         public StageEndpoints Endpoints { get; init; } = null!;
         public string Engine { get; } = Settings.Engine ?? "semantic";

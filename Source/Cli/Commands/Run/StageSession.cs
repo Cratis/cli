@@ -64,22 +64,21 @@ public sealed partial class StageSession : IDisposable
     {
         var startup = new StageStartup(image);
         var output = new StageOutput();
-        var process = StartDocker(arguments, captureOutput, Capture);
+        var process = StartDocker(arguments, Capture);
 
         return process is null ? null : new(process, name, startup, output);
 
-        void Capture(string? line)
+        void Capture(string line, TextWriter stream)
         {
-            if (line is null)
-            {
-                return;
-            }
-
             output.Append(line);
             startup.Observe(line);
-            if (echoPrefix is not null)
+            if (!captureOutput)
             {
-                Console.WriteLine($"{echoPrefix} {line}");
+                stream.WriteLine(line);
+            }
+            else if (echoPrefix is not null)
+            {
+                stream.WriteLine($"{echoPrefix} {line}");
             }
         }
     }
@@ -149,14 +148,14 @@ public sealed partial class StageSession : IDisposable
     /// <inheritdoc/>
     public void Dispose() => _process.Dispose();
 
-    static Process? StartDocker(IReadOnlyList<string> arguments, bool captureOutput, Action<string?> capture)
+    static Process? StartDocker(IReadOnlyList<string> arguments, Action<string, TextWriter> capture)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = "docker",
             UseShellExecute = false,
-            RedirectStandardOutput = captureOutput,
-            RedirectStandardError = captureOutput
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
 
         foreach (var argument in arguments)
@@ -165,13 +164,18 @@ public sealed partial class StageSession : IDisposable
         }
 
         var process = Process.Start(startInfo);
-        if (process is null || !captureOutput) return process;
+        if (process is null) return process;
 
-        process.OutputDataReceived += (_, args) => capture(args.Data);
-        process.ErrorDataReceived += (_, args) => capture(args.Data);
+        process.OutputDataReceived += (_, args) => Forward(args.Data, Console.Out);
+        process.ErrorDataReceived += (_, args) => Forward(args.Data, Console.Error);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;
+
+        void Forward(string? line, TextWriter stream)
+        {
+            if (line is not null) capture(StageDisplay.Text(line), stream);
+        }
     }
 
     bool? Admission(long servingSince)

@@ -58,7 +58,7 @@ public static class RunOutput
     /// <param name="elapsed">The time the container has been starting.</param>
     /// <returns>The progress text.</returns>
     public static string StatusText(StageStartup startup, TimeSpan elapsed) =>
-        $"{startup.Status.EscapeMarkup()}... [{OutputFormatter.Muted.ToMarkup()}]{elapsed.TotalSeconds:F0}s[/]";
+        $"{StageDisplay.Text(startup.Status).EscapeMarkup()}... [{OutputFormatter.Muted.ToMarkup()}]{elapsed.TotalSeconds:F0}s[/]";
 
     /// <summary>
     /// Writes that the session is ready to accept requests.
@@ -137,7 +137,7 @@ public static class RunOutput
         var muted = OutputFormatter.Muted.ToMarkup();
         foreach (var line in lines)
         {
-            AnsiConsole.MarkupLine($"  [{muted}]{line.EscapeMarkup()}[/]");
+            AnsiConsole.MarkupLine($"  [{muted}]{StageDisplay.Text(line).EscapeMarkup()}[/]");
         }
 
         AnsiConsole.WriteLine();
@@ -178,7 +178,7 @@ public static class RunOutput
         var muted = OutputFormatter.Muted.ToMarkup();
         foreach (var line in host.FailureOutput)
         {
-            AnsiConsole.MarkupLine($"  [{muted}]{line.EscapeMarkup()}[/]");
+            AnsiConsole.MarkupLine($"  [{muted}]{StageDisplay.Text(line).EscapeMarkup()}[/]");
         }
 
         AnsiConsole.WriteLine();
@@ -197,6 +197,7 @@ public static class RunOutput
             return;
         }
 
+        readiness = readiness with { Engine = readiness.Engine is null ? null : StageDisplay.Text(readiness.Engine), Notes = readiness.Notes?.Select(StageDisplay.Note).ToArray() };
         if (IsJson(format))
         {
             OutputFormatter.WriteObject(format, ReadyDocument(readiness));
@@ -212,8 +213,14 @@ public static class RunOutput
             WriteReadyTable(readiness);
         }
 
+        if (readiness.Warnings.Count > 0)
+        {
+            StageDiagnosticOutput.WriteLine(format, "Warnings", heading: true);
+            StageDiagnosticOutput.WriteGroups(format, StageRefusalGroups.Create(readiness.Warnings));
+        }
         StageDiagnosticOutput.WriteNotes(format, readiness.Notes, verbose);
-        if (!IsPlain(format)) WriteReadyFooter(readiness.Container);
+        if (IsPlain(format)) Console.WriteLine("status\tready");
+        else WriteReadyFooter(readiness.Container);
     }
 
     static object ReadyDocument(RunReadiness readiness) => new
@@ -221,6 +228,7 @@ public static class RunOutput
         status = "ready",
         engine = readiness.Engine,
         notes = readiness.Notes ?? [],
+        warnings = readiness.Warnings.Count == 0 ? null : StageRefusalGroups.Create(readiness.Warnings),
         path = readiness.Path,
         eventModel = readiness.Startup.EventModel,
         eventStore = readiness.Startup.EventStore,
@@ -241,7 +249,6 @@ public static class RunOutput
         foreach (var service in readiness.Stack?.Services ?? []) Console.WriteLine($"service\t{service.Name}\t{service.Url}");
         if (readiness.Stack?.MailFolder is { } mail) Console.WriteLine($"mailFolder\t{mail}");
         WriteContainerLine(readiness.Container);
-        Console.WriteLine("status\tready");
     }
 
     static void WriteReadyTable(RunReadiness readiness)
