@@ -29,11 +29,12 @@ internal sealed class BackendRuntimeCheck(Uri address, TimeSpan timeout) : IReso
         var rpc = "Describe";
         try
         {
-            var description = await client.DescribeAsync(new DescribeRequest
+            var request = new DescribeRequest
             {
-                ProtocolVersion = new ProtocolVersion { Major = ProtocolMajor, Minor = 0 },
+                ProtocolVersion = new Cratis.Stage.Extensions.Protocol.ProtocolVersion { Major = ProtocolMajor, Minor = 0 },
                 PackageDigest = options.PackageDigest ?? string.Empty
-            }, deadline: deadline, cancellationToken: cancellationToken);
+            };
+            var description = await client.DescribeAsync(request, deadline: deadline, cancellationToken: cancellationToken);
             if (description.ProtocolVersion?.Major != ProtocolMajor)
             {
                 diagnostics.Add(Error($"Describe protocol major: expected {ProtocolMajor}, got {description.ProtocolVersion?.Major.ToString() ?? "no version"}."));
@@ -56,7 +57,7 @@ internal sealed class BackendRuntimeCheck(Uri address, TimeSpan timeout) : IReso
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return new(Check, diagnostics.Any(finding => finding.Severity == VerifySeverity.Error) ? VerifyStatus.Failed : VerifyStatus.Passed, diagnostics);
+        return new(Check, diagnostics.Exists(finding => finding.Severity == VerifySeverity.Error) ? VerifyStatus.Failed : VerifyStatus.Passed, diagnostics);
     }
 
     static VerifyDiagnostic Error(string message) => new(Check, Code, VerifySeverity.Error, message);

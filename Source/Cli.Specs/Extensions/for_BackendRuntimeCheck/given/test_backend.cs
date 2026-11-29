@@ -41,7 +41,7 @@ sealed class test_backend : IAsyncDisposable
 
         public Func<ServerCallContext, Task<DescribeResponse>> DescribeReply { get; set; } = _ => Task.FromResult(new DescribeResponse
         {
-            ProtocolVersion = new ProtocolVersion { Major = 1, Minor = 42 },
+            ProtocolVersion = new Cratis.Stage.Extensions.Protocol.ProtocolVersion { Major = 1, Minor = 42 },
             Name = "Demo",
             Version = "2.1.0",
             Abilities = { new AbilityDeclaration { Name = "Ping", Effect = EffectClass.Idempotent, ContractMajor = 95 } }

@@ -200,7 +200,9 @@ public class VerifyExtensionCommand : AsyncCommand<VerifyExtensionSettings>
         if (separator < 0 || value.IndexOfAny(['?', '#', '@', '\\']) >= 0 || value.Any(char.IsWhiteSpace)) return false;
         var path = value.IndexOf('/', separator + 3);
         if (path >= 0 && path != value.Length - 1) return false;
-        return Uri.TryCreate(value, UriKind.Absolute, out origin) && origin is { Scheme: "http" or "https", Host.Length: > 0 };
+        if (!Uri.TryCreate(value, UriKind.Absolute, out origin) || origin.Host.Length == 0) return false;
+        return string.Equals(origin.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal) ||
+            string.Equals(origin.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal);
     }
 
     static ExtensionPackageVerification CreateVerification(ExtensionPackages packages, Uri? backend) => new(
