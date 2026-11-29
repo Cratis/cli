@@ -34,19 +34,42 @@ internal sealed class StudioEventFrames
         {
             for (var index = 0; index < count; index++)
             {
-                if (--remaining < 0) throw Invalid();
+                ChargeByte(ref remaining);
                 var next = buffer[index];
-                if (carriageReturn || next == '\n')
+                if (SkipLineFeed(next, ref carriageReturn)) continue;
+                if ((char)next is '\r' or '\n')
                 {
+                    carriageReturn = next == '\r' && !ConsumeLineFeed(buffer.AsSpan(0, count), ref index, ref remaining);
                     yield return Decode(line, first);
                     first = false;
                     line.SetLength(0);
                 }
-                carriageReturn = next == '\r';
-                if (!carriageReturn && next != '\n') line.WriteByte(next);
+                else
+                {
+                    line.WriteByte(next);
+                }
             }
         }
-        if (carriageReturn) yield return Decode(line, first);
+    }
+
+    static void ChargeByte(ref int remaining)
+    {
+        if (--remaining < 0) throw Invalid();
+    }
+
+    static bool SkipLineFeed(byte next, ref bool carriageReturn)
+    {
+        var skip = carriageReturn && next == '\n';
+        carriageReturn = false;
+        return skip;
+    }
+
+    static bool ConsumeLineFeed(ReadOnlySpan<byte> buffer, ref int index, ref int remaining)
+    {
+        if (index + 1 == buffer.Length || buffer[index + 1] != '\n') return false;
+        ChargeByte(ref remaining);
+        index++;
+        return true;
     }
 
     static string Decode(MemoryStream line, bool first)
