@@ -16,4 +16,9 @@ public sealed record StageRuntimeIssue(string Capability, string Artifact, strin
     /// </summary>
     public bool PointsToSemantic => Details.Contains("semantic path", StringComparison.OrdinalIgnoreCase) ||
         Details.Contains("semantic engine", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets the optional authored location of a body refusal.</summary>
+    public StageBodyLocation? Location { get; init; }
+
+    internal string? SourceLocation { get; init; }
 }

@@ -82,6 +82,7 @@ public partial class StageStartup(string image)
             return false;
         }
 
+        line = StageDisplay.Text(line);
         CaptureError(line);
         CaptureModel(line);
 
