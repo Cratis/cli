@@ -187,10 +187,7 @@ sealed class AiOwnershipPlan
 
     static bool CanOwnFile(string path) => IsCanonical(path) && !IsProjectOwned(path) && AiCorpusResolver.CanInstallDestination(path);
 
-    static bool IsProjectOwned(string path) =>
-        path.Equals("rules/project.md", StringComparison.OrdinalIgnoreCase) ||
-        path.Equals("rules/project", StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("rules/project/", StringComparison.OrdinalIgnoreCase);
+    static bool IsProjectOwned(string path) => AiProjectInstructions.IsProjectOwned($"{AiCorpusSynchronizer.ManagedRoot}/{path}");
 
     static void ValidateFiles(IEnumerable<string> files)
     {

@@ -23,7 +23,7 @@ internal static class AiEmptyDirectories
         {
             try
             {
-                for (var directory = Parent(path); directory is not null && IsEmpty(Path.Combine(project, directory)); directory = Parent(directory))
+                for (var directory = Parent(path); directory is not null && CanPrune(project, directory); directory = Parent(directory))
                 {
                     operations.DeleteDirectory(Path.Combine(project, directory));
                 }
@@ -43,9 +43,10 @@ internal static class AiEmptyDirectories
         return parent.Contains('/') ? parent : null;
     }
 
-    static bool IsEmpty(string directory)
+    static bool CanPrune(string project, string directory)
     {
-        var info = new DirectoryInfo(directory);
+        if (AiProjectInstructions.IsProjectOwned(directory)) return false;
+        var info = new DirectoryInfo(Path.Combine(project, directory));
         return info.Exists && info.LinkTarget is null && !info.EnumerateFileSystemInfos().Any();
     }
 }
