@@ -34,7 +34,7 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
         var warnings = new List<string>(result.Warnings ?? []);
         if (profiles?.Any(profile => profile == "cratis/codescene" || profile.StartsWith("cratis/codescene/", StringComparison.Ordinal)) is true)
         {
-            warnings.Add("CodeScene: the project MCP configuration starts the `cs-mcp` command. Install it (for example `brew install cs-mcp`) and sign in with your CodeScene account before using the server.");
+            warnings.Add("CodeScene: To use the MCP server, install `cs-mcp` (for example `brew install cs-mcp`) and sign in with your CodeScene account.");
         }
         OutputFormatter.WriteObject(format, new { actions = result.Actions, conflicts = result.Conflicts, unsupportedMcpServers = result.UnsupportedMcpServers ?? [], warnings, dryRun });
         if (result.Conflicts.Count == 0) return ExitCodes.Success;
