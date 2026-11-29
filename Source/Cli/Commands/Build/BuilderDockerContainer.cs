@@ -42,6 +42,13 @@ internal sealed class BuilderDockerContainer(string project, IReadOnlyDictionary
         }
     }
 
+    static string? OwnedId(string output, string owner)
+    {
+        // The name is only for discovery; remove by immutable ID and only after proving ownership.
+        var parts = output.TrimEnd('\r', '\n').Split(' ', 2);
+        return parts is [var id, var label] && label == owner && BuildDocker.IsFullId(id) ? id : null;
+    }
+
     async Task<string> Create(string platform, IReadOnlyList<string> arguments, string name, string owner)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -88,24 +95,33 @@ internal sealed class BuilderDockerContainer(string project, IReadOnlyDictionary
         try
         {
             id ??= await FindOwnedContainer(name, owner, cancellationToken);
-            if (id is null) return;
-            var removed = await Docker(["rm", "--force", "--volumes", "--", id], cancellationToken);
-            if (removed.ExitCode == 0) return;
+            if (id is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var removed = await Docker(["rm", "--force", "--volumes", "--", id], cancellationToken);
+                if (removed.ExitCode == 0) return;
+            }
         }
         catch (Exception exception) when (exception is OperationCanceledException or IOException)
         {
             // Report cleanup failure without replacing the original cancellation or handoff failure.
         }
 
-        log("Docker could not clean up the builder container. Check Docker for a leftover container.");
+        log($"Docker could not confirm cleanup of builder container {name}. Check Docker for a leftover container with that name.");
     }
 
     async Task<string?> FindOwnedContainer(string name, string owner, CancellationToken cancellationToken)
     {
-        // If create succeeded but we lost its output, only use the name to recover a labelled, immutable ID.
-        var found = await Docker(["container", "inspect", "--format", OwnerFormat, "--", name], cancellationToken);
-        var parts = found.Output.TrimEnd('\r', '\n').Split(' ', 2);
-        return found.ExitCode == 0 && parts.Length == 2 && parts[1] == owner && BuildDocker.IsFullId(parts[0]) ? parts[0] : null;
+        // A create request can still register the container after its client has exited.
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var found = await Docker(["container", "inspect", "--format", OwnerFormat, "--", name], cancellationToken);
+            if (found.ExitCode == 0) return OwnedId(found.Output, owner);
+            if (found.ExitCode == 127) return null;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
+        }
     }
 
     Task<BuildProcessResult> Docker(string[] arguments, CancellationToken cancellationToken) =>

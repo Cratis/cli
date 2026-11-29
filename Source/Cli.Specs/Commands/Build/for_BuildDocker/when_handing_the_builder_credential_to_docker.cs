@@ -64,13 +64,14 @@ public class when_handing_the_builder_credential_to_docker : Specification
     }
 
     [Theory]
-    [InlineData(null, false, true, null, "image,image,create,container,start,rm")]
-    [InlineData(null, true, false, "linux/amd64", "pull,image,image,create,container,start,rm")]
-    [InlineData(Image, false, true, "linux/amd64", "image,image,create,container,start,rm")]
-    [InlineData(Image, false, false, null, "image,pull,image,image,create,container,start,rm")]
-    public async Task should_only_give_the_checked_platform_the_credential_on_stdin(string? pinned, bool needsPull, bool local, string? platform, string operations)
+    [InlineData(null, false, true, null, null, "image,image,create,container,start,rm")]
+    [InlineData(null, false, true, null, "v8", "image,image,create,container,start,rm")]
+    [InlineData(null, true, false, "linux/amd64", null, "pull,image,image,create,container,start,rm")]
+    [InlineData(Image, false, true, "linux/amd64", null, "image,image,create,container,start,rm")]
+    [InlineData(Image, false, false, null, null, "image,pull,image,image,create,container,start,rm")]
+    public async Task should_only_give_the_checked_platform_the_credential_on_stdin(string? pinned, bool needsPull, bool local, string? platform, string? variant, string operations)
     {
-        var docker = new FakeDocker { Local = local };
+        var docker = new FakeDocker { Local = local, Variant = variant };
 
         var exit = await Run(docker, new() { Image = pinned }, new(Image, needsPull), platform: platform, cancellationToken: TestContext.Current.CancellationToken);
 
@@ -78,7 +79,7 @@ public class when_handing_the_builder_credential_to_docker : Specification
         string.Join(',', docker.Operations).ShouldEqual(operations);
         docker.Inputs.ShouldContainOnly([$"{Sample}\n"]);
         docker.ImageInspection!.ArgumentList[^1].ShouldEqual(ImageId);
-        var selectedPlatform = platform ?? "linux/arm64";
+        var selectedPlatform = platform ?? (variant is null ? "linux/arm64" : "linux/arm64/v8");
         Following(docker.ImageInspection, "--platform").ShouldEqual(selectedPlatform);
         Following(docker.Create!, "--platform").ShouldEqual(selectedPlatform);
         if (platform is not null && docker.Pull is not null) Following(docker.Pull, "--platform").ShouldEqual(platform);
@@ -155,17 +156,33 @@ public class when_handing_the_builder_credential_to_docker : Specification
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task should_require_ownership_to_clean_up_after_an_unconfirmed_create(bool owned)
+    [InlineData(true, 0)]
+    [InlineData(true, 2)]
+    [InlineData(false, 0)]
+    [InlineData(false, null)]
+    public async Task should_require_ownership_to_clean_up_after_an_unconfirmed_create(bool owned, int? lookupsBeforeRegistration)
     {
-        var docker = new FakeDocker { CreateExitCode = 1, RecoverOwner = owned };
+        var docker = new FakeDocker { CreateExitCode = 1, RecoverOwner = owned, LookupsBeforeRegistration = lookupsBeforeRegistration };
 
         await Assert.ThrowsAsync<ArgumentException>(() => Run(docker, new(), new(Image, false), cancellationToken: TestContext.Current.CancellationToken));
 
+        var name = Following(docker.Create!, "--name");
         docker.Inputs.ShouldBeEmpty();
-        if (owned) docker.Removed.ShouldContainOnly([ContainerId]);
-        else docker.Removed.ShouldBeEmpty();
+        docker.OwnershipLookups.ShouldNotBeEmpty();
+        docker.OwnershipLookups.TrueForAll(target => target == name).ShouldBeTrue();
+        if (lookupsBeforeRegistration is { } missing) docker.OwnershipLookups.Count.ShouldEqual(missing + 1);
+        else docker.RecoveryToken.IsCancellationRequested.ShouldBeTrue();
+
+        if (owned)
+        {
+            docker.Removed.ShouldContainOnly([ContainerId]);
+            docker.CleanupToken.ShouldEqual(docker.RecoveryToken);
+        }
+        else
+        {
+            docker.Removed.ShouldBeEmpty();
+            docker.Logs.Exists(line => line.Contains(name, StringComparison.Ordinal)).ShouldBeTrue();
+        }
     }
 
     [Cratis.Cli.for_DirectFileSecrets.given.unix_only.Fact]
@@ -199,15 +216,19 @@ public class when_handing_the_builder_credential_to_docker : Specification
         public List<string> Inputs { get; } = [];
         public List<string> Logs { get; } = [];
         public List<string> Removed { get; } = [];
+        public List<string> OwnershipLookups { get; } = [];
+        public string? Variant { get; init; }
         public BuildProcessResult Inspection { get; init; } = new(0, $"{MediaType} {Manifest} stdin-v1\n", string.Empty);
         public BuildProcessResult CreatedManifest { get; init; } = new(0, $"{Manifest}\n", string.Empty);
         public int CreateExitCode { get; init; }
         public bool RecoverOwner { get; init; }
+        public int? LookupsBeforeRegistration { get; init; } = 0;
         public ProcessStartInfo? ImageInspection { get; set; }
         public ProcessStartInfo? Pull { get; set; }
         public ProcessStartInfo? Create { get; set; }
         public ProcessStartInfo? Start { get; set; }
         public CancellationToken CleanupToken { get; set; }
+        public CancellationToken RecoveryToken { get; set; }
         public Func<string, Task>? OnCommand { get; init; }
         public BuildDocker.DockerProcess? RunContainer { get; init; }
 
@@ -241,9 +262,7 @@ public class when_handing_the_builder_credential_to_docker : Specification
                 case "container" when start.ArgumentList[^1] == ContainerId:
                     return CreatedManifest;
                 case "container":
-                    var ownerLabel = Following(Create!, "--label");
-                    var owner = RecoverOwner ? ownerLabel[(ownerLabel.IndexOf('=') + 1)..] : "someone-else";
-                    return Result(0, $"{ContainerId} {owner}");
+                    return InspectOwnership(start.ArgumentList[^1], cancellationToken);
                 case "rm":
                     Removed.Add(start.ArgumentList[^1]);
                     CleanupToken = cancellationToken;
@@ -253,9 +272,29 @@ public class when_handing_the_builder_credential_to_docker : Specification
                     return Inspection;
                 default:
                     return Local
-                        ? Result(0, $"{ImageId} linux/arm64")
+                        ? Result(0, ImageIdentity())
                         : new(1, string.Empty, $"Error response from daemon: No such image: {Image}");
             }
+        }
+
+        BuildProcessResult InspectOwnership(string name, CancellationToken cancellationToken)
+        {
+            RecoveryToken = cancellationToken;
+            OwnershipLookups.Add(name);
+            if (LookupsBeforeRegistration is not { } missing || OwnershipLookups.Count <= missing)
+            {
+                return new(1, string.Empty, $"Error response from daemon: No such container: {name}");
+            }
+
+            var ownerLabel = Following(Create!, "--label");
+            var owner = RecoverOwner ? ownerLabel[(ownerLabel.IndexOf('=') + 1)..] : "someone-else";
+            return Result(0, $"{ContainerId} {owner}");
+        }
+
+        string ImageIdentity()
+        {
+            var variant = Variant is null ? string.Empty : $", \"Variant\": \"{Variant}\"";
+            return $"{{\"Id\":\"{ImageId}\", \"Os\":\"linux\", \"Architecture\":\"arm64\"{variant}}}";
         }
 
         static BuildProcessResult Result(int code, string output = "") => new(code, $"{output}\n", string.Empty);

@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace Cratis.Cli.Commands.Build;
 
@@ -36,7 +37,7 @@ public static class BuildDocker
     internal const string DockerCouldNotStart = "Docker could not be started. Install Docker, or leave out --docker.";
 
     const string HandoffLabel = "io.cratis.builder.handoff";
-    const string ImageIdentityFormat = "{{.Id}} {{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}";
+    const string ImageIdentityFormat = "{{json .}}";
     const string HandoffFormat = "{{if .Descriptor}}{{.Descriptor.MediaType}} {{.Descriptor.Digest}} {{end}}{{ index .Config.Labels \"" + HandoffLabel + "\" }}";
 
     static readonly SearchValues<char> _hexDigits = SearchValues.Create("0123456789abcdef");
@@ -195,13 +196,37 @@ public static class BuildDocker
     static bool IsMissingImage(BuildProcessResult result) =>
         result.ExitCode == 1 && result.Error.StartsWith("Error response from daemon: No such image:", StringComparison.Ordinal);
 
-    static (string Id, string Platform) LocalImage(BuildProcessResult result, string displayImage)
+    static (string Id, string? Platform) LocalImage(BuildProcessResult result, string displayImage)
     {
         if (result.ExitCode == 127) throw new ArgumentException(DockerCouldNotStart);
-        var parts = result.Output.TrimEnd('\r', '\n').Split(' ', 2);
-        if (result.ExitCode == 0 && parts is [var id, var platform] && IsDigest(id)) return (id, platform);
+        if (result.ExitCode == 0 && ReadIdentity(result.Output) is { } identity) return identity;
         throw new ArgumentException($"Docker could not inspect builder image {displayImage}. Check that Docker is running and the image is available locally.");
     }
+
+    static (string Id, string? Platform)? ReadIdentity(string output)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(output);
+            var image = json.RootElement;
+            if (image.ValueKind != JsonValueKind.Object) return null;
+            if (ReadString(image, "Id") is not { } id || !IsDigest(id)) return null;
+
+            var os = ReadString(image, "Os");
+            var architecture = ReadString(image, "Architecture");
+            if (string.IsNullOrWhiteSpace(os) || string.IsNullOrWhiteSpace(architecture)) return (id, null);
+
+            var variant = ReadString(image, "Variant");
+            return (id, string.IsNullOrEmpty(variant) ? $"{os}/{architecture}" : $"{os}/{architecture}/{variant}");
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    static string? ReadString(JsonElement image, string name) =>
+        image.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     static string VerifiedManifest(BuildProcessResult result, string displayImage)
     {
