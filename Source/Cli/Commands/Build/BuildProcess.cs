@@ -58,16 +58,7 @@ public static class BuildProcess
             ? Run("cmd.exe", ["/d", "/s", "/c", command], workingDirectory, environment, null, onLine, cancellationToken)
             : Run("/bin/sh", ["-c", command], workingDirectory, environment, null, onLine, cancellationToken);
 
-    internal static ProcessStartInfo DockerHost(IReadOnlyList<string> arguments, string directory, IReadOnlyDictionary<string, string> environment, string token)
-    {
-        var start = BuildChildEnvironment.Start("docker", arguments, directory, environment);
-
-        // Existing builder images bootstrap from a name-forwarded variable. Only their trusted launcher gets it.
-        start.Environment[StudioConnection.BuilderTokenVariable] = token;
-        return start;
-    }
-
-    internal static async Task<BuildProcessResult> Execute(ProcessStartInfo start, string? input, Action<string>? onLine, CancellationToken cancellationToken)
+    internal static async Task<BuildProcessResult> Execute(ProcessStartInfo start, string? input, Action<string>? onLine, CancellationToken cancellationToken, bool preserveOutput = false)
     {
         using var process = new Process { StartInfo = start };
         var output = new StringBuilder();
@@ -84,7 +75,12 @@ public static class BuildProcess
             return new(127, string.Empty, $"{start.FileName} could not be started: {exception.Message}");
         }
 
-        process.BeginOutputReadLine();
+        // A machine-readable response may distinguish CR/LF or an initial BOM from the expected value.
+        using var exactOutput = preserveOutput
+            ? new StreamReader(process.StandardOutput.BaseStream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false, leaveOpen: true)
+            : null;
+        var rawOutput = exactOutput?.ReadToEndAsync(cancellationToken);
+        if (!preserveOutput) process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         if (input is not null) await process.StandardInput.WriteAsync(input);
         process.StandardInput.Close();
@@ -99,7 +95,7 @@ public static class BuildProcess
             throw;
         }
 
-        return new(process.ExitCode, output.ToString(), error.ToString());
+        return new(process.ExitCode, rawOutput is null ? output.ToString() : await rawOutput, error.ToString());
     }
 
     static void Append(StringBuilder builder, string? line, Action<string>? onLine)

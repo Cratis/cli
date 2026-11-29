@@ -126,32 +126,18 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
     {
         if (!connection.IsRegistered || connection.Token is null) throw new StudioNotConnected("This machine is not registered as a builder. Run 'cratis build connect' first.");
         var image = await ResolveImage(settings, cancellationToken);
-        var user = OperatingSystem.IsWindows() ? null : $"{Environment.GetEnvironmentVariable("UID") ?? "1000"}:{Environment.GetEnvironmentVariable("GID") ?? "1000"}";
-        var arguments = BuildDocker.Arguments(settings, settings.ProjectPath, image, name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), user);
-        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [StudioConnection.UrlVariable] = connection.Configuration.Url,
-            [StudioConnection.OrganizationVariable] = connection.Configuration.Organization,
-            [StudioConnection.BuilderIdVariable] = connection.Configuration.BuilderId!
-        };
-        BuildHostFactory.Log($"Running the builder in {image}.");
-        var docker = BuildProcess.DockerHost(arguments, settings.ProjectPath, environment, connection.Token);
-        var result = await BuildProcess.Execute(docker, null, BuildHostFactory.Log, cancellationToken);
-        if (result.ExitCode == 127) throw new ArgumentException("Docker could not be started. Install Docker, or leave out --docker.");
-        return result.ExitCode;
+        return await BuildDocker.Run(settings, image, connection.Configuration, connection.Token, BuildHostFactory.Log, cancellationToken);
     }
 
     /// <summary>
     /// Picks the builder image to run. The newest version already on this computer is used as it is - <c language="csharp">cratis update</c>
-    /// is what moves it forward. Only when there is none is Docker Hub asked for the newest, which is then pulled with its progress shown.
+    /// is what moves it forward. Only when there is none is Docker Hub asked for the newest.
     /// </summary>
     /// <param name="settings">What was asked for.</param>
     /// <param name="cancellationToken">A cancellation token.</param>
     /// <returns>The image reference to run.</returns>
-    /// <exception cref="ArgumentException">Docker could not be started, or could not pull the image.</exception>
-    static async Task<string> ResolveImage(BuildRunSettings settings, CancellationToken cancellationToken)
-    {
-        var choice = await BuilderImage.Resolve(
+    static Task<BuilderImageChoice> ResolveImage(BuildRunSettings settings, CancellationToken cancellationToken) =>
+        BuilderImage.Resolve(
             settings.Image,
             settings.ResolvedTarget,
             async repository => (await BuilderImage.GetLatestLocalVersions([repository], cancellationToken)).GetValueOrDefault(repository),
@@ -167,12 +153,4 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
                     return null;
                 }
             });
-        if (!choice.NeedsPull) return choice.Reference;
-
-        BuildHostFactory.Log($"Pulling {choice.Reference}.");
-        var pulled = await BuildProcess.Run("docker", ["pull", choice.Reference], Directory.GetCurrentDirectory(), onLine: BuildHostFactory.Log, cancellationToken: cancellationToken);
-        if (pulled.ExitCode == 127) throw new ArgumentException("Docker could not be started. Install Docker, or leave out --docker.");
-        if (pulled.ExitCode != 0) throw new ArgumentException($"Docker could not pull {choice.Reference}.");
-        return choice.Reference;
-    }
 }

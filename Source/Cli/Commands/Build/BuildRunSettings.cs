@@ -26,7 +26,7 @@ public sealed class BuildRunSettings : BuildAgentSettings
     /// Gets or sets a value indicating whether the builder runs in a container.
     /// </summary>
     [CommandOption("--docker")]
-    [Description("Run the builder in the packaged builder image instead of on this machine: the project is mounted into it, and the builder's connection and the agent sign-ins that are set are passed through the environment. Needs Docker.")]
+    [Description("Run the builder in the packaged builder image instead of on this machine: the project is mounted into it, and the builder token is handed off over standard input, and agent sign-ins that are set are passed through the environment. Needs Docker and a compatible builder image.")]
     public bool Docker { get; set; }
 
     /// <summary>

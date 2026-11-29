@@ -1,12 +1,14 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Buffers;
+using System.Diagnostics;
+using System.Text;
+
 namespace Cratis.Cli.Commands.Build;
 
 /// <summary>
-/// Plans running <c language="csharp">cratis build run</c> inside a packaged builder image, so a machine with nothing but Docker
-/// and the Cratis CLI can run the same builder Studio runs in the cloud. The builder's credential never appears on a command
-/// line: Docker is told to take it from this process's environment.
+/// Runs <c language="csharp">cratis build run</c> inside a builder image, handing the builder credential over standard input only.
 /// </summary>
 public static class BuildDocker
 {
@@ -18,8 +20,7 @@ public static class BuildDocker
     [
         StudioConnection.UrlVariable,
         StudioConnection.OrganizationVariable,
-        StudioConnection.BuilderIdVariable,
-        StudioConnection.BuilderTokenVariable
+        StudioConnection.BuilderIdVariable
     ];
 
     /// <summary>The variables an agent signs in with, passed through when they are set so an agent in the container is as signed in as one outside it.</summary>
@@ -33,6 +34,13 @@ public static class BuildDocker
         "GH_TOKEN"
     ];
 
+    const string HandoffLabel = "io.cratis.builder.handoff";
+    const string DockerCouldNotStart = "Docker could not be started. Install Docker, or leave out --docker.";
+
+    static readonly SearchValues<char> _hexDigits = SearchValues.Create("0123456789abcdef");
+
+    internal delegate Task<BuildProcessResult> DockerProcess(ProcessStartInfo start, string? input, Action<string>? onLine, CancellationToken cancellationToken);
+
     /// <summary>
     /// Gets the arguments that start the builder in the image.
     /// </summary>
@@ -45,11 +53,11 @@ public static class BuildDocker
     /// <returns>The arguments after <c language="csharp">docker</c>.</returns>
     public static IReadOnlyList<string> Arguments(BuildRunSettings settings, string project, string image, Func<string, bool> present, string home, string? user)
     {
-        var arguments = new List<string> { "run", "--rm", "-i" };
+        var arguments = new List<string> { "run", "--rm", "-i", "--pull=never" };
         if (user is not null) arguments.AddRange(["--user", user]);
         arguments.AddRange(["-v", $"{project}:{Workspace}", "-w", Workspace]);
         if (File.Exists(Path.Combine(home, ".gitconfig"))) arguments.AddRange(["-v", $"{Path.Combine(home, ".gitconfig")}:/etc/gitconfig:ro"]);
-        arguments.AddRange(["-e", "HOME=/tmp"]);
+        arguments.AddRange(["-e", "HOME=/tmp", "-e", $"{BuilderBootstrap.HandoffVariable}={BuilderBootstrap.StdinVersion}"]);
         arguments.AddRange(GitConfiguration(present));
         foreach (var name in ConnectionVariables.Concat(AgentVariables.Where(present))) arguments.AddRange(["-e", name]);
         arguments.Add(image);
@@ -110,4 +118,91 @@ public static class BuildDocker
         if (settings.NoGuidance) arguments.Add("--no-guidance");
         return arguments;
     }
+
+    internal static async Task<int> Run(BuildRunSettings settings, BuilderImageChoice choice, StudioConfiguration configuration, string token, Action<string> log, CancellationToken cancellationToken, DockerProcess? execute = null)
+    {
+        if (string.IsNullOrWhiteSpace(token) || token.AsSpan().IndexOfAny('\r', '\n') >= 0) throw new StudioNotConnected("The builder credential must be a single line for Docker handoff.");
+
+        execute ??= (start, input, onLine, cancel) => BuildProcess.Execute(start, input, onLine, cancel, preserveOutput: onLine is null);
+        string Redact(string line) => line.Replace(token, BuildRedaction.Mask, StringComparison.Ordinal);
+        void Log(string line) => log(Redact(line));
+
+        var image = await VerifiedImage(choice, settings.Image is { } requested && BuilderImage.HasVersion(requested), execute, Log, Redact(choice.Reference), cancellationToken);
+        var user = OperatingSystem.IsWindows() ? null : $"{Environment.GetEnvironmentVariable("UID") ?? "1000"}:{Environment.GetEnvironmentVariable("GID") ?? "1000"}";
+        var arguments = Arguments(settings, settings.ProjectPath, image, name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), user);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [StudioConnection.UrlVariable] = configuration.Url,
+            [StudioConnection.OrganizationVariable] = configuration.Organization,
+            [StudioConnection.BuilderIdVariable] = configuration.BuilderId!
+        };
+        Log($"Running the builder in {choice.Reference}.");
+        var start = BuildChildEnvironment.Start("docker", arguments, settings.ProjectPath, environment);
+        start.StandardInputEncoding = new UTF8Encoding(false);
+        try
+        {
+            // The inner CLI reads one line. The process runner closes the pipe after writing it, as it did for Docker with no input.
+            var result = await execute(start, $"{token}\n", Log, cancellationToken);
+            if (result.ExitCode == 127) throw new ArgumentException(DockerCouldNotStart);
+            return result.ExitCode;
+        }
+        catch (IOException)
+        {
+            throw new ArgumentException("Could not hand the builder credential to Docker over standard input.");
+        }
+    }
+
+    static async Task<string> VerifiedImage(BuilderImageChoice choice, bool pinned, DockerProcess execute, Action<string> log, string displayImage, CancellationToken cancellationToken)
+    {
+        Task<BuildProcessResult> Docker(string[] arguments, Action<string>? onLine = null) =>
+            execute(BuildChildEnvironment.Start("docker", arguments, Directory.GetCurrentDirectory(), null), null, onLine, cancellationToken);
+
+        async Task Pull()
+        {
+            log($"Pulling {choice.Reference}.");
+            var pulled = await Docker(["pull", "--", choice.Reference], log);
+            if (pulled.ExitCode == 127) throw new ArgumentException(DockerCouldNotStart);
+            if (pulled.ExitCode != 0) throw new ArgumentException($"Docker could not pull {displayImage}.");
+        }
+
+        Task<BuildProcessResult> FindImage() => Docker(["image", "inspect", "--format", "{{.Id}}", "--", choice.Reference]);
+
+        if (choice.NeedsPull) await Pull();
+        var local = await FindImage();
+
+        // Docker run used to pull a missing pinned image implicitly. Pull it before verification instead.
+        if (pinned && IsMissingImage(local))
+        {
+            await Pull();
+            local = await FindImage();
+        }
+
+        // Inspect and run the same immutable ID, so a retag cannot substitute a different image after the check.
+        var image = LocalImageId(local, displayImage);
+        var inspected = await Docker(["image", "inspect", "--format", $"{{{{ index .Config.Labels \"{HandoffLabel}\" }}}}", image]);
+        if (inspected.ExitCode != 0 || inspected.Output != $"{BuilderBootstrap.StdinVersion}\n")
+        {
+            throw new ArgumentException($"Could not verify {HandoffLabel}={BuilderBootstrap.StdinVersion} for builder image {displayImage}. For a packaged image, run 'cratis update' or pull and select a newer tag. For a custom image, rebuild on a recent cratis/builder base, or set the label only if the image runs Cratis CLI 3.155.2 or newer.");
+        }
+
+        return image;
+    }
+
+    static bool IsMissingImage(BuildProcessResult result) =>
+        result.ExitCode == 1 && result.Error.StartsWith("Error response from daemon: No such image:", StringComparison.Ordinal);
+
+    static string LocalImageId(BuildProcessResult result, string displayImage)
+    {
+        if (result.ExitCode == 127) throw new ArgumentException(DockerCouldNotStart);
+        var image = result.Output.TrimEnd('\r', '\n');
+        if (result.ExitCode != 0 || !IsImageId(image))
+        {
+            throw new ArgumentException($"Docker could not inspect builder image {displayImage}. Check that Docker is running and the image is available locally.");
+        }
+
+        return image;
+    }
+
+    static bool IsImageId(string image) =>
+        image.Length == 71 && image.StartsWith("sha256:", StringComparison.Ordinal) && image.AsSpan(7).IndexOfAnyExcept(_hexDigits) < 0;
 }
