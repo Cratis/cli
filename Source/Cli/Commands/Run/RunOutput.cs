@@ -212,6 +212,11 @@ public static class RunOutput
             WriteReadyTable(readiness);
         }
 
+        if (readiness.Warnings.Count > 0)
+        {
+            StageDiagnosticOutput.WriteLine(format, "Warnings", heading: true);
+            StageDiagnosticOutput.WriteGroups(format, StageRefusalGroups.Create(readiness.Warnings));
+        }
         StageDiagnosticOutput.WriteNotes(format, readiness.Notes, verbose);
         if (!IsPlain(format)) WriteReadyFooter(readiness.Container);
     }
@@ -221,6 +226,7 @@ public static class RunOutput
         status = "ready",
         engine = readiness.Engine,
         notes = readiness.Notes ?? [],
+        warnings = readiness.Warnings.Count == 0 ? null : StageRefusalGroups.Create(readiness.Warnings),
         path = readiness.Path,
         eventModel = readiness.Startup.EventModel,
         eventStore = readiness.Startup.EventStore,

@@ -23,7 +23,7 @@ internal static partial class StageRefusalGroups
     internal static IReadOnlyList<StageRefusalGroup> Create(IReadOnlyList<StageRuntimeIssue> issues, IReadOnlyList<StageRuntimeNote>? notes = null) =>
     [
         .. issues
-        .Select(issue => Normalize(issue.Details, issue.Artifact))
+        .Select(issue => Normalize(issue.DiagnosticKind ?? issue.Details, issue.SourceLocation ?? issue.Artifact))
         .Select(issue => (Category: Category(issue.Kind), issue.Kind, issue.Location))
         .Concat((notes ?? []).Select(Normalize))
         .GroupBy(issue => (issue.Category, issue.Kind))

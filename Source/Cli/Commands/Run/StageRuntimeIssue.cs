@@ -16,4 +16,7 @@ public sealed record StageRuntimeIssue(string Capability, string Artifact, strin
     /// </summary>
     public bool PointsToSemantic => Details.Contains("semantic path", StringComparison.OrdinalIgnoreCase) ||
         Details.Contains("semantic engine", StringComparison.OrdinalIgnoreCase);
+
+    internal string? SourceLocation { get; init; }
+    internal string? DiagnosticKind { get; init; }
 }
