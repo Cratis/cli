@@ -25,17 +25,12 @@ internal static class StageAdmissionWarnings
         catch (JsonException) { return []; }
     }
 
-    internal static StageRuntimeIssue? BodyIssue(string capability, string? details, StageBodyLocation? location)
-    {
-        var code = details?.Split(':', 2)[0];
-        if (code is not ("STAGE-ESM-019" or "STAGE-ESM-021" or "STAGE-ESM-015" or "STAGE-ESM-022")) return null;
-        return new("Body", "model", $"{code}: {BodyKind(capability)} body refused") { Location = location };
-    }
-
     static StageRuntimeIssue? ToWarning(Entry entry)
     {
         if (entry.Status != "unsupported" || entry.Capability is not ("Command" or "Projection")) return null;
-        return BodyIssue(entry.Capability, entry.Details, entry.Location);
+        var code = entry.Details?.Split(':', 2)[0];
+        if (code is not ("STAGE-ESM-019" or "STAGE-ESM-021" or "STAGE-ESM-015" or "STAGE-ESM-022")) return null;
+        return new("Body", "model", $"{code}: {BodyKind(entry.Capability)} body refused") { Location = entry.Location };
     }
 
     static string BodyKind(string capability) => capability switch { "Command" => "Validation", "Projection" => "Reducer", _ => "Sandbox" };

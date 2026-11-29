@@ -9,6 +9,8 @@ internal static class MountedFile
     {
         try
         {
+            root = NativePath(root);
+            candidate = NativePath(candidate);
             if (!File.Exists(candidate)) return false;
             var prefix = Resolve(root, 0).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             return Resolve(candidate, 0).StartsWith(prefix, StringComparison.Ordinal);
@@ -16,6 +18,8 @@ internal static class MountedFile
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
     }
+
+    static string NativePath(string path) => path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
 
     static string Resolve(string path, int links)
     {
@@ -31,7 +35,7 @@ internal static class MountedFile
             if (!entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
             if (entry.LinkTarget?.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("..", StringComparer.Ordinal) != false) throw new IOException("Ambiguous mount target");
             var target = entry.ResolveLinkTarget(false) ?? throw new IOException("Unknown mount target");
-            current = Resolve(target.FullName, links + 1);
+            current = Resolve(NativePath(target.FullName), links + 1);
         }
         return current;
     }

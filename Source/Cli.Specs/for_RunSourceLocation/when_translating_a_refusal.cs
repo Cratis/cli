@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
+
 namespace Cratis.Cli.for_RunSourceLocation;
 
 public class when_translating_a_refusal : Specification
@@ -35,6 +37,9 @@ public class when_translating_a_refusal : Specification
     [InlineData("/root.play", 1)]
     [InlineData("C:/root.play", 1)]
     [InlineData("sub\\root.play", 1)]
+    [InlineData("sub//billing.play", 1)]
+    [InlineData("sub/other\\billing.play", 1)]
+    [InlineData("sub/./billing.play", 1)]
     [InlineData("bad\u009b.play", 1)]
     [InlineData("bad\u202e.play", 1)]
     [InlineData("Billing.play", 0)]
@@ -51,8 +56,24 @@ public class when_translating_a_refusal : Specification
     void should_not_translate_a_file_below_a_link_to_an_outside_folder()
     {
         File.WriteAllText(Path.Combine(_outside.FullName, "Billing.play"), string.Empty);
-        Directory.CreateSymbolicLink(Path.Combine(_root.FullName, "sub"), _outside.FullName);
+        var link = Path.Combine(_root.FullName, "sub");
+        if (OperatingSystem.IsWindows()) CreateJunction(link, _outside.FullName);
+        else Directory.CreateSymbolicLink(link, _outside.FullName);
         new RunSourceLocation(_root, false).Translate(Issue("sub/Billing.play")).SourceLocation.ShouldEqual("sub/Billing.play:7");
+    }
+
+    static void CreateJunction(string link, string target)
+    {
+        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false };
+        start.ArgumentList.Add("-NoProfile");
+        start.ArgumentList.Add("-NonInteractive");
+        start.ArgumentList.Add("-Command");
+        start.ArgumentList.Add("New-Item -ItemType Junction -Path $env:SPEC_LINK -Target $env:SPEC_TARGET -ErrorAction Stop | Out-Null");
+        start.Environment["SPEC_LINK"] = link;
+        start.Environment["SPEC_TARGET"] = target;
+        using var create = Process.Start(start)!;
+        create.WaitForExit();
+        create.ExitCode.ShouldEqual(0);
     }
 
     static StageRuntimeIssue Issue(string path, int line = 7) => new("Command", "model", "STAGE-ESM-019") { Location = new(path, line) };

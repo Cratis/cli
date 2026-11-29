@@ -68,22 +68,17 @@ public sealed partial class StageSession : IDisposable
 
         return process is null ? null : new(process, name, startup, output);
 
-        void Capture(string? line)
+        void Capture(string line, TextWriter stream)
         {
-            if (line is null)
-            {
-                return;
-            }
-
             output.Append(line);
             startup.Observe(line);
             if (!captureOutput)
             {
-                Console.WriteLine(line);
+                stream.WriteLine(line);
             }
             else if (echoPrefix is not null)
             {
-                Console.WriteLine($"{echoPrefix} {line}");
+                stream.WriteLine($"{echoPrefix} {line}");
             }
         }
     }
@@ -153,7 +148,7 @@ public sealed partial class StageSession : IDisposable
     /// <inheritdoc/>
     public void Dispose() => _process.Dispose();
 
-    static Process? StartDocker(IReadOnlyList<string> arguments, Action<string?> capture)
+    static Process? StartDocker(IReadOnlyList<string> arguments, Action<string, TextWriter> capture)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -171,11 +166,16 @@ public sealed partial class StageSession : IDisposable
         var process = Process.Start(startInfo);
         if (process is null) return process;
 
-        process.OutputDataReceived += (_, args) => capture(args.Data is null ? null : StageDisplay.Text(args.Data));
-        process.ErrorDataReceived += (_, args) => capture(args.Data is null ? null : StageDisplay.Text(args.Data));
+        process.OutputDataReceived += (_, args) => Forward(args.Data, Console.Out);
+        process.ErrorDataReceived += (_, args) => Forward(args.Data, Console.Error);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         return process;
+
+        void Forward(string? line, TextWriter stream)
+        {
+            if (line is not null) capture(StageDisplay.Text(line), stream);
+        }
     }
 
     bool? Admission(long servingSince)

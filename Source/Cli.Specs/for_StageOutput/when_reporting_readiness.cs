@@ -41,7 +41,7 @@ public class when_reporting_readiness : Specification
     void should_strip_terminal_and_direction_controls_from_failure_text()
     {
         var startup = new StageStartup("image");
-        startup.Observe("ERROR: a\u001b\u0085\u200e\u200f\u202a\u202e\u2066\u2069b");
+        startup.Observe("ERROR: a\u001b\u0085\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069b");
         startup.Error.ShouldEqual("ab");
     }
 

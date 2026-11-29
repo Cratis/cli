@@ -13,7 +13,7 @@ internal sealed record RunSourceLocation(FileSystemInfo Target, bool Seeded)
         if (Seeded) relative = display.StartsWith("model/", StringComparison.Ordinal) ? display[6..] : null;
         var candidate = Target switch
         {
-            DirectoryInfo when relative is not null => Path.Combine(Target.FullName, relative),
+            DirectoryInfo when relative is not null => Path.Combine(Target.FullName, relative.Replace('/', Path.DirectorySeparatorChar)),
             FileInfo when relative == "input.play" => Target.FullName,
             _ => null
         };
