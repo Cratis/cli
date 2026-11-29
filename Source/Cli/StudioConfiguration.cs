@@ -1,11 +1,13 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.Json.Serialization;
+
 namespace Cratis.Cli;
 
 /// <summary>
 /// The Cratis Studio this machine builds for. Holds no credentials: the builder token and the Studio refresh grant are kept in
-/// the operating system's credential store, under keys derived from the address and the organization.
+/// the operating system's credential store, under keys derived from the connection.
 /// </summary>
 public sealed record StudioConfiguration
 {
@@ -30,8 +32,13 @@ public sealed record StudioConfiguration
     /// <summary>Gets or sets whether the user explicitly enabled plaintext credential storage.</summary>
     public bool InsecureFileStore { get; set; }
 
+    /// <summary>Gets or sets the builder token slot. A missing slot identifies legacy credentials.</summary>
+    [JsonInclude]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal Guid? BuilderTokenSlot { get; set; }
+
     /// <summary>Gets the key the builder token is stored under.</summary>
-    internal string BuilderTokenKey => $"studio-builder-{Key}";
+    internal string BuilderTokenKey => BuilderTokenSlot is { } slot ? $"studio-builder-{Key}-{slot:N}" : $"studio-builder-{Key}";
 
     /// <summary>Gets the obsolete key for deletion after migration.</summary>
     internal string LegacyToolKey => $"studio-mcp-{Key}";

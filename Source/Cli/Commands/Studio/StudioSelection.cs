@@ -12,23 +12,29 @@ namespace Cratis.Cli.Commands.Studio;
 internal sealed class StudioSelection(CliConfiguration snapshot, StudioConfiguration candidate)
 {
     internal IDirectRefreshLock Lease { get; init; } = StudioMcpTokens.SharedLock();
-    internal DirectConfigurationStore Configurations { get; init; } = new(StudioMcpTokens.SharedLock());
+    internal DirectConfigurationStore Configurations { get; init; } = DirectConfigurationStore.Open();
     internal Func<StudioConfiguration, CancellationToken, Task> Cleanup { get; init; } = StudioCredentials.DeleteLegacy;
 
-    internal Task Stage(CancellationToken cancellationToken) => Configurations.Update(
-    (latest, save) =>
+    internal bool HasActiveBuilder => snapshot.Studio?.BuilderId is not null;
+
+    internal Task Stage(CancellationToken cancellationToken, Func<Action, Task>? withBuilderToken = null) => Configurations.Update(
+    async (latest, save) =>
     {
         Check(latest, snapshot.PendingStudio);
         latest.PendingStudio = candidate;
-        save();
-        return Task.FromResult(true);
+        await Commit(save, withBuilderToken, cancellationToken);
+        return true;
     },
     cancellationToken);
 
-    internal Task Publish(StudioMcpBinding binding, StudioMcpGrants grants, StudioMcpGrant? grant, CancellationToken cancellationToken) => Configurations.Update(
+    internal Task Publish(
+        (StudioMcpBinding Binding, StudioMcpGrants Grants, StudioMcpGrant? Grant) signIn,
+        CancellationToken cancellationToken,
+        Func<Action, Task>? withBuilderToken = null) => Configurations.Update(
     async (latest, save) =>
     {
-        Check(latest, candidate);
+        Check(latest, withBuilderToken is null ? candidate : snapshot.PendingStudio);
+        var (binding, grants, grant) = signIn;
         await using var lease = await Lease.Acquire(binding.Key, cancellationToken);
         var old = await grants.Read(binding, cancellationToken);
         if (old is null && grant is null) throw new StudioSignInRequired();
@@ -39,7 +45,7 @@ internal sealed class StudioSelection(CliConfiguration snapshot, StudioConfigura
         {
             latest.Studio = candidate with { McpUrl = binding.Resource, McpIssuer = binding.Issuer };
             latest.PendingStudio = null;
-            save();
+            await Commit(save, withBuilderToken, cancellationToken);
         }
         catch when (grant is not null)
         {
@@ -50,6 +56,14 @@ internal sealed class StudioSelection(CliConfiguration snapshot, StudioConfigura
         return true;
     },
     cancellationToken);
+
+    static Task Commit(Action save, Func<Action, Task>? withBuilderToken, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (withBuilderToken is not null) return withBuilderToken(save);
+        save();
+        return Task.CompletedTask;
+    }
 
     void Check(CliConfiguration latest, StudioConfiguration? expectedPending)
     {

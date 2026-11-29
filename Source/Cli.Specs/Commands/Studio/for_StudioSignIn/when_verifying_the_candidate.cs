@@ -16,7 +16,7 @@ public class when_verifying_the_candidate
     [InlineData("oversized")]
     [InlineData("stalled")]
     [InlineData("matching")]
-    public async Task should_publish_only_a_bounded_correlated_confirmation(string scenario)
+    public async Task should_accept_only_a_bounded_correlated_confirmation(string scenario)
     {
         var count = 0;
         var server = new an_oauth_server(_ => ++count switch
@@ -28,18 +28,10 @@ public class when_verifying_the_candidate
         using var http = new HttpClient(server);
         var binding = an_oauth_server.Binding;
         var client = new StudioMcpClient(http, new Uri(binding.Resource), (_, _) => Task.FromResult("fake-access")) { ResponseLimit = 512, Deadline = TimeSpan.FromSeconds(1) };
-        var published = false;
-        var error = await Catch.Exception(() => StudioSignIn.VerifyThenPublish(client, binding, Publish, CancellationToken.None));
-        published.ShouldEqual(scenario == "matching");
-        if (published) error.ShouldBeNull();
+        var error = await Catch.Exception(() => StudioSignIn.Verify(client, binding, CancellationToken.None));
+        if (scenario == "matching") error.ShouldBeNull();
         else error.ShouldNotBeNull();
         count.ShouldEqual(3);
-
-        Task Publish()
-        {
-            published = true;
-            return Task.CompletedTask;
-        }
     }
 
     static HttpResponseMessage Answer(string scenario)

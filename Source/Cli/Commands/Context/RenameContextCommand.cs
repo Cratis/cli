@@ -19,43 +19,46 @@ public class RenameContextCommand : AsyncCommand<RenameContextSettings>
     public override Task<int> ExecuteAsync(CommandContext context, RenameContextSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
-        var config = CliConfiguration.Load();
-
-        if (string.IsNullOrWhiteSpace(settings.OldName) || string.IsNullOrWhiteSpace(settings.NewName))
+        return CliConfiguration.Update(
+        (config, save) =>
         {
-            OutputFormatter.WriteError(format, "Context name cannot be empty or whitespace", errorCode: ExitCodes.ValidationErrorCode);
-            return Task.FromResult(ExitCodes.ValidationError);
-        }
+            if (string.IsNullOrWhiteSpace(settings.OldName) || string.IsNullOrWhiteSpace(settings.NewName))
+            {
+                OutputFormatter.WriteError(format, "Context name cannot be empty or whitespace", errorCode: ExitCodes.ValidationErrorCode);
+                return ExitCodes.ValidationError;
+            }
 
-        if (string.Equals(settings.OldName, settings.NewName, StringComparison.Ordinal))
-        {
-            OutputFormatter.WriteError(format, $"New name must be different from the current name '{settings.OldName}'", errorCode: ExitCodes.ValidationErrorCode);
-            return Task.FromResult(ExitCodes.ValidationError);
-        }
+            if (string.Equals(settings.OldName, settings.NewName, StringComparison.Ordinal))
+            {
+                OutputFormatter.WriteError(format, $"New name must be different from the current name '{settings.OldName}'", errorCode: ExitCodes.ValidationErrorCode);
+                return ExitCodes.ValidationError;
+            }
 
-        if (!config.Contexts.TryGetValue(settings.OldName, out var ctx))
-        {
-            OutputFormatter.WriteError(format, $"Context '{settings.OldName}' does not exist", errorCode: ExitCodes.NotFoundCode);
-            return Task.FromResult(ExitCodes.NotFound);
-        }
+            if (!config.Contexts.TryGetValue(settings.OldName, out var ctx))
+            {
+                OutputFormatter.WriteError(format, $"Context '{settings.OldName}' does not exist", errorCode: ExitCodes.NotFoundCode);
+                return ExitCodes.NotFound;
+            }
 
-        if (config.Contexts.ContainsKey(settings.NewName))
-        {
-            OutputFormatter.WriteError(format, $"Context '{settings.NewName}' already exists", errorCode: ExitCodes.ValidationErrorCode);
-            return Task.FromResult(ExitCodes.ValidationError);
-        }
+            if (config.Contexts.ContainsKey(settings.NewName))
+            {
+                OutputFormatter.WriteError(format, $"Context '{settings.NewName}' already exists", errorCode: ExitCodes.ValidationErrorCode);
+                return ExitCodes.ValidationError;
+            }
 
-        config.Contexts.Remove(settings.OldName);
-        config.Contexts[settings.NewName] = ctx;
+            config.Contexts.Remove(settings.OldName);
+            config.Contexts[settings.NewName] = ctx;
 
-        if (config.ActiveContext == settings.OldName)
-        {
-            config.ActiveContext = settings.NewName;
-        }
+            if (config.ActiveContext == settings.OldName)
+            {
+                config.ActiveContext = settings.NewName;
+            }
 
-        config.Save();
+            save();
 
-        OutputFormatter.WriteMessage(format, $"Renamed context '{settings.OldName}' to '{settings.NewName}'.");
-        return Task.FromResult(ExitCodes.Success);
+            OutputFormatter.WriteMessage(format, $"Renamed context '{settings.OldName}' to '{settings.NewName}'.");
+            return ExitCodes.Success;
+        },
+        cancellationToken);
     }
 }

@@ -115,16 +115,25 @@ public class LoginCommand : AsyncCommand<LoginSettings>
 
             var expiry = DateTimeOffset.UtcNow.AddSeconds(expiresIn);
 
-            // The token is usable only with the server that issued it.
-            ctx.ClientId = null;
-            ctx.ClientSecret = null;
-            ctx.AccessToken = accessToken;
-            ctx.TokenExpiry = expiry.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-            ctx.TokenServer = tokenServer;
-            ctx.LoggedInUser = settings.Username;
             try
             {
-                config.Save();
+                var saved = await CliConfiguration.Update(
+                (latest, save) =>
+                {
+                    if (latest.FindContextForUpdate(config.ActiveContextName) is not { } target) return false;
+
+                    // The token is usable only with the server that issued it.
+                    target.ClientId = null;
+                    target.ClientSecret = null;
+                    target.AccessToken = accessToken;
+                    target.TokenExpiry = expiry.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+                    target.TokenServer = tokenServer;
+                    target.LoggedInUser = settings.Username;
+                    save();
+                    return true;
+                },
+                cancellationToken);
+                if (!saved) throw new IOException();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

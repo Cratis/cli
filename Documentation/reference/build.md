@@ -84,6 +84,8 @@ cratis build connect --studio [<URL>] --organization <NAME> [--name <NAME>] [--m
 
 Creates a token on this machine, registers with the organization and prints a short code. A maintainer types the code in Studio under **Organization settings › Builders** to approve the builder; `connect` waits until they do. The token is kept in the operating system's credential store (`--insecure-file-store` keeps it in a `0600` file instead) and never leaves this machine except to Studio.
 
+`--force` registers a replacement builder. The CLI keeps the current builder and its token until Studio sign-in is verified and the replacement is saved. By default, it also waits for approval before switching; `--no-wait` saves the replacement without waiting for approval.
+
 `--mcp-client-id` and `CRATIS_STUDIO_MCP_SECRET` are deprecated and ignored. Remove them from automation; use browser sign-in instead.
 
 Sign in to Cratis Identity in the browser and select the same Studio organization. The CLI requests read, write and offline access once and verifies the organization before saving the grant. For a custom Studio, pin its HTTPS Identity issuer with `--mcp-issuer` and a cross-origin tool server with `--mcp-url`. The renewable grant always requires a native credential store.

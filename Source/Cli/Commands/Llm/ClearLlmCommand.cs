@@ -18,9 +18,7 @@ public class ClearLlmCommand : AsyncCommand<GlobalSettings>
     public override Task<int> ExecuteAsync(CommandContext context, GlobalSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
-        var config = CliConfiguration.Load();
-
-        if (config.Llm is null)
+        if (CliConfiguration.Load().Llm is null)
         {
             OutputFormatter.WriteMessage(format, "No language model configured.");
             return Task.FromResult(ExitCodes.Success);
@@ -31,10 +29,15 @@ public class ClearLlmCommand : AsyncCommand<GlobalSettings>
             return Task.FromResult(confirmationExitCode);
         }
 
-        config.Llm = null;
-        config.Save();
+        return CliConfiguration.Update(
+        (config, save) =>
+        {
+            config.Llm = null;
+            save();
 
-        OutputFormatter.WriteMessage(format, "Removed the language model configuration.");
-        return Task.FromResult(ExitCodes.Success);
+            OutputFormatter.WriteMessage(format, "Removed the language model configuration.");
+            return ExitCodes.Success;
+        },
+        cancellationToken);
     }
 }
