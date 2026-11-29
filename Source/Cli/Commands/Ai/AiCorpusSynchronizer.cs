@@ -100,6 +100,7 @@ public static class AiCorpusSynchronizer
         if (!dryRun && installer.UnchangeableModes() is { Count: > 0 } unchangeableModes) return new([], [.. unchangeableModes.Order(StringComparer.Ordinal)], mcp.Unsupported, ownershipWarnings);
 
         installer.Warnings.AddRange(warnings);
+        operations.ReportModeWarning = installer.Warnings.Add;
         AiProjectInstructions.Migrate(new DirectoryInfo(projectPath), projectInstructionsMigration, installer.Actions, operations);
 
         var (installed, installedIntegrations) = installer.Apply();
@@ -152,6 +153,7 @@ public static class AiCorpusSynchronizer
         if (modified.Count > 0 && !force) return new([], DistinctOrdered(modified), Warnings: ownershipWarnings);
 
         var actions = new List<string>();
+        operations.ReportModeWarning = warnings.Add;
         List<string> removed = [.. RemoveManagedFiles(ownership, manifest, operations, actions), .. RemoveManagedIntegrations(ownership, manifest, operations, actions)];
         AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations);
 
@@ -159,7 +161,7 @@ public static class AiCorpusSynchronizer
         actions.AddRange(mcp.Actions);
         var manifestPath = AiProjectPaths.Within(projectPath, ManifestPath);
         if (File.Exists(manifestPath)) operations.DeleteFile(manifestPath);
-        return new(actions, [], Warnings: ownershipWarnings);
+        return new(actions, [], Warnings: warnings.Count > 0 ? warnings : null);
     }
 
     internal static AiConfiguration ReadConfiguration(string projectPath)

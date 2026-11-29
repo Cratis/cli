@@ -32,6 +32,10 @@ public sealed record AiFileOperations(bool DryRun)
 
     internal Action<string, string>? ObserveDestination { get; init; }
 
+    internal Action<string, UnixFileMode>? SetReplacementUnixFileMode { get; init; }
+
+    internal Action<string>? ReportModeWarning { get; set; }
+
     /// <summary>Creates the directory a path sits in.</summary>
     /// <param name="path">The file whose directory is needed.</param>
     public void CreateDirectoryFor(string path)
@@ -202,15 +206,16 @@ public sealed record AiFileOperations(bool DryRun)
     }
 
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    static void TryCopyUnixFileMode(string source, string destination)
+    void TryCopyUnixFileMode(string source, string destination)
     {
         try
         {
-            File.SetUnixFileMode(destination, File.GetUnixFileMode(source));
+            var setMode = SetReplacementUnixFileMode ?? File.SetUnixFileMode;
+            setMode(destination, File.GetUnixFileMode(source));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            // A file system that refuses mode changes keeps the default mode; exec bits are applied afterwards.
+            ReportModeWarning?.Invoke($"Could not preserve the Unix mode of '{source}'. The replacement may have different permissions.");
         }
     }
 
