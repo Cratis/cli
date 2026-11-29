@@ -9,7 +9,8 @@ internal static class AiEmptyDirectories
     /// <summary>
     /// Removes each directory above a removed path that is now empty, stopping at the first one that still holds
     /// anything. Only directories that held a removed path are considered, so nothing outside the managed corpus
-    /// and the harness link directories is touched, and neither the project nor the .cratis directory is ever removed.
+    /// and the harness link directories is touched. Top-level directories such as .cratis, .claude or .opencode are
+    /// never removed, since they may predate the install or belong to the user.
     /// </summary>
     /// <param name="project">The project root.</param>
     /// <param name="removed">The removed files and links, relative to the project.</param>
@@ -39,7 +40,7 @@ internal static class AiEmptyDirectories
         var separator = path.LastIndexOf('/');
         if (separator < 0) return null;
         var parent = path[..separator];
-        return parent == ".cratis" ? null : parent;
+        return parent.Contains('/') ? parent : null;
     }
 
     static bool IsEmpty(string directory)
