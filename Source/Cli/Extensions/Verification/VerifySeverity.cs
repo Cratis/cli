@@ -12,5 +12,8 @@ public enum VerifySeverity
     Error,
 
     /// <summary>The package is correct but could be better; it fails only with <c language="bash">--strict</c>.</summary>
-    Warning
+    Warning,
+
+    /// <summary>Describes the scope of a check without affecting its verdict.</summary>
+    Info
 }

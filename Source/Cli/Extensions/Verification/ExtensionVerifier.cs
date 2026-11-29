@@ -85,7 +85,7 @@ public class ExtensionVerifier(IExtensionRuntimeCheck frontend, IExtensionRuntim
             Result(ExtensionVerifyCodes.ContentsCheck, [.. contents]),
             Result(ExtensionVerifyCodes.PlaceholdersCheck, [.. placeholders]),
             HasFrontend(contract) ? await frontend.Run(contract, root, cancellationToken) : Result(ExtensionVerifyCodes.FrontendCheck, [], VerifyStatus.NotApplicable),
-            contract.Backend is not null ? await backend.Run(contract, root, cancellationToken) : Result(ExtensionVerifyCodes.BackendCheck, [], VerifyStatus.NotApplicable),
+            contract.Backend is not null ? await RunBackend(contract, root, options, cancellationToken) : Result(ExtensionVerifyCodes.BackendCheck, [], VerifyStatus.NotApplicable),
             Result(ExtensionVerifyCodes.DigestsCheck, [.. CompatibilityChecks.Digests(bytes, options)], options.Locked is null ? VerifyStatus.NotApplicable : null),
             Result(ExtensionVerifyCodes.CompatibilityCheck, [.. CompatibilityChecks.Compatibility(contract, options)])
         };
@@ -111,4 +111,9 @@ public class ExtensionVerifier(IExtensionRuntimeCheck frontend, IExtensionRuntim
 
     static VerifyCheckResult Result(string check, IReadOnlyList<VerifyDiagnostic> diagnostics, VerifyStatus? status = null) =>
         new(check, status ?? (diagnostics.Any(diagnostic => diagnostic.Severity == VerifySeverity.Error) ? VerifyStatus.Failed : VerifyStatus.Passed), [.. diagnostics.Select(diagnostic => diagnostic with { Check = check })]);
+
+    Task<VerifyCheckResult> RunBackend(ExtensionContract contract, string root, ExtensionVerifyOptions options, CancellationToken cancellationToken) =>
+        backend is IResolvedPackageRuntimeCheck resolved
+            ? resolved.Run(contract, root, options, cancellationToken)
+            : backend.Run(contract, root, cancellationToken);
 }
