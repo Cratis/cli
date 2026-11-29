@@ -11,6 +11,11 @@ internal sealed class FrontendWorkspace : IDisposable
 
     internal string Root => _directory.FullName;
 
+    public void Dispose()
+    {
+        if (Directory.Exists(Root)) _directory.Delete(recursive: true);
+    }
+
     internal async Task<string> Stage(string packageRoot, string entry, CancellationToken cancellationToken)
     {
         var source = new DirectoryInfo(packageRoot);
@@ -39,11 +44,6 @@ internal sealed class FrontendWorkspace : IDisposable
 
         await File.WriteAllTextAsync(Path.Combine(destination.FullName, "package.json"), "{\"type\":\"module\"}", cancellationToken);
         return stagedEntry;
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(Root)) _directory.Delete(recursive: true);
     }
 
     static bool IsRelativeWorkspace(string path) => !Path.IsPathFullyQualified(path) &&

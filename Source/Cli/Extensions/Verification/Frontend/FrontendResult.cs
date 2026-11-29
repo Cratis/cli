@@ -9,7 +9,7 @@ internal static class FrontendResult
 {
     const string Frame = "CRATIS_EXTENSION_VERIFY ";
 
-    internal static IReadOnlyList<string>? Read(string output)
+    internal static List<string>? Read(string output)
     {
         var result = FindFrame(output);
         if (result is null || result.Length > 64 * 1024) return null;
@@ -38,7 +38,7 @@ internal static class FrontendResult
         return result;
     }
 
-    static IReadOnlyList<string>? ReadMessages(JsonElement root)
+    static List<string>? ReadMessages(JsonElement root)
     {
         if (!HasSupportedSchema(root) || !root.TryGetProperty("problems", out var problems)) return null;
         if (problems.ValueKind != JsonValueKind.Array || problems.GetArrayLength() > 256) return null;

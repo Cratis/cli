@@ -9,7 +9,7 @@ internal sealed class EmbeddedFrontendHarness : IFrontendHarness
 {
     public async Task Extract(string destination, CancellationToken cancellationToken)
     {
-        using var archive = typeof(EmbeddedFrontendHarness).Assembly.GetManifestResourceStream("Cratis.Cli.Extensions.Verification.Frontend.Harness.zip")
+        await using var archive = typeof(EmbeddedFrontendHarness).Assembly.GetManifestResourceStream("Cratis.Cli.Extensions.Verification.Frontend.Harness.zip")
             ?? throw new InvalidDataException("The embedded frontend verification harness is missing.");
         await ZipFile.ExtractToDirectoryAsync(archive, destination, cancellationToken);
     }
