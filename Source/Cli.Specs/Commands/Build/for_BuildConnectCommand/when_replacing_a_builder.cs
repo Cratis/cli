@@ -14,22 +14,32 @@ namespace Cratis.Cli.Commands.Build.for_BuildConnectCommand;
 public class when_replacing_a_builder : Cli.given.a_temp_config_directory
 {
     [Theory]
-    [InlineData("connected")]
-    [InlineData("no wait")]
-    [InlineData("sign-in failed")]
-    [InlineData("approval refused")]
-    [InlineData("cancelled awaiting approval")]
-    [InlineData("save failed")]
-    public async Task should_keep_the_working_registration_until_the_replacement_is_saved(string outcome)
+    [InlineData("connected", true)]
+    [InlineData("connected", false)]
+    [InlineData("no wait", true)]
+    [InlineData("delete failed", false)]
+    [InlineData("sign-in failed", true)]
+    [InlineData("approval refused", true)]
+    [InlineData("cancelled awaiting approval", true)]
+    [InlineData("save failed", true)]
+    [InlineData("save failed", false)]
+    public async Task should_keep_the_working_registration_until_the_replacement_is_saved(string outcome, bool legacySlot)
     {
         const string oldToken = given.a_builder_client.Token;
         const string newId = "9a5f71ba-ddc3-4391-93c1-9471590f45f0";
         var binding = an_oauth_server.Binding with { Organization = "acme" };
-        var original = new StudioConfiguration { Url = binding.StudioUrl, Organization = binding.Organization, BuilderId = given.a_builder_client.BuilderId };
+        var original = new StudioConfiguration
+        {
+            Url = binding.StudioUrl,
+            Organization = binding.Organization,
+            BuilderId = given.a_builder_client.BuilderId,
+            BuilderTokenSlot = legacySlot ? null : Guid.NewGuid()
+        };
         new CliConfiguration { Studio = original }.Save();
         var snapshot = CliConfiguration.Load();
         var candidate = snapshot.Studio! with { };
-        var credentials = new StudioCredentials(StudioCredentials.Select(false, _tempConfigHome, "windows", new a_fake_credential_api()));
+        var credentialApi = new a_fake_credential_api { FailDeletes = outcome == "delete failed" };
+        var credentials = new StudioCredentials(StudioCredentials.Select(false, _tempConfigHome, "windows", credentialApi));
         await credentials.SaveBuilderToken(original, oldToken, CancellationToken.None);
         var grants = await an_oauth_server.Seed();
         using var cancellation = new CancellationTokenSource();
@@ -50,7 +60,8 @@ public class when_replacing_a_builder : Cli.given.a_temp_config_directory
                 if (outcome == "save failed") throw new IOException();
                 config.Save();
             }),
-            Cleanup = (_, _) => Task.CompletedTask
+            Cleanup = (_, _) => Task.CompletedTask,
+            CredentialsFor = _ => credentials
         };
         var settings = new BuildConnectSettings { Force = true, NoWait = outcome == "no wait" };
         var connection = new StudioBuilderConnection(candidate, client, credentials, selection);
@@ -68,11 +79,13 @@ public class when_replacing_a_builder : Cli.given.a_temp_config_directory
         var registeredToken = JsonNode.Parse(studio.BodiesTo("registrations").Single())!["token"]!.GetValue<string>();
         var active = CliConfiguration.Load().Studio!;
         var activeToken = await credentials.BuilderToken(active, CancellationToken.None);
-        if (outcome == "connected" || outcome == "no wait")
+        var previousToken = await credentials.BuilderToken(original, CancellationToken.None);
+        if (outcome == "connected" || outcome == "no wait" || outcome == "delete failed")
         {
             error.ShouldBeNull();
             active.BuilderId.ShouldEqual(newId);
             activeToken.ShouldEqual(registeredToken);
+            previousToken.ShouldEqual(outcome == "delete failed" ? oldToken : null);
         }
         else
         {
@@ -85,6 +98,7 @@ public class when_replacing_a_builder : Cli.given.a_temp_config_directory
             }
             active.BuilderId.ShouldEqual(original.BuilderId);
             activeToken.ShouldEqual(oldToken);
+            previousToken.ShouldEqual(oldToken);
             (await credentials.BuilderToken(candidate, CancellationToken.None)).ShouldBeNull();
         }
     }

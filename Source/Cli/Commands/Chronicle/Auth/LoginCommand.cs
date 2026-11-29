@@ -133,7 +133,11 @@ public class LoginCommand : AsyncCommand<LoginSettings>
                     return true;
                 },
                 cancellationToken);
-                if (!saved) throw new IOException();
+                if (!saved)
+                {
+                    OutputFormatter.WriteError(format, "Login failed", "The context was removed while signing in.", ExitCodes.AuthenticationErrorCode);
+                    return ExitCodes.AuthenticationError;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

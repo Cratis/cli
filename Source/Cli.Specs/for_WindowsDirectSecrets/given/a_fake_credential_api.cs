@@ -12,6 +12,7 @@ internal sealed class a_fake_credential_api : IWindowsCredentialApi
 
     public int Writes { get; private set; }
     public int LargestBlob { get; private set; }
+    public bool FailDeletes { get; init; }
 
     public string? Read(string target) => _credentials.GetValueOrDefault(target);
 
@@ -27,5 +28,9 @@ internal sealed class a_fake_credential_api : IWindowsCredentialApi
         _credentials[target] = Encoding.UTF8.GetString(bytes);
     }
 
-    public void Delete(string target) => _credentials.Remove(target);
+    public void Delete(string target)
+    {
+        if (FailDeletes) throw new IOException("Credential deletion failed.");
+        _credentials.Remove(target);
+    }
 }

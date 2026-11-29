@@ -86,6 +86,8 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
         }
     }
 
+    internal Task DeleteBuilderToken(StudioConfiguration studio) => secrets.Delete(studio.BuilderTokenKey, CancellationToken.None);
+
     internal async Task PublishBuilderToken(StudioConfiguration studio, string token, Action publish, CancellationToken cancellationToken)
     {
         // The new slot is unreachable through the active configuration until publication succeeds.
