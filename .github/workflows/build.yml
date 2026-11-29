@@ -635,6 +635,7 @@ jobs:
       - rendered-react
       - packaged-placement-and-axon
       - application-shell
+      - generated-extensions
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -652,4 +653,5 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           REQUIRED: ${{ needs.build-pack.outputs.render-legs-required }}
-        run: printf '%s' "$NEEDS" | bash scripts/ci/build-results-pass.sh "$REQUIRED" rendered-react packaged-placement-and-axon application-shell
+          EXTENSIONS_REQUIRED: ${{ needs.build-pack.outputs.extensions-required }}
+        run: printf '%s' "$NEEDS" | bash scripts/ci/build-results-pass.sh "$REQUIRED" "$EXTENSIONS_REQUIRED" rendered-react packaged-placement-and-axon application-shell
