@@ -12,9 +12,9 @@ public class when_a_server_carries_the_modeling_session : Specification
     JsonArray _acp;
     JsonObject _claude;
 
-    void Establish() => _tools = [.. given.a_session.With().Tools.Select(tool => tool.Url is null
+    void Establish() => _tools = [.. given.a_session.With().Tools.Select(tool => tool.Name != BuildSessionTools.Studio
         ? tool
-        : tool with { Headers = new Dictionary<string, string> { [ModelingSession.SessionHeader] = SessionId } })];
+        : tool with { Arguments = [.. tool.Arguments, "--session", SessionId] })];
 
     void Because()
     {
@@ -22,16 +22,9 @@ public class when_a_server_carries_the_modeling_session : Specification
         _claude = ClaudeCodeArguments.McpConfiguration(_tools);
     }
 
-    JsonArray AcpHeaders => (JsonArray)_acp.OfType<JsonObject>().Single(server => server["name"]!.GetValue<string>() == BuildSessionTools.Studio)["headers"]!;
-
-    [Fact] void should_give_an_acp_agent_the_session_header() =>
-        AcpHeaders.OfType<JsonObject>().Any(header => header["name"]!.GetValue<string>() == ModelingSession.SessionHeader && header["value"]!.GetValue<string>() == SessionId).ShouldBeTrue();
-
-    [Fact] void should_keep_the_bearer_token_for_an_acp_agent() =>
-        AcpHeaders.OfType<JsonObject>().Any(header => header["name"]!.GetValue<string>() == "Authorization").ShouldBeTrue();
-
-    [Fact] void should_give_claude_code_the_session_header() =>
-        _claude["mcpServers"]![BuildSessionTools.Studio]!["headers"]![ModelingSession.SessionHeader]!.GetValue<string>().ShouldEqual(SessionId);
+    [Fact] void should_bind_the_modeling_session_for_acp() => _acp.ToJsonString().ShouldContain(SessionId);
+    [Fact] void should_not_send_a_studio_bearer_to_acp() => _acp.ToJsonString().ShouldNotContain("Authorization");
+    [Fact] void should_bind_the_modeling_session_for_claude() => _claude.ToJsonString().ShouldContain(SessionId);
 
     [Fact] void should_not_write_the_studio_token_into_claude_codes_configuration() =>
         _claude.ToJsonString().ShouldNotContain(given.a_session.StudioToken);

@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -8,42 +9,22 @@ using System.Text.Json.Nodes;
 namespace Cratis.Cli.Commands.Studio;
 
 /// <summary>
-/// Calls the tools of Studio's MCP server with the organization's MCP credential: exchanges the client credentials for a
-/// bearer token, opens an MCP session over streamable HTTP, and calls tools by name.
+/// Calls Studio tools with a renewable, resource-bound bearer.
 /// </summary>
-/// <param name="http">The HTTP client.</param>
-/// <param name="server">The MCP server's address, such as https://mcp.cratis.studio.</param>
-/// <param name="clientId">The organization's client id, its namespace.</param>
-/// <param name="clientSecret">The organization's client secret.</param>
-public sealed class StudioMcpClient(HttpClient http, Uri server, string clientId, string clientSecret)
+/// <param name="http">http for the bound Studio connection.</param>
+/// <param name="server">server for the bound Studio connection.</param>
+/// <param name="access">access for the bound Studio connection.</param>
+public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, CancellationToken, Task<string>> access)
 {
     const string ProtocolVersion = "2025-06-18";
 
-    string? _token;
+    readonly ConcurrentDictionary<string, byte> _pending = new(StringComparer.Ordinal);
     string? _session;
+    string? _version;
     long _nextId;
 
-    /// <summary>
-    /// Gets a bearer token for the organization, exchanging the client credentials once.
-    /// </summary>
-    /// <param name="cancellationToken">Cancels the exchange.</param>
-    /// <returns>The token.</returns>
-    /// <exception cref="StudioMcpError">The credentials were refused.</exception>
-    public async Task<string> Token(CancellationToken cancellationToken)
-    {
-        if (_token is not null) return _token;
-        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = "client_credentials",
-            ["client_id"] = clientId,
-            ["client_secret"] = clientSecret
-        });
-        using var response = await http.PostAsync(new Uri(server, "/.cratis/token"), content, cancellationToken);
-        if (!response.IsSuccessStatusCode) throw new StudioMcpError($"Studio refused the MCP credential ({(int)response.StatusCode}). Check the client id and secret under Settings > MCP.");
-        var answer = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        _token = answer?["access_token"]?.GetValue<string>() ?? throw new StudioMcpError("Studio's token answer holds no access token.");
-        return _token;
-    }
+    internal int ResponseLimit { get; init; } = 16 * 1024 * 1024;
+    internal TimeSpan Deadline { get; init; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Calls a tool and reads its structured answer.
@@ -55,15 +36,14 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, string clientId
     /// <exception cref="StudioMcpError">The server or the tool answered with an error.</exception>
     public async Task<JsonNode?> Call(string name, JsonObject arguments, CancellationToken cancellationToken)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(Deadline);
+        cancellationToken = deadline.Token;
         await Open(cancellationToken);
         var result = await Request("tools/call", new JsonObject { ["name"] = name, ["arguments"] = arguments }, cancellationToken);
-        var text = string.Concat((result?["content"] as JsonArray ?? []).Select(block => block?["text"]?.GetValue<string>()));
-        if (result?["isError"] is JsonValue isError && isError.TryGetValue<bool>(out var failed) && failed)
-        {
-            throw new StudioMcpError(text.Length > 0 ? text : $"The tool {name} failed.");
-        }
-
+        if (Failed(result)) throw new StudioMcpError($"The tool {name} failed.");
         if (result?["structuredContent"] is JsonNode structured) return structured.DeepClone();
+        var text = string.Concat((result?["content"] as JsonArray ?? []).Select(Text));
         try
         {
             return JsonNode.Parse(text);
@@ -74,18 +54,32 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, string clientId
         }
     }
 
-    static JsonNode? FromEvents(string body, long id)
+    internal async Task<JsonNode?> Forward(JsonObject input, Func<bool> admitted, CancellationToken cancellationToken)
     {
-        foreach (var data in body.Replace("\r\n", "\n", StringComparison.Ordinal).Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(Deadline);
+        var message = new JsonObject { ["jsonrpc"] = "2.0", ["method"] = input["method"]?.DeepClone(), ["params"] = input["params"]?.DeepClone() };
+        if (input["id"] is not { } id) return await Send(message, deadline.Token, admitted: admitted);
+        message["id"] = Interlocked.Increment(ref _nextId);
+        var key = id.ToJsonString();
+        if (!_pending.TryAdd(key, 0)) throw new StudioMcpError("Duplicate MCP request id.");
+        try
         {
-            var json = string.Join('\n', data.Split('\n').Where(line => line.StartsWith("data:", StringComparison.Ordinal)).Select(line => line[5..].TrimStart()));
-            if (json.Length == 0) continue;
-            var message = JsonNode.Parse(json);
-            if (message?["id"] is JsonValue value && value.TryGetValue<long>(out var answered) && answered == id) return message;
+            var result = await Send(message, deadline.Token, admitted: admitted);
+            if (Failed(result)) throw new StudioMcpError("Studio tool failed.");
+            return result;
         }
-
-        return null;
+        finally
+        {
+            _pending.TryRemove(key, out _);
+        }
     }
+
+    static bool Failed(JsonNode? result) => result?["isError"]?.GetValueKind() == JsonValueKind.True;
+
+    static string? Text(JsonNode? block) => block is JsonObject obj ? StringValue(obj["text"]) : null;
+
+    static string? StringValue(JsonNode? field) => field?.GetValueKind() == JsonValueKind.String ? field.GetValue<string>() : null;
 
     async Task Open(CancellationToken cancellationToken)
     {
@@ -104,35 +98,51 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, string clientId
     async Task<JsonNode?> Request(string method, JsonObject parameters, CancellationToken cancellationToken)
     {
         var id = Interlocked.Increment(ref _nextId);
-        var answer = await Send(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }, cancellationToken);
-        if (answer?["error"] is JsonObject error) throw new StudioMcpError(error["message"]?.ToString() ?? $"Studio's MCP server refused {method}.");
-        return answer?["result"];
+        return await Send(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }, cancellationToken);
     }
 
-    async Task<JsonNode?> Send(JsonObject message, CancellationToken cancellationToken, bool renewed = false)
+    async Task<JsonNode?> Send(JsonObject message, CancellationToken cancellationToken, string? rejected = null, Func<bool>? admitted = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(server, "/mcp"))
         {
             Content = new StringContent(message.ToJsonString(), Encoding.UTF8, "application/json")
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Token(cancellationToken));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await access(rejected, cancellationToken));
         request.Headers.Accept.ParseAdd("application/json");
         request.Headers.Accept.ParseAdd("text/event-stream");
-        request.Headers.Add("MCP-Protocol-Version", ProtocolVersion);
-        if (!string.IsNullOrEmpty(_session)) request.Headers.Add("Mcp-Session-Id", _session);
+        var initialize = message["method"]?.ToString() == "initialize";
+        if (!initialize) SetSessionHeaders(request);
 
+        if (admitted?.Invoke() == false) throw new StudioMcpError("Studio prompt is no longer approved.");
+        cancellationToken.ThrowIfCancellationRequested();
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && !renewed)
-        {
-            _token = null;
-            return await Send(message, cancellationToken, renewed: true);
-        }
+        if (response.StatusCode != System.Net.HttpStatusCode.Unauthorized) return await Read(message, request, response, cancellationToken);
+        if (rejected is not null) throw new StudioSignInRequired();
+        return await Send(message, cancellationToken, request.Headers.Authorization.Parameter, admitted);
+    }
 
-        if (response.Headers.TryGetValues("Mcp-Session-Id", out var sessions)) _session = sessions.FirstOrDefault() ?? _session;
-        if (!response.IsSuccessStatusCode) throw new StudioMcpError($"Studio's MCP server answered {(int)response.StatusCode} {response.ReasonPhrase}.");
+    async Task<JsonNode?> Read(JsonObject message, HttpRequestMessage request, HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (!response.IsSuccessStatusCode) throw new StudioMcpError($"Studio's MCP server answered {(int)response.StatusCode}.");
         if (message["id"] is null) return null;
 
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        return response.Content.Headers.ContentType?.MediaType == "text/event-stream" ? FromEvents(body, message["id"]!.GetValue<long>()) : JsonNode.Parse(body);
+        var result = await new StudioResponse(ResponseLimit, request.Headers.Authorization!.Parameter!).Read(response.Content, message["id"]!.GetValue<long>(), cancellationToken);
+        if (message["method"]?.ToString() == "initialize") AcceptSession(result, response);
+        return result;
+    }
+
+    void AcceptSession(JsonNode result, HttpResponseMessage response)
+    {
+        var version = StringValue(result["protocolVersion"]);
+        if (!DateOnly.TryParseExact(version, "yyyy-MM-dd", out _))
+            throw new StudioMcpError("Studio returned an invalid MCP protocol version.");
+        _version = version;
+        _session = response.Headers.TryGetValues("Mcp-Session-Id", out var sessions) ? sessions.FirstOrDefault() : null;
+    }
+
+    void SetSessionHeaders(HttpRequestMessage request)
+    {
+        if (_version is not null) request.Headers.Add("MCP-Protocol-Version", _version);
+        if (!string.IsNullOrEmpty(_session)) request.Headers.Add("Mcp-Session-Id", _session);
     }
 }

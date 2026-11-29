@@ -16,7 +16,7 @@ public static class a_session
         "Stack instructions",
         null,
         null,
-        BuildSessionTools.For(Path.Combine(Workspace, "model"), "https://mcp.cratis.studio", StudioToken),
+        BuildSessionTools.For(Path.Combine(Workspace, "model"), "fixed-binding"),
         new BuildPermissions(Project, ["src/**"], ["npm test"], [Workspace], [Path.Combine(Workspace, "outcome.json")]),
         line => log?.Add(line))
     {

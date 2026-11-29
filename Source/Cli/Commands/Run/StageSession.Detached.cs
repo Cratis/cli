@@ -32,7 +32,7 @@ public sealed partial class StageSession
     {
         var startup = new StageStartup(image);
         var output = new StageOutput();
-        var create = StartDocker(arguments, true, Capture);
+        var create = StartDocker(arguments, Capture);
         if (create is null) return null;
 
         StageSession? session = null;
@@ -50,9 +50,9 @@ public sealed partial class StageSession
             if (session is null) await Abandon(create, name);
         }
 
-        void Capture(string? line)
+        void Capture(string line, TextWriter stream)
         {
-            if (line is null) return;
+            if (!captureOutput && stream == Console.Error) stream.WriteLine(line);
             output.Append(line);
             startup.Observe(line);
         }
@@ -70,10 +70,9 @@ public sealed partial class StageSession
     {
         var follow = StartDocker(
             StageContainer.BuildLogsArguments(name),
-            captureOutput,
-            line =>
+            (line, stream) =>
             {
-                if (line is null) return;
+                if (!captureOutput) stream.WriteLine(line);
                 output.Append(line);
                 startup.Observe(line);
             });

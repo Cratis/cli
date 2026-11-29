@@ -3,6 +3,8 @@
 
 using Cratis.Cli.Commands.Direct;
 
+using Cratis.Cli.Commands.Studio;
+
 namespace Cratis.Cli.Commands.Build;
 
 /// <summary>
@@ -13,7 +15,7 @@ namespace Cratis.Cli.Commands.Build;
 /// <param name="Builder">The builder's identifier, or <see langword="null"/> when not registered.</param>
 /// <param name="Name">What maintainers see the builder as.</param>
 /// <param name="TokenStored">Whether the builder token is in the credential store.</param>
-/// <param name="StudioTools">Whether the organization's MCP credential is configured.</param>
+/// <param name="StudioTools">Whether Studio sign-in is configured.</param>
 /// <param name="Kit">The kit installed in the current project, or <see langword="null"/>.</param>
 /// <param name="Agent">The agent recorded for the current project, or <see langword="null"/>.</param>
 public sealed record BuildStatus(string Studio, string Organization, string? Builder, string? Name, bool TokenStored, bool StudioTools, string? Kit, string? Agent);
@@ -24,7 +26,7 @@ public sealed record BuildStatus(string Studio, string Organization, string? Bui
 [CommandEffect(CommandEffect.ReadOnly)]
 [CliCommand(
     "status",
-    "Show which Studio and organization this machine builds for, whether its builder token and Studio's MCP credential are stored, and the kit and agent of the current project. Changes nothing.",
+    "Show which Studio and organization this machine builds for, whether its builder token and the Studio sign-in grant are stored, and the kit and agent of the current project. Changes nothing.",
     Branch = typeof(BuildBranch))]
 [CliExample("build", "status")]
 [CliExample("build", "status", "--output", "json")]
@@ -47,9 +49,9 @@ public sealed class BuildStatusCommand : AsyncCommand<GlobalSettings>
         {
             var credentials = StudioCredentials.For(studio);
             tokenStored = await credentials.BuilderToken(studio, cancellationToken) is not null;
-            studioTools = studio.McpClientId is not null && await credentials.McpSecret(studio, cancellationToken) is not null;
+            studioTools = StudioMcpBinding.From(studio) is { } binding && await StudioMcpGrants.Open().Read(binding, cancellationToken) is not null;
         }
-        catch (DirectAuthError)
+        catch (Exception ex) when (ex is DirectAuthError or StudioMcpError)
         {
         }
 
@@ -65,7 +67,7 @@ public sealed class BuildStatusCommand : AsyncCommand<GlobalSettings>
         OutputFormatter.WriteLabel("Organization", status.Organization);
         OutputFormatter.WriteLabel("Builder", status.Builder is null ? "not registered" : $"{status.Name} ({status.Builder})");
         OutputFormatter.WriteLabel("Builder token", status.TokenStored ? "stored" : "missing; run 'cratis build connect --force'");
-        OutputFormatter.WriteLabel("Studio tools", status.StudioTools ? "configured" : "not configured; add --mcp-client-id to 'cratis build connect'");
+        OutputFormatter.WriteLabel("Studio tools", status.StudioTools ? "configured" : "not configured; run 'cratis build connect'");
         OutputFormatter.WriteLabel("Kit", status.Kit ?? "none in this folder; run 'cratis build init --kit <kit>'");
         OutputFormatter.WriteLabel("Agent", status.Agent ?? "none recorded");
     }

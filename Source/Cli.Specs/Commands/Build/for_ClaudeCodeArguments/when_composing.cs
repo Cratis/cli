@@ -26,7 +26,7 @@ public class when_composing : Specification
     [Fact] void should_allow_a_permitted_command() => _arguments.ShouldContain("Bash(npm test:*)");
     [Fact] void should_allow_writing_the_outcome() => _arguments.ShouldContain($"Write(/{Path.Combine(Path.GetFullPath(given.a_session.Workspace), "outcome.json")})");
     [Fact] void should_not_write_the_studio_token_into_the_configuration() => _configuration.ShouldNotContain(given.a_session.StudioToken);
-    [Fact] void should_reference_the_studio_token_from_the_environment() => _configuration.ShouldContain("${CRATIS_BUILD_MCP_TOKEN_STUDIO}");
+    [Fact] void should_not_require_a_studio_token_in_the_environment() => _configuration.ShouldNotContain("${CRATIS_BUILD_MCP_TOKEN_STUDIO}");
     [Fact] void should_serve_screenplay_tools_from_the_cli() => _configuration.ShouldContain("\"screenplay\",\"mcp\"");
     [Fact] void should_allow_every_studio_tool_when_it_may_change() => _arguments.ShouldContain("mcp__studio");
     [Fact] void should_allow_only_reading_studio_tools_while_proposing() => _proposing.ShouldNotContain("mcp__studio");

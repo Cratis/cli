@@ -3,13 +3,13 @@
 
 using System.Security.Cryptography;
 using Cratis.Cli.Commands.Direct;
+using Cratis.Cli.Commands.Studio;
 
 namespace Cratis.Cli.Commands.Build;
 
 /// <summary>
 /// The credentials this machine uses with Studio, kept in the operating system's credential store and never in the CLI's
-/// configuration, an order, a prompt or a log: the builder token this machine created, and the organization's MCP client
-/// secret that gives agents Studio's tools.
+/// configuration, an order, a prompt or a log.
 /// </summary>
 /// <param name="secrets">The credential store.</param>
 internal sealed class StudioCredentials(IDirectSecretStore secrets)
@@ -27,7 +27,20 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     /// <param name="studio">The Studio connection.</param>
     /// <returns>The credentials.</returns>
     public static StudioCredentials For(StudioConfiguration studio) =>
-        new(DirectSecretStores.Select(studio.InsecureFileStore, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+        new(Select(studio.InsecureFileStore, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+
+    /// <summary>
+    /// Deletes the obsolete Studio tool entry after a verified sign-in.
+    /// </summary>
+    /// <param name="studio">The Studio connection.</param>
+    /// <param name="cancellationToken">Cancels deletion.</param>
+    public static async Task DeleteLegacy(StudioConfiguration studio, CancellationToken cancellationToken)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var native = DirectSecretStores.Select(false, home);
+        var file = OperatingSystem.IsWindows() ? null : DirectSecretStores.Select(true, home);
+        await DeleteLegacy(studio, native, file, cancellationToken);
+    }
 
     /// <summary>
     /// Reads the builder token.
@@ -47,19 +60,29 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     public Task SaveBuilderToken(StudioConfiguration studio, string token, CancellationToken cancellationToken) => secrets.Write(studio.BuilderTokenKey, token, cancellationToken);
 
     /// <summary>
-    /// Reads the MCP client secret.
+    /// Selects the credential store. Windows uses an opaque store, because Direct's Windows store only accepts Direct token JSON.
     /// </summary>
-    /// <param name="studio">The Studio connection.</param>
-    /// <param name="cancellationToken">Cancels the read.</param>
-    /// <returns>The secret, or <see langword="null"/> when none is stored.</returns>
-    public Task<string?> McpSecret(StudioConfiguration studio, CancellationToken cancellationToken) => secrets.Read(studio.McpSecretKey, cancellationToken);
+    /// <param name="insecureFileStore">Whether the plaintext file store was requested.</param>
+    /// <param name="home">The user's home folder.</param>
+    /// <param name="platform">The platform name, or <see langword="null"/> for the current one.</param>
+    /// <param name="windowsApi">The Windows credential API, or <see langword="null"/> for the native one.</param>
+    /// <returns>The credential store.</returns>
+    internal static IDirectSecretStore Select(bool insecureFileStore, string home, string? platform = null, IWindowsCredentialApi? windowsApi = null) =>
+        !insecureFileStore && (platform == "windows" || (platform is null && OperatingSystem.IsWindows()))
+            ? new WindowsStudioSecrets(windowsApi ?? new NativeWindowsCredentialApi(), WindowsStudioSecrets.BuilderPrefix, "the Studio builder token")
+            : DirectSecretStores.Select(insecureFileStore, home, platform);
 
-    /// <summary>
-    /// Stores the MCP client secret.
-    /// </summary>
-    /// <param name="studio">The Studio connection.</param>
-    /// <param name="secret">The secret.</param>
-    /// <param name="cancellationToken">Cancels the write.</param>
-    /// <returns>A task that completes when the secret is stored.</returns>
-    public Task SaveMcpSecret(StudioConfiguration studio, string secret, CancellationToken cancellationToken) => secrets.Write(studio.McpSecretKey, secret, cancellationToken);
+    internal static async Task DeleteLegacy(StudioConfiguration studio, IDirectSecretStore native, IDirectSecretStore? file, CancellationToken cancellationToken)
+    {
+        await native.Delete(studio.LegacyToolKey, cancellationToken);
+        if (file is null) return;
+        try
+        {
+            await file.Delete(studio.LegacyToolKey, cancellationToken);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // No plaintext store was created for this user.
+        }
+    }
 }

@@ -50,7 +50,7 @@ is reported as a refusal instead of a ready session.
 
 | Option | Description |
 |---|---|
-| `--tag <TAG>` | The `cratis/stage` image tag to run. Default: `6.4.1`, the Stage version this CLI renders with. |
+| `--tag <TAG>` | The `cratis/stage` image tag to run. Default: `6.13.0`, the Stage version this CLI renders with. |
 | `--stage-setting <KEY=VALUE>` | Set Stage configuration; repeat for multiple settings. Keys are colon-separated and relative to `Stage`, for example `Sandbox:Users=true`. Passed as container environment variables, not shell text. Not for secrets. |
 | `--engine <ENGINE>` | Runtime engine: `semantic` (default) or `eventmodel` (deprecated explicit fallback), case-insensitive. A refusal never switches engines. See [Runtime engines](#runtime-engines). |
 | `--sample-data [PACK]` | Seed user-authored sample data into the disposable semantic sandbox. Off by default. Without `PACK`, use the first UI profile's bindings, then active pack. An explicit pack name or id overrides both. |
@@ -115,6 +115,8 @@ cratis run ./screenplays/invoicing.play --engine eventmodel
 ```
 
 The CLI always passes `Stage__Runtime__Engine` to the container, independent of the image's default. A `--tag` older than the bundled Stage may not support this setting; when Stage reports its engine, the startup output shows what actually runs, not just what you requested.
+
+A ready semantic sandbox can still refuse to compile an inline validation or reducer. `cratis run` reports these as grouped warnings (also in ready JSON), without stopping the sandbox. When Stage supplies a source location, the file and line point into your original `.play` file or folder, even with sample data mounted. Only structured coordinates are mapped: generated seed paths and missing or out-of-model files stay model-relative. Older reports without coordinates show the refusal code but no authored location. Warning text omits raw sandbox messages and artifact IDs. Images without an admission report add no warnings.
 
 A refusal stops the container and exits with `5`. The CLI does not restart or switch engines. If you explicitly selected `--engine eventmodel` and an issue points to semantic, the refusal suggestion includes the exact retry command, preserving your path and non-default options, for example:
 

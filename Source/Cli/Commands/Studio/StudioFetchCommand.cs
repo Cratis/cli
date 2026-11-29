@@ -83,7 +83,7 @@ public sealed class StudioFetchSettings : GlobalSettings
 [CommandEffect(CommandEffect.ReadOnly)]
 [CliCommand(
     "fetch",
-    "Fetch the context of a slice, a feature, an event model or a domain from Studio for a coding agent or a pipeline: its commands, events, read models, specifications and Screenplay, and the Screenplay guidance unless left out. Uses the organization's MCP credential configured with 'cratis build connect'. Changes nothing.",
+    "Fetch the context of a slice, a feature, an event model or a domain from Studio for a coding agent or a pipeline: its commands, events, read models, specifications and Screenplay, and the Screenplay guidance unless left out. Uses the Studio sign-in configured with 'cratis build connect'. Changes nothing.",
     Branch = typeof(StudioBranch))]
 [CliExample("studio", "fetch", "--context", "slice", "--id", "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f")]
 [CliExample("studio", "fetch", "--context", "feature", "--id", "4a7e2c91-5d3b-4e8f-a1c2-9b8d7e6f5a40", "--format", "toon", "--out", "context.toon")]
@@ -116,11 +116,16 @@ public sealed class StudioFetchCommand : AsyncCommand<StudioFetchSettings>
         try
         {
             var connection = await StudioConnection.Open(cancellationToken);
-            if (connection.Mcp is not { } mcp) throw new StudioNotConnected("Fetching context needs the organization's MCP credential. Run 'cratis build connect --mcp-client-id <id>' first.");
+            if (connection.Mcp is not { } mcp) throw new StudioSignInRequired();
             var content = await Fetch(mcp.Call, settings, cancellationToken);
             if (settings.Out is { } path) await File.WriteAllTextAsync(path, content, cancellationToken);
             else await Console.Out.WriteAsync(content);
             return ExitCodes.Success;
+        }
+        catch (StudioSignInRequired refused)
+        {
+            OutputFormatter.WriteError(format, refused.Message, errorCode: ExitCodes.AuthenticationErrorCode);
+            return ExitCodes.AuthenticationError;
         }
         catch (StudioNotConnected exception)
         {

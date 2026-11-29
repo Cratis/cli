@@ -37,6 +37,11 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
                 ? await Model(settings, connection, interrupt.Token)
                 : await Build(settings, connection, interrupt.Token);
         }
+        catch (StudioSignInRequired refused)
+        {
+            OutputFormatter.WriteError(format, refused.Message, errorCode: ExitCodes.AuthenticationErrorCode);
+            return ExitCodes.AuthenticationError;
+        }
         catch (StudioBuilderRefused refused)
         {
             OutputFormatter.WriteError(format, refused.Message, refused.CredentialRejected ? "Register again with 'cratis build connect --force'." : null, ExitCodes.AuthenticationErrorCode);
@@ -85,7 +90,7 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
 
     static async Task<int> Model(BuildRunSettings settings, StudioConnection connection, CancellationToken cancellationToken)
     {
-        if (connection.Mcp is not { } mcp) throw new StudioNotConnected("Modeling needs Studio's tools. Run 'cratis build connect --mcp-client-id <id>' with the organization's MCP credential first.");
+        if (connection.Mcp is not { } mcp) throw new StudioSignInRequired();
         var kit = BuildHostFactory.Kit(settings);
         var options = await BuildHostFactory.Create(settings, kit, false, connection, cancellationToken);
         var workspace = Path.Combine(options.WorkspaceRoot, $"modeling-{Guid.NewGuid():N}");
@@ -100,10 +105,11 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
                 kit is null ? string.Empty : kit.ReadText(kit.Instructions),
                 options.Guidance,
                 kit?.Skills is { } skills ? kit.PathOf(skills) : null,
-                [.. studioTools.Select(tool => tool with { Headers = new Dictionary<string, string> { [ModelingSession.SessionHeader] = sessionId } })],
+                studioTools,
                 new BuildPermissions(settings.ProjectPath, [], [], [workspace, .. options.Guidance is { } guidance ? [guidance.Root] : Array.Empty<string>()], []),
                 options.Log)
             {
+                StudioSession = Guid.Parse(sessionId),
                 MayChangeTools = false
             };
             return new(options.Agent(session), session);
