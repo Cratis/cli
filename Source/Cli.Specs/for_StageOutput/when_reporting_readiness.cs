@@ -37,6 +37,25 @@ public class when_reporting_readiness : Specification
         _output.ToString().ShouldContain("engine\tsemantic");
     }
 
+    [Fact]
+    void should_strip_terminal_and_direction_controls_from_failure_text()
+    {
+        var startup = new StageStartup("image");
+        startup.Observe("ERROR: a\u001b\u0085\u200e\u200f\u202a\u202e\u2066\u2069b");
+        startup.Error.ShouldEqual("ab");
+    }
+
+    [Fact]
+    void should_finish_plain_output_with_readiness_after_warnings()
+    {
+        var startup = new StageStartup("image");
+        startup.Observe("event model 'a\u001bb' as event store 'c\u202ed'");
+        RunOutput.WriteReady(OutputFormats.Plain, new RunReadiness(startup, "/models", StageEndpoints.For(9090, 35000)) { Warnings = [new("Command", "model", "STAGE-ESM-019")] });
+        _output.ToString().ShouldContain("eventModel\tab");
+        _output.ToString().ShouldContain("eventStore\tcd");
+        _output.ToString().TrimEnd().EndsWith("status\tready", StringComparison.Ordinal).ShouldBeTrue();
+    }
+
     void Destroy()
     {
         Console.SetOut(_previousOutput);

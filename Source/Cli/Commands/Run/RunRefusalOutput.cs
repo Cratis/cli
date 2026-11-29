@@ -10,6 +10,11 @@ internal static class RunRefusalOutput
 {
     internal static void Write(string format, StageRuntimeStatus status, RunSettings settings)
     {
+        status = status with
+        {
+            Engine = status.Engine is null ? null : StageDisplay.Text(status.Engine),
+            Issues = status.Issues?.Select(StageDisplay.Issue).ToArray(), Notes = status.Notes?.Select(StageDisplay.Note).ToArray()
+        };
         if (string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) || string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal))
         {
             WriteJson(format, status, settings);
@@ -48,7 +53,7 @@ internal static class RunRefusalOutput
             message = Message(status),
             suggestion = status.SuggestionFor(settings),
             engine = status.Engine,
-            issues = (status.Issues ?? []).Select(issue => new { capability = issue.Capability, artifact = issue.Artifact, details = issue.Details }),
+            issues = (status.Issues ?? []).Select(issue => new { capability = issue.Capability, artifact = issue.Artifact, details = DetailsWithLocation(issue) }),
             notes = status.Notes ?? [],
             groups = StageRefusalGroups.Create(status.Issues ?? [], status.Notes).Select(group => new { category = group.Category, kind = group.Kind, count = group.Count, locations = group.Locations })
         };
@@ -69,5 +74,7 @@ internal static class RunRefusalOutput
 
     static string Message(StageRuntimeStatus status) => $"The model cannot run on the {status.Engine ?? "selected"} engine";
 
-    static string Details(StageRuntimeIssue issue) => $"Unsupported({issue.Capability}) {issue.Artifact}: {issue.Details}";
+    static string Details(StageRuntimeIssue issue) => $"Unsupported({issue.Capability}) {issue.Artifact}: {DetailsWithLocation(issue)}";
+
+    static string DetailsWithLocation(StageRuntimeIssue issue) => issue.SourceLocation is null ? issue.Details : $"{issue.SourceLocation}: {issue.Details}";
 }

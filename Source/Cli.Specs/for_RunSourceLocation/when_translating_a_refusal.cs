@@ -5,6 +5,15 @@ namespace Cratis.Cli.for_RunSourceLocation;
 
 public class when_translating_a_refusal : Specification
 {
+    DirectoryInfo _root;
+    DirectoryInfo _outside;
+
+    void Establish()
+    {
+        _root = Directory.CreateTempSubdirectory();
+        _outside = Directory.CreateTempSubdirectory();
+    }
+
     [Theory]
     [InlineData(false, false, "Billing.play", "Billing.play")]
     [InlineData(false, false, "sub/Billing.play", "sub/Billing.play")]
@@ -13,22 +22,44 @@ public class when_translating_a_refusal : Specification
     [InlineData(true, false, "input.play", "Original.play")]
     void should_report_the_original_host_location(bool file, bool seeded, string display, string original)
     {
-        var root = Directory.GetCurrentDirectory();
+        var root = _root.FullName;
         var mount = new RunSourceLocation(file ? new FileInfo(Path.Combine(root, "Original.play")) : new DirectoryInfo(root), seeded);
-        var result = mount.Translate(new("Command", "owner", $"STAGE-ESM-019: {display}:7: CS0029"));
-        result.Details.ShouldEqual($"STAGE-ESM-019: {Path.GetFullPath(original, root)}:7: CS0029");
+        var path = Path.GetFullPath(original, root);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, string.Empty);
+        mount.Translate(Issue(display)).SourceLocation.ShouldEqual($"{path}:7");
     }
 
     [Theory]
-    [InlineData("cratis-sample-data.play:1: generated", true)]
-    [InlineData("model/../escape.play:2: invalid", true)]
-    [InlineData("/root.play:1: rooted", false)]
-    [InlineData("C:/root.play:1: rooted", false)]
-    [InlineData("Billing.play:x: malformed", false)]
-    [InlineData("CS0029", false)]
-    void should_preserve_unmapped_details(string suffix, bool seeded)
+    [InlineData("../escape.play", 1)]
+    [InlineData("/root.play", 1)]
+    [InlineData("C:/root.play", 1)]
+    [InlineData("sub\\root.play", 1)]
+    [InlineData("bad\u009b.play", 1)]
+    [InlineData("bad\u202e.play", 1)]
+    [InlineData("Billing.play", 0)]
+    void should_discard_invalid_coordinates(string path, int line) =>
+        new RunSourceLocation(_root, false).Translate(Issue(path, line)).SourceLocation.ShouldBeNull();
+
+    [Theory]
+    [InlineData("missing.play", false)]
+    [InlineData("cratis-sample-data.play", true)]
+    void should_keep_an_unresolvable_coordinate_relative(string path, bool seeded) =>
+        new RunSourceLocation(_root, seeded).Translate(Issue(path)).SourceLocation.ShouldEqual($"{path}:7");
+
+    [Fact]
+    void should_not_translate_a_file_below_a_link_to_an_outside_folder()
     {
-        var issue = new StageRuntimeIssue("Command", "owner", $"STAGE-ESM-019: {suffix}");
-        new RunSourceLocation(new DirectoryInfo("."), seeded).Translate(issue).ShouldEqual(issue);
+        File.WriteAllText(Path.Combine(_outside.FullName, "Billing.play"), string.Empty);
+        Directory.CreateSymbolicLink(Path.Combine(_root.FullName, "sub"), _outside.FullName);
+        new RunSourceLocation(_root, false).Translate(Issue("sub/Billing.play")).SourceLocation.ShouldEqual("sub/Billing.play:7");
+    }
+
+    static StageRuntimeIssue Issue(string path, int line = 7) => new("Command", "model", "STAGE-ESM-019") { Location = new(path, line) };
+
+    void Destroy()
+    {
+        _root.Delete(true);
+        _outside.Delete(true);
     }
 }
