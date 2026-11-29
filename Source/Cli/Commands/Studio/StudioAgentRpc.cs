@@ -12,11 +12,6 @@ internal sealed class StudioAgentRpc(StudioMcpClient client, StudioAgentAdmissio
 {
     internal async Task<JsonObject?> Dispatch(JsonObject message, CancellationToken cancellationToken)
     {
-        if (message["method"]?.ToString() == "notifications/cancelled")
-        {
-            await client.NotifyCancellation(message, cancellationToken);
-            return null;
-        }
         var permit = admission.Admit(message);
         JsonObject response = new() { ["jsonrpc"] = "2.0", ["id"] = message["id"]?.DeepClone() };
         try

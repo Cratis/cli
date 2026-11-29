@@ -37,6 +37,7 @@
 
     <ItemGroup>
         <!-- The application shell fixture the integration scripts render and run: navigation regions across three modules, a toolbar slice button and sample data. -->
+        <None Update="for_StageAdmissionWarnings/admission-*.json" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../Integration/Cli/Shell/model/**" Link="Shell/model/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 

@@ -9,6 +9,11 @@ namespace Cratis.Cli.Commands.Build;
 public sealed class BuildConnectSettings : GlobalSettings
 {
     /// <summary>
+    /// The retired environment variable that carried Studio's MCP client secret; workloads never inherit it.
+    /// </summary>
+    internal const string McpSecretVariable = "CRATIS_STUDIO_MCP_SECRET";
+
+    /// <summary>
     /// Gets or sets the Studio address.
     /// </summary>
     [CommandOption("--studio [URL]")]
@@ -71,7 +76,7 @@ public sealed class BuildConnectSettings : GlobalSettings
 
     internal void WarnIfDeprecated(TextWriter warnings)
     {
-        if (McpClientId is not null || Environment.GetEnvironmentVariable("CRATIS_STUDIO_MCP_SECRET") is not null)
+        if (McpClientId is not null || Environment.GetEnvironmentVariable(McpSecretVariable) is not null)
             warnings.WriteLine("Deprecated Studio credential settings are ignored. Use browser sign-in with `cratis build connect`.");
     }
 }

@@ -31,6 +31,7 @@ internal sealed class StudioPipeExchange(Func<JsonObject, CancellationToken, Tas
                     await finished;
                 }
                 if (JsonNode.Parse(line) is not JsonObject rpc) break;
+                if (rpc["method"]?.ToString() == "notifications/cancelled") continue;
                 if (pending.Count >= 128) throw new IOException("Studio agent exceeded its in-flight request limit.");
                 pending.Add(Forward(rpc, output, writes, lifetime.Token));
             }
@@ -38,7 +39,14 @@ internal sealed class StudioPipeExchange(Func<JsonObject, CancellationToken, Tas
         finally
         {
             await lifetime.CancelAsync();
-            await Task.WhenAll(pending);
+            try
+            {
+                await Task.WhenAll(pending);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            {
+                // EOF ends this agent session, not the listener.
+            }
         }
     }
 

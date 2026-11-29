@@ -14,7 +14,7 @@ namespace Cratis.Cli.Commands.Studio.for_StudioAgentHost;
 public class when_cancelling_an_acp_call
 {
     [Fact]
-    public Task should_forward_cancellation_during_body_read_and_preserve_the_whole_batch() => Run("cancel");
+    public Task should_ignore_cancellation_during_body_read_and_preserve_the_whole_batch() => Run("cancel");
 
     [Theory]
     [InlineData("bearer")]
@@ -42,11 +42,6 @@ public class when_cancelling_an_acp_call
         if (scenario == "cancel")
         {
             using var notification = await Post("""{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"original"}}""");
-            var notice = await endpoint.Notice.Task.WaitAsync(ct);
-            notice.Id.ShouldEqual(upstreamId);
-            notice.Session.ShouldEqual("the-session");
-            notice.Protocol.ShouldEqual("2025-03-26");
-            notice.Bearer.ShouldEqual("test-access");
             batch.IsCompleted.ShouldBeFalse();
         }
         var note = scenario switch { "budget" => new string('x', 1024), "bearer" => "test-access", _ => "ok" };
@@ -56,6 +51,7 @@ public class when_cancelling_an_acp_call
         using var finished = await batch.WaitAsync(ct);
         finished.IsSuccessStatusCode.ShouldBeTrue();
         var answers = JsonNode.Parse(await finished.Content.ReadAsStringAsync(ct))!.AsArray();
+        endpoint.Notified.ShouldBeFalse();
         answers.Count.ShouldEqual(2);
         answers[0]!["id"]!.GetValue<string>().ShouldEqual("original");
         answers[0]![scenario == "cancel" ? "result" : "error"].ShouldNotBeNull();
@@ -75,7 +71,7 @@ public class when_cancelling_an_acp_call
         internal TaskCompletionSource<long> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Ping { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal TaskCompletionSource<(long Id, string Session, string Protocol, string Bearer)> Notice { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Notified { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -96,7 +92,7 @@ public class when_cancelling_an_acp_call
                     await Release.Task.WaitAsync(cancellationToken);
                     return an_oauth_server.Json(new JsonObject { ["id"] = body["id"]!.DeepClone(), ["jsonrpc"] = "2.0", ["result"] = new JsonObject() }.ToJsonString());
                 case "notifications/cancelled":
-                    Notice.SetResult((body["params"]!["requestId"]!.GetValue<long>(), request.Headers.GetValues("Mcp-Session-Id").Single(), request.Headers.GetValues("MCP-Protocol-Version").Single(), request.Headers.Authorization!.Parameter!));
+                    Notified = true;
                     break;
             }
             return new HttpResponseMessage(HttpStatusCode.Accepted);

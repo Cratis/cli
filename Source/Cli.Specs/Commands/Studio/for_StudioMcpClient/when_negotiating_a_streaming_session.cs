@@ -39,7 +39,7 @@ public class when_negotiating_a_streaming_session
         var rpc = new StudioAgentRpc(client, new StudioAgentAdmission());
         await rpc.Dispatch(JsonNode.Parse("""{"method":"initialize","id":25,"params":{"protocolVersion":"2025-11-25"}}""")!.AsObject(), token);
         await rpc.Dispatch(new() { ["method"] = "notifications/initialized" }, token);
-        await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("data:\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n\n"), token);
+        await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes("data:\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\r\r"), token);
         try
         {
             var reply = await rpc.Dispatch(new() { ["method"] = "tools/list", ["id"] = 26 }, token);
@@ -72,12 +72,14 @@ public class when_negotiating_a_streaming_session
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task should_charge_the_initial_bom_and_entire_final_crlf(bool exactBudget)
+    [InlineData(true, "\r\n", "")]
+    [InlineData(false, "\r\n", "")]
+    [InlineData(true, "\r", "x")]
+    [InlineData(false, "\r", "x")]
+    public async Task should_charge_only_bytes_through_the_final_delimiter(bool exactBudget, string delimiter, string following)
     {
-        const string text = "\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n\r\n";
-        using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(text));
+        var text = "\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\r\n" + delimiter;
+        using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(text + following));
         content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
         var limit = Encoding.UTF8.GetByteCount(text) - (exactBudget ? 0 : 1);
         var failure = await Catch.Exception(() => new StudioResponse(limit, "fixture").Read(content, 1, TestContext.Current.CancellationToken));

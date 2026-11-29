@@ -18,7 +18,7 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
 {
     const string ProtocolVersion = "2025-06-18";
 
-    readonly ConcurrentDictionary<string, TaskCompletionSource<Func<Task>?>> _pending = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<string, byte> _pending = new(StringComparer.Ordinal);
     string? _session;
     string? _version;
     long _nextId;
@@ -61,33 +61,18 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
         var message = new JsonObject { ["jsonrpc"] = "2.0", ["method"] = input["method"]?.DeepClone(), ["params"] = input["params"]?.DeepClone() };
         if (input["id"] is not { } id) return await Send(message, deadline.Token, admitted: admitted);
         message["id"] = Interlocked.Increment(ref _nextId);
-        var ready = new TaskCompletionSource<Func<Task>?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Func<Task>? current = null;
         var key = id.ToJsonString();
-        if (!_pending.TryAdd(key, ready)) throw new StudioMcpError("Duplicate MCP request id.");
+        if (!_pending.TryAdd(key, 0)) throw new StudioMcpError("Duplicate MCP request id.");
         try
         {
-            var result = await Send(message, deadline.Token, admitted: admitted, started: OnSend);
+            var result = await Send(message, deadline.Token, admitted: admitted);
             if (Failed(result)) throw new StudioMcpError("Studio tool failed.");
             return result;
         }
         finally
         {
-            ready.TrySetResult(null);
             _pending.TryRemove(key, out _);
         }
-
-        void OnSend(Func<Task> notify)
-        {
-            Volatile.Write(ref current, notify);
-            ready.TrySetResult(() => Volatile.Read(ref current)());
-        }
-    }
-
-    internal async Task NotifyCancellation(JsonObject notice, CancellationToken cancellationToken)
-    {
-        if (notice["params"] is not JsonObject parameters || parameters["requestId"] is not JsonValue id) return;
-        if (_pending.TryGetValue(id.ToJsonString(), out var ready) && await ready.Task.WaitAsync(cancellationToken) is { } notify) await notify();
     }
 
     static bool Failed(JsonNode? result) => result?["isError"]?.GetValueKind() == JsonValueKind.True;
@@ -116,7 +101,7 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
         return await Send(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }, cancellationToken);
     }
 
-    async Task<JsonNode?> Send(JsonObject message, CancellationToken cancellationToken, string? rejected = null, Func<bool>? admitted = null, Action<Func<Task>>? started = null)
+    async Task<JsonNode?> Send(JsonObject message, CancellationToken cancellationToken, string? rejected = null, Func<bool>? admitted = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(server, "/mcp"))
         {
@@ -130,26 +115,10 @@ public sealed class StudioMcpClient(HttpClient http, Uri server, Func<string?, C
 
         if (admitted?.Invoke() == false) throw new StudioMcpError("Studio prompt is no longer approved.");
         cancellationToken.ThrowIfCancellationRequested();
-        using var response = await Dispatch(request, message, started, cancellationToken);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (response.StatusCode != System.Net.HttpStatusCode.Unauthorized) return await Read(message, request, response, cancellationToken);
         if (rejected is not null) throw new StudioSignInRequired();
-        return await Send(message, cancellationToken, request.Headers.Authorization.Parameter, admitted, started);
-    }
-
-    async Task<HttpResponseMessage> Dispatch(HttpRequestMessage request, JsonObject message, Action<Func<Task>>? started, CancellationToken cancellationToken)
-    {
-        var notify = started is null ? null : StudioCancellation.Capture(http, request, message["id"]!);
-        var receiving = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        try
-        {
-            if (notify is not null) started?.Invoke(notify);
-        }
-        catch
-        {
-            (await receiving).Dispose();
-            throw;
-        }
-        return await receiving;
+        return await Send(message, cancellationToken, request.Headers.Authorization.Parameter, admitted);
     }
 
     async Task<JsonNode?> Read(JsonObject message, HttpRequestMessage request, HttpResponseMessage response, CancellationToken cancellationToken)
