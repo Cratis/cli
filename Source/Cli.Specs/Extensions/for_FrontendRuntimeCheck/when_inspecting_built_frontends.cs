@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.Json;
 using Cratis.Cli.Commands.Extension;
 using Cratis.Cli.Extensions.Verification;
 using Cratis.Cli.Extensions.Verification.Frontend;
@@ -44,6 +45,25 @@ public class when_inspecting_built_frontends : Cratis.Cli.Extensions.given.a_val
         var report = await RuntimeChecks.CreateVerifier(null, true).Verify("demo", Folder, new(), TestContext.Current.CancellationToken);
         var result = report.Checks.Single(check => string.Equals(check.Check, "frontend", StringComparison.Ordinal));
         Assert.True(result.Status == expected, string.Join('\n', result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+    }
+
+    [Fact]
+    async Task should_reject_an_entry_that_tries_to_read_an_existing_file_outside_the_workspace()
+    {
+        Assert.SkipWhen(NodeRunner.FindExecutable() is null, "Node.js not found");
+        Write("frontend/chunk.js", "export const label = 'card';");
+        var unstagedEntry = JsonSerializer.Serialize(Path.Combine(Folder, "frontend", "chunk.js"));
+        Write("frontend/index.js", Imports + "\n" +
+            "import { readFileSync } from 'node:fs';\n" +
+            $"try {{ readFileSync({unstagedEntry}); }} catch (error) {{\n" +
+            "    if (error.code === 'ERR_ACCESS_DENIED') throw new Error('outside-workspace read denied');\n" +
+            "    throw error;\n" +
+            "}\n" + React);
+        var report = await RuntimeChecks.CreateVerifier(null, true).Verify("demo", Folder, new(), TestContext.Current.CancellationToken);
+        var result = report.Checks.Single(check => string.Equals(check.Check, "frontend", StringComparison.Ordinal));
+        result.Status.ShouldEqual(VerifyStatus.Failed);
+        result.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "EXTV060" &&
+            diagnostic.Message.Contains("outside-workspace read denied", StringComparison.Ordinal));
     }
 
     [Fact]

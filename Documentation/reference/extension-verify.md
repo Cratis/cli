@@ -54,9 +54,12 @@ with it and need no declaration. A package fetched from a registry holds exactly
 
 ### Frontend export check
 
-**Use `--run-frontend` only for trusted packages.** It executes the package's frontend code with your user's privileges,
-for both local folders and registry references. The child process and its temporary workspace are not a sandbox.
-Omit the flag for an inspection that does not execute frontend code; an applicable `frontend` check is then `skipped`.
+**Use `--run-frontend` only for trusted packages.** It executes frontend code from a local folder or registry reference.
+The package runs in the same Node.js process as the harness and could forge a passing result. A pass is not a trust
+signal. Node's permission model limits file reads to the temporary workspace and blocks file writes, child processes,
+workers and native addons. It is not a sandbox: network access is not restricted on all supported Node.js versions,
+so do not rely on the check to isolate a package from the network. Omit the flag to inspect without executing frontend
+code; an applicable `frontend` check is then `skipped`.
 
 Build the package first. The CLI does not build a scaffold or accept its empty placeholder module as a verified frontend.
 The CLI ships an offline harness with jsdom, React and the Scene extension helpers. No npm, dependency installs or downloads

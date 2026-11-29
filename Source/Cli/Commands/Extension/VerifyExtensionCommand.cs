@@ -45,7 +45,7 @@ public class VerifyExtensionSettings : ExtensionSettings
     /// Gets or sets a value indicating whether to run trusted frontend code.
     /// </summary>
     [CommandOption("--run-frontend")]
-    [Description("Run the package's frontend code with your user's privileges. Use only for trusted packages.")]
+    [Description("Run trusted frontend code only. Node limits file reads and process spawning, but do not rely on it to restrict network access. Package code shares the harness process and can forge a pass; the result is not a trust signal.")]
     public bool RunFrontend { get; set; }
 
     /// <summary>
@@ -69,7 +69,7 @@ public class VerifyExtensionSettings : ExtensionSettings
 [LlmDescription("Checks an extension package folder or a package a registry serves before it is published or loaded. Checks: contract (contract.play compiles with no errors or warnings), manifest (display name, description, icon, requirements; icon and images exist, are png, jpg, webp or svg and within size limits; image captions), contents (everything the contract declares is shipped and nothing else; a package folder lists what it does not ship in .extensionignore), placeholders (static HTML: no script, no event handler attributes, no javascript: URLs, no external references, within a size limit), frontend (opt-in inspection of built exports; not a render or full Scene conformance run) and backend (Describe and Health against a dedicated test instance), digests (digest and contract hash against screenplay.lock) and compatibility (requires screenplay against the compiler; --baseline for a drop-in provider). A check that applies but could not run is reported as skipped, never as passed. Exit codes: 0 correct, 5 a check failed (or, with --strict, warned or was skipped) or the target folder does not exist, 1 reference could not be resolved, 2 registry unreachable, 4 credentials refused.")]
 [LlmOption("--baseline", "string", "Folder holding the previous release's contract; every ability, trigger, component, property and signal it offered must still be offered.")]
 [LlmOption("--backend", "string", "Dedicated backend test instance (HTTP or HTTPS origin). Describe replaces the host session; do not use a backend attached to Stage.")]
-[LlmOption("--run-frontend", "bool", "Run the package's frontend code with your user's privileges. Use only for trusted packages.")]
+[LlmOption("--run-frontend", "bool", "Run trusted frontend code only. Node limits file reads and process spawning, but do not rely on it to restrict network access. Package code shares the harness process and can forge a pass; the result is not a trust signal.")]
 [LlmOption("--strict", "bool", "Fail on warnings and skipped checks.")]
 [LlmOption("--range", "string", "Version range of a reference.")]
 [LlmOutputAdvice("json", "JSON holds target, passed, and for each check its status and diagnostics (check, code, severity, message, path, line).")]

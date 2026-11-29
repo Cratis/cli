@@ -23,7 +23,9 @@ internal sealed class FrontendRuntimeCheck(INodeRunner runner, IFrontendHarness 
         try
         {
             using var workspace = new FrontendWorkspace();
-            return await RunInWorkspace(contract, packageRoot, frontend, workspace, deadline.Token);
+            if (workspace.Root.Contains('*')) return Failed("The frontend workspace path cannot contain a Node.js permission wildcard.");
+            var entry = await workspace.Stage(packageRoot, frontend, deadline.Token);
+            return await RunInWorkspace(contract, entry, workspace.Root, deadline.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && deadline.IsCancellationRequested)
         {
@@ -69,10 +71,9 @@ internal sealed class FrontendRuntimeCheck(INodeRunner runner, IFrontendHarness 
     static VerifyCheckResult Failed(params string[] messages) =>
         new(Check, VerifyStatus.Failed, [.. messages.Select(message => new VerifyDiagnostic(Check, Code, VerifySeverity.Error, message))]);
 
-    async Task<VerifyCheckResult> RunInWorkspace(ExtensionContract contract, string packageRoot, string frontend, FrontendWorkspace workspace, CancellationToken cancellationToken)
+    async Task<VerifyCheckResult> RunInWorkspace(ExtensionContract contract, string entry, string workspace, CancellationToken cancellationToken)
     {
-        var entry = await workspace.Stage(packageRoot, frontend, cancellationToken);
-        var node = await runner.Run(["--version"], workspace.Root, cancellationToken);
+        var node = await runner.Run(["--version"], workspace, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (node.ExitCode is null) return Skipped("Node.js not found");
         if (ReadVersion(node) is not { } version)
@@ -81,12 +82,15 @@ internal sealed class FrontendRuntimeCheck(INodeRunner runner, IFrontendHarness 
         }
 
         if (!IsSupported(version)) return Skipped($"Node.js {version} is unsupported; requires {SupportedNode}.");
-        await harness.Extract(workspace.Root, cancellationToken);
-        var request = Path.Combine(workspace.Root, "request.json");
+        await harness.Extract(workspace, cancellationToken);
+        var request = Path.Combine(workspace, "request.json");
         var components = contract.Components.Where(component => ExtensionVerifier.IsCodeKind(component.Kind))
             .Select(component => new { name = component.Name, kind = component.Kind, platforms = component.Platforms });
-        await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new { entry, components }), cancellationToken);
-        var result = await runner.Run([Path.Combine(workspace.Root, "verify.mjs"), request], workspace.Root, cancellationToken);
+
+        // Resolve all three paths relative to Node's working directory, including on hosts where the temp path is an alias.
+        var relativeEntry = Path.GetRelativePath(workspace, entry);
+        await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new { entry = relativeEntry, components }), cancellationToken);
+        var result = await runner.Run(["--permission", "--allow-fs-read=.", "verify.mjs", "request.json"], workspace, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         return Interpret(result);
     }
