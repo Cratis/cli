@@ -125,8 +125,10 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
     static async Task<int> RunInContainer(BuildRunSettings settings, StudioConnection connection, CancellationToken cancellationToken)
     {
         if (!connection.IsRegistered || connection.Token is null) throw new StudioNotConnected("This machine is not registered as a builder. Run 'cratis build connect' first.");
+        cancellationToken.ThrowIfCancellationRequested();
         var image = await ResolveImage(settings, cancellationToken);
-        return await BuildDocker.Run(settings, image, connection.Configuration, connection.Token, BuildHostFactory.Log, cancellationToken);
+        var platform = Environment.GetEnvironmentVariable("DOCKER_DEFAULT_PLATFORM");
+        return await BuildDocker.Run(settings, image, connection.Configuration, connection.Token, BuildHostFactory.Log, cancellationToken, defaultPlatform: platform);
     }
 
     /// <summary>
