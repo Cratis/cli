@@ -11,14 +11,13 @@ public class when_stopping_a_node_process : Specification
     async Task should_stop_a_child_and_its_descendant_when_cancelled()
     {
         Assert.SkipWhen(NodeRunner.FindExecutable() is null, "Node.js not found");
-        const string parent = """
-            const { spawn } = require('node:child_process');
-            spawn(process.execPath, ['-e', `
-                const fs = require('node:fs');
-                setInterval(() => fs.appendFileSync('heartbeat', '.'), 25);
-            `], { stdio: 'inherit' });
-            setInterval(() => {}, 1000);
-            """;
+        const string parent =
+            "const { spawn } = require('node:child_process');\n" +
+            "spawn(process.execPath, ['-e', `\n" +
+            "    const fs = require('node:fs');\n" +
+            "    setInterval(() => fs.appendFileSync('heartbeat', '.'), 25);\n" +
+            "`], { stdio: 'inherit' });\n" +
+            "setInterval(() => {}, 1000);";
         var directory = Directory.CreateTempSubdirectory("cratis-specs-node-tree-");
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         cancellation.CancelAfter(TimeSpan.FromSeconds(10));

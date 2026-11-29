@@ -16,7 +16,7 @@ public class when_generated_packages_are_verified : Specification
         var templates = ExtensionTemplateFixture.Create();
         var scaffolder = new ExtensionScaffolder(new TemplatingEngine(Path.Combine(templates, "store")));
         var verifier = RuntimeChecks.CreateVerifier(backendAddress: null, runFrontend: true);
-        var nodePresent = NodeRunner.FindExecutable() is not null;
+        var expectedPackageStatus = NodeRunner.FindExecutable() is null ? VerifyStatus.Skipped : VerifyStatus.Passed;
         var cancellationToken = TestContext.Current.CancellationToken;
         ExtensionScaffoldRequest[] requests = [.. ExtensionScaffoldVocabulary.Backends.Append("none")
             .SelectMany(backend => ExtensionScaffoldVocabulary.Frontends.Append("none").Select(frontend => new ExtensionScaffoldRequest("Demo", ExtensionScaffoldKind.Extension, backend, frontend)))
@@ -33,7 +33,7 @@ public class when_generated_packages_are_verified : Specification
                 Assert.True(report.Passed, string.Join("; ", report.Diagnostics.Select(diagnostic => diagnostic.Code + " " + diagnostic.Message)));
                 var frontend = report.Checks.Single(check => string.Equals(check.Check, ExtensionVerifyCodes.FrontendCheck, StringComparison.Ordinal));
                 var expected = request.Kind == ExtensionScaffoldKind.Package
-                    ? nodePresent ? VerifyStatus.Passed : VerifyStatus.Skipped
+                    ? expectedPackageStatus
                     : VerifyStatus.NotApplicable;
                 frontend.Status.ShouldEqual(expected);
             }

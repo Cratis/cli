@@ -20,7 +20,7 @@ public class when_running_the_frontend_harness : Cratis.Cli.Extensions.given.a_v
     async Task should_skip_if_node_cannot_run_the_harness(int? exit, string version)
     {
         var runner = new given.delegating_node_runner(new(exit, version));
-        var result = await RunCheck(runner);
+        var result = await RunCheck(runner, token: TestContext.Current.CancellationToken);
         result.Status.ShouldEqual(VerifyStatus.Skipped);
         result.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "EXTV060" && diagnostic.Severity == VerifySeverity.Warning);
         Directory.Exists(runner.Workspace).ShouldBeFalse();
@@ -39,7 +39,7 @@ public class when_running_the_frontend_harness : Cratis.Cli.Extensions.given.a_v
     async Task should_require_a_single_valid_result_from_a_successful_process(int exit, string output, bool truncated, VerifyStatus expected)
     {
         var runner = new given.delegating_node_runner(_supportedNode, _ => Task.FromResult(new NodeResult(exit, output, truncated)));
-        (await RunCheck(runner)).Status.ShouldEqual(expected);
+        (await RunCheck(runner, token: TestContext.Current.CancellationToken)).Status.ShouldEqual(expected);
         Directory.Exists(runner.Workspace).ShouldBeFalse();
     }
 
@@ -50,7 +50,7 @@ public class when_running_the_frontend_harness : Cratis.Cli.Extensions.given.a_v
     async Task should_fail_before_running_node_if_the_entry_is_not_shipped_in_the_package(string entry)
     {
         var runner = new given.delegating_node_runner(_supportedNode);
-        (await RunCheck(runner, entry: entry)).Status.ShouldEqual(VerifyStatus.Failed);
+        (await RunCheck(runner, entry: entry, token: TestContext.Current.CancellationToken)).Status.ShouldEqual(VerifyStatus.Failed);
         runner.Workspace.ShouldBeNull();
     }
 
@@ -60,7 +60,7 @@ public class when_running_the_frontend_harness : Cratis.Cli.Extensions.given.a_v
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links on Windows requires elevated privileges.");
         File.CreateSymbolicLink(Path.Combine(Folder, "frontend", "link.js"), Path.Combine(Folder, "frontend", "index.js"));
         var runner = new given.delegating_node_runner(_supportedNode);
-        (await RunCheck(runner)).Status.ShouldEqual(VerifyStatus.Failed);
+        (await RunCheck(runner, token: TestContext.Current.CancellationToken)).Status.ShouldEqual(VerifyStatus.Failed);
         runner.Workspace.ShouldBeNull();
     }
 
@@ -72,7 +72,7 @@ public class when_running_the_frontend_harness : Cratis.Cli.Extensions.given.a_v
             await Task.Delay(Timeout.InfiniteTimeSpan, token);
             return new(0, Valid);
         });
-        (await RunCheck(runner, timeout: TimeSpan.FromSeconds(1))).Status.ShouldEqual(VerifyStatus.Failed);
+        (await RunCheck(runner, timeout: TimeSpan.FromSeconds(1), token: TestContext.Current.CancellationToken)).Status.ShouldEqual(VerifyStatus.Failed);
         Directory.Exists(runner.Workspace).ShouldBeFalse();
     }
 
@@ -86,11 +86,11 @@ public class when_running_the_frontend_harness : Cratis.Cli.Extensions.given.a_v
             token.ThrowIfCancellationRequested();
             return new(0, Valid);
         });
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunCheck(runner, cancellation.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunCheck(runner, token: cancellation.Token));
         Directory.Exists(runner.Workspace).ShouldBeFalse();
     }
 
-    Task<VerifyCheckResult> RunCheck(INodeRunner runner, CancellationToken token = default, TimeSpan? timeout = null, string entry = "frontend/index.js") =>
+    Task<VerifyCheckResult> RunCheck(INodeRunner runner, TimeSpan? timeout = null, string entry = "frontend/index.js", CancellationToken token = default) =>
         new FrontendRuntimeCheck(runner, new given.unused_harness(), timeout ?? TimeSpan.FromSeconds(15))
-            .Run(new ExtensionContract("Demo", default!) { Frontend = entry }, Folder, token == default ? TestContext.Current.CancellationToken : token);
+            .Run(new ExtensionContract("Demo", default!) { Frontend = entry }, Folder, token);
 }

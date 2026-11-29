@@ -12,13 +12,12 @@ public class when_inspecting_built_frontends : Cratis.Cli.Extensions.given.a_val
 {
     const string React = "export const Card = reactComponent(() => jsx('div', { children: label }));";
     const string Mount = "export const Card = mountComponent(() => undefined, ['android', 'web']);";
-    const string Imports = """
-        import { mountComponent, reactComponent } from '@cratis/scene.extensions';
-        import { jsx } from 'react/jsx-runtime';
-        import { label } from './chunk.js';
-        if (!document.createElement('div') || !globalThis.MutationObserver) throw new Error('DOM required');
-        console.log('Ordinary package output');
-        """;
+    const string Imports =
+        "import { mountComponent, reactComponent } from '@cratis/scene.extensions';\n" +
+        "import { jsx } from 'react/jsx-runtime';\n" +
+        "import { label } from './chunk.js';\n" +
+        "if (!document.createElement('div') || !globalThis.MutationObserver) throw new Error('DOM required');\n" +
+        "console.log('Ordinary package output');";
 
     [Theory]
     [InlineData("react", React, VerifyStatus.Passed)]
