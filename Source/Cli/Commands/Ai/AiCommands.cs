@@ -151,7 +151,7 @@ public sealed class AiUpdateCommand : AsyncCommand<AiSettings>
     public override Task<int> ExecuteAsync(CommandContext context, AiSettings settings, CancellationToken cancellationToken)
     {
         var project = Directory.GetCurrentDirectory();
-        var configuration = AiCorpusSynchronizer.Status(project).Configuration;
+        var configuration = AiCorpusSynchronizer.ReadConfiguration(project);
         using var corpus = AiInstallCommand.Corpus(settings);
         return Task.FromResult(AiInstallCommand.Write(
             AiCorpusSynchronizer.Synchronize(project, corpus.Path, configuration, settings.Force, settings.DryRun),
