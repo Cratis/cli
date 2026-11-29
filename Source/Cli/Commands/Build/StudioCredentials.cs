@@ -3,6 +3,7 @@
 
 using System.Security.Cryptography;
 using Cratis.Cli.Commands.Direct;
+using Cratis.Cli.Commands.Studio;
 
 namespace Cratis.Cli.Commands.Build;
 
@@ -26,7 +27,7 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     /// <param name="studio">The Studio connection.</param>
     /// <returns>The credentials.</returns>
     public static StudioCredentials For(StudioConfiguration studio) =>
-        new(DirectSecretStores.Select(studio.InsecureFileStore, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+        new(Select(studio.InsecureFileStore, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
 
     /// <summary>
     /// Deletes the obsolete Studio tool entry after a verified sign-in.
@@ -57,6 +58,19 @@ internal sealed class StudioCredentials(IDirectSecretStore secrets)
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task that completes when the token is stored.</returns>
     public Task SaveBuilderToken(StudioConfiguration studio, string token, CancellationToken cancellationToken) => secrets.Write(studio.BuilderTokenKey, token, cancellationToken);
+
+    /// <summary>
+    /// Selects the credential store. Windows uses an opaque store, because Direct's Windows store only accepts Direct token JSON.
+    /// </summary>
+    /// <param name="insecureFileStore">Whether the plaintext file store was requested.</param>
+    /// <param name="home">The user's home folder.</param>
+    /// <param name="platform">The platform name, or <see langword="null"/> for the current one.</param>
+    /// <param name="windowsApi">The Windows credential API, or <see langword="null"/> for the native one.</param>
+    /// <returns>The credential store.</returns>
+    internal static IDirectSecretStore Select(bool insecureFileStore, string home, string? platform = null, IWindowsCredentialApi? windowsApi = null) =>
+        !insecureFileStore && (platform == "windows" || (platform is null && OperatingSystem.IsWindows()))
+            ? new WindowsStudioSecrets(windowsApi ?? new NativeWindowsCredentialApi(), WindowsStudioSecrets.BuilderPrefix, "the Studio builder token")
+            : DirectSecretStores.Select(insecureFileStore, home, platform);
 
     internal static async Task DeleteLegacy(StudioConfiguration studio, IDirectSecretStore native, IDirectSecretStore? file, CancellationToken cancellationToken)
     {
