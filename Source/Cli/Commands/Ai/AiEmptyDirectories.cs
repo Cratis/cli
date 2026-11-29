@@ -15,18 +15,25 @@ internal static class AiEmptyDirectories
     /// <param name="project">The project root.</param>
     /// <param name="removed">The removed files and links, relative to the project.</param>
     /// <param name="operations">The guarded file operations.</param>
-    internal static void Prune(string project, IEnumerable<string> removed, AiFileOperations operations)
+    /// <param name="warnings">The warnings to return to the caller.</param>
+    internal static void Prune(string project, IEnumerable<string> removed, AiFileOperations operations, List<string> warnings)
     {
         // A dry run removed nothing, so nothing became empty.
         if (operations.DryRun) return;
         foreach (var path in removed)
         {
+            var directory = Parent(path);
             try
             {
-                for (var directory = Parent(path); directory is not null && CanPrune(project, directory); directory = Parent(directory))
+                while (directory is not null && CanPrune(project, directory))
                 {
                     operations.DeleteDirectory(Path.Combine(project, directory));
+                    directory = Parent(directory);
                 }
+            }
+            catch (AiMcpConfigurationInvalid)
+            {
+                warnings.Add($"Skipped pruning '{directory}' because its ownership could not be verified.");
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

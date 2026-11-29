@@ -52,7 +52,7 @@ sealed class AiCorpusInstaller(
     {
         var files = InstallAssets();
         List<string> removed = [.. RemoveStaleFiles(), .. RemoveStaleIntegrations()];
-        AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations);
+        AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations, Warnings);
         return (files, InstallIntegrations());
     }
 

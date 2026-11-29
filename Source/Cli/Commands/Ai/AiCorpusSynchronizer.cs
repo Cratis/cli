@@ -155,7 +155,7 @@ public static class AiCorpusSynchronizer
         var actions = new List<string>();
         operations.ReportModeWarning = warnings.Add;
         List<string> removed = [.. RemoveManagedFiles(ownership, manifest, operations, actions), .. RemoveManagedIntegrations(ownership, manifest, operations, actions)];
-        AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations);
+        AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations, warnings);
 
         mcp.Apply(operations);
         actions.AddRange(mcp.Actions);
