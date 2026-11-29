@@ -178,7 +178,7 @@ public sealed record AiFileOperations(bool DryRun)
 
     void ReplaceTextAtomically(string path, string content, Action? beforeReplace, bool preserveConfigurationProtection)
     {
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var temporary = Path.Join(Path.GetDirectoryName(path), $".cratis-{Guid.NewGuid():N}.tmp");
         try
         {
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
