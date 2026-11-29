@@ -8,8 +8,10 @@ namespace Cratis.Cli.Commands.Build;
 /// </summary>
 public sealed class BuildConnectSettings : GlobalSettings
 {
-    /// <summary>The environment variable the organization's MCP client secret can be given in.</summary>
-    public const string McpSecretVariable = "CRATIS_STUDIO_MCP_SECRET";
+    /// <summary>
+    /// The retired environment variable that carried Studio's MCP client secret; workloads never inherit it.
+    /// </summary>
+    internal const string McpSecretVariable = "CRATIS_STUDIO_MCP_SECRET";
 
     /// <summary>
     /// Gets or sets the Studio address.
@@ -32,12 +34,17 @@ public sealed class BuildConnectSettings : GlobalSettings
     [Description("What maintainers see this builder as. Defaults to the machine's name.")]
     public string? Name { get; set; }
 
-    /// <summary>
-    /// Gets or sets the organization's MCP client id.
-    /// </summary>
+    /// <summary>Gets or sets the deprecated option, retained only for command-line compatibility.</summary>
     [CommandOption("--mcp-client-id <ID>")]
-    [Description("The organization's MCP client id (its namespace), from Settings > MCP, to give agents Studio's tools and to fetch context. The secret is read from CRATIS_STUDIO_MCP_SECRET or asked for; it is never taken on the command line.")]
+    [Description("Deprecated and ignored. Studio now uses browser sign-in.")]
     public string? McpClientId { get; set; }
+
+    /// <summary>
+    /// Gets or sets the trusted Identity issuer for a custom Studio.
+    /// </summary>
+    [CommandOption("--mcp-issuer <URL>")]
+    [Description("The exact trusted HTTPS Identity issuer for a custom Studio, including its trailing slash if present.")]
+    public string? McpIssuer { get; set; }
 
     /// <summary>
     /// Gets or sets the address of Studio's MCP server.
@@ -66,4 +73,10 @@ public sealed class BuildConnectSettings : GlobalSettings
     [CommandOption("--insecure-file-store")]
     [Description("Store the builder token in a 0600 file instead of the operating system's credential store.")]
     public bool InsecureFileStore { get; set; }
+
+    internal void WarnIfDeprecated(TextWriter warnings)
+    {
+        if (McpClientId is not null || Environment.GetEnvironmentVariable(McpSecretVariable) is not null)
+            warnings.WriteLine("Deprecated Studio credential settings are ignored. Use browser sign-in with `cratis build connect`.");
+    }
 }

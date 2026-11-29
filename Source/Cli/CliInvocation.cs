@@ -15,7 +15,7 @@ internal sealed class CliInvocation(string[] arguments)
 {
     internal string[] Arguments { get; } = arguments;
 
-    internal bool IsProtocol { get; } = ScreenplayMcpInvocation.IsProtocolRun(arguments) || DirectMcpInvocation.IsProtocolRun(arguments);
+    internal bool IsProtocol { get; } = ScreenplayMcpInvocation.IsProtocolRun(arguments) || DirectMcpInvocation.IsProtocolRun(arguments) || arguments is ["studio", "_bridge", ..];
 
     internal bool IsCompletion { get; } = arguments.Length > 0 && string.Equals(arguments[0], "_complete", StringComparison.OrdinalIgnoreCase);
 
