@@ -2,14 +2,14 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <CratisArcScreenplayVersion>23.15.1</CratisArcScreenplayVersion>
-    <CratisCritterStackScreenplayVersion>0.29.3</CratisCritterStackScreenplayVersion>
-    <CratisScreenplayGenerationVersion>0.24.0</CratisScreenplayGenerationVersion>
-    <CratisPrologueVersion>3.2.1</CratisPrologueVersion>
-    <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">6.37.0</ScreenplayVersion>
+    <CratisArcScreenplayVersion>25.4.0</CratisArcScreenplayVersion>
+    <CratisCritterStackScreenplayVersion>0.30.0</CratisCritterStackScreenplayVersion>
+    <CratisScreenplayGenerationVersion>0.38.0</CratisScreenplayGenerationVersion>
+    <CratisPrologueVersion>3.3.0</CratisPrologueVersion>
+    <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">7.1.0</ScreenplayVersion>
     <!-- The Stage packages the renderer uses and the Stage container 'cratis run' starts are the same release. -->
-    <StageVersion Condition="'$(StageVersion)' == ''">6.4.1</StageVersion>
-    <CratisStageAxonVersion Condition="'$(CratisStageAxonVersion)' == ''">0.12.0</CratisStageAxonVersion>
+    <StageVersion Condition="'$(StageVersion)' == ''">6.13.0</StageVersion>
+    <CratisStageAxonVersion Condition="'$(CratisStageAxonVersion)' == ''">0.13.0</CratisStageAxonVersion>
   </PropertyGroup>
   <ItemGroup>
     <!-- Cratis -->
