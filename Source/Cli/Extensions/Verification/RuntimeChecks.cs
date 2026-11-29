@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Cli.Extensions.Verification.Backend;
+
 namespace Cratis.Cli.Extensions.Verification;
 
 /// <summary>
@@ -19,12 +21,27 @@ public static class RuntimeChecks
     /// Creates the backend check.
     /// </summary>
     /// <returns>The <see cref="IExtensionRuntimeCheck"/>.</returns>
-    public static IExtensionRuntimeCheck Backend() =>
-        new UnavailableRuntimeCheck(ExtensionVerifyCodes.BackendCheck, ExtensionVerifyCodes.BackendNotRun, "The backend was not started and no protocol handshake was made against the contract: the CLI does not run backends yet. Stage performs the handshake when it loads the package.");
+    public static IExtensionRuntimeCheck Backend() => Backend(null);
+
+    /// <summary>
+    /// Creates a backend check for a dedicated test instance.
+    /// </summary>
+    /// <param name="address">The instance origin, or <see langword="null"/> to skip the check.</param>
+    /// <returns>The <see cref="IExtensionRuntimeCheck"/>.</returns>
+    public static IExtensionRuntimeCheck Backend(Uri? address) => address is null
+        ? new UnavailableRuntimeCheck(ExtensionVerifyCodes.BackendCheck, ExtensionVerifyCodes.BackendNotRun, "No backend address supplied; use --backend <address>.")
+        : new BackendRuntimeCheck(address, TimeSpan.FromSeconds(30));
 
     /// <summary>
     /// Creates a verifier with the runtime checks the CLI has today.
     /// </summary>
     /// <returns>The <see cref="ExtensionVerifier"/>.</returns>
-    public static ExtensionVerifier CreateVerifier() => new(Frontend(), Backend());
+    public static ExtensionVerifier CreateVerifier() => CreateVerifier(null);
+
+    /// <summary>
+    /// Creates a verifier that checks a dedicated backend test instance when supplied.
+    /// </summary>
+    /// <param name="backendAddress">The backend origin.</param>
+    /// <returns>The <see cref="ExtensionVerifier"/>.</returns>
+    public static ExtensionVerifier CreateVerifier(Uri? backendAddress) => new(Frontend(), Backend(backendAddress));
 }
