@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.Json.Serialization;
+using Cratis.Cli.Commands.Direct;
 
 namespace Cratis.Cli;
 
@@ -88,26 +89,8 @@ public class CliConfiguration
     /// <returns>The loaded <see cref="CliConfiguration"/>.</returns>
     public static CliConfiguration Load()
     {
-        var path = GetConfigPath();
-        if (!File.Exists(path))
-        {
-            return new CliConfiguration();
-        }
-
-        var json = File.ReadAllText(path);
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-
-        // Detect legacy flat format: has "defaultServer" or "clientId" but no "contexts".
-        if (root.TryGetProperty("defaultServer", out _) || root.TryGetProperty("clientId", out _))
-        {
-            if (!root.TryGetProperty("contexts", out _))
-            {
-                return MigrateLegacy(root);
-            }
-        }
-
-        return JsonSerializer.Deserialize<CliConfiguration>(json, _jsonOptions) ?? new CliConfiguration();
+        var (config, migrated) = Read();
+        return migrated ? UpdateSynchronously((latest, _) => latest) : config;
     }
 
     /// <summary>
@@ -179,6 +162,49 @@ public class CliConfiguration
         }
     }
 
+    internal static Task<T> Update<T>(Func<CliConfiguration, Action, T> update, CancellationToken cancellationToken) =>
+        DirectConfigurationStore.Open().Update((latest, save) => Task.FromResult(update(latest, save)), cancellationToken);
+
+    internal static T UpdateSynchronously<T>(Func<CliConfiguration, Action, T> update) =>
+        Task.Run(() => Update(update, CancellationToken.None)).GetAwaiter().GetResult();
+
+    internal static CliConfiguration LoadUnderLock()
+    {
+        var (config, migrated) = Read();
+        if (migrated) config.Save();
+        return config;
+    }
+
+    internal CliContext? FindContextForUpdate(string name)
+    {
+        if (Contexts.TryGetValue(name, out var context)) return context;
+        return ActiveContextName == name ? GetCurrentContext() : null;
+    }
+
+    static (CliConfiguration Configuration, bool Migrated) Read()
+    {
+        var path = GetConfigPath();
+        if (!File.Exists(path))
+        {
+            return (new CliConfiguration(), false);
+        }
+
+        var json = File.ReadAllText(path);
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        // Detect legacy flat format: has "defaultServer" or "clientId" but no "contexts".
+        if (root.TryGetProperty("defaultServer", out _) || root.TryGetProperty("clientId", out _))
+        {
+            if (!root.TryGetProperty("contexts", out _))
+            {
+                return (MigrateLegacy(root), true);
+            }
+        }
+
+        return (JsonSerializer.Deserialize<CliConfiguration>(json, _jsonOptions) ?? new CliConfiguration(), false);
+    }
+
     /// <summary>
     /// Migrates a legacy flat config to context-based format.
     /// </summary>
@@ -199,15 +225,11 @@ public class CliConfiguration
             LoggedInUser = GetStringProperty(root, "loggedInUser")
         };
 
-        var config = new CliConfiguration
+        return new CliConfiguration
         {
             ActiveContext = DefaultContextName,
             Contexts = new Dictionary<string, CliContext> { [DefaultContextName] = ctx }
         };
-
-        // Save the migrated format immediately so we don't re-migrate every load.
-        config.Save();
-        return config;
     }
 
     static string? GetStringProperty(JsonElement root, string name)

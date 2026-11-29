@@ -10,29 +10,29 @@ using Cratis.Cli.Commands.Direct;
 
 namespace Cratis.Cli.Commands.Studio;
 
-/// <summary>Publishes a Studio binding only after verifying the organization with the protected tool.</summary>
+/// <summary>Verifies a Studio binding and grant with the organization's protected tool.</summary>
 internal static class StudioSignIn
 {
-    internal static async Task Connect(BuildConnectSettings settings, StudioConfiguration studio, StudioSelection selection, CancellationToken cancellationToken)
+    internal static async Task<(StudioMcpBinding Binding, StudioMcpGrants Grants, StudioMcpGrant? Grant)> VerifyConnection(BuildConnectSettings settings, StudioConfiguration studio, CancellationToken cancellationToken)
     {
         var previous = StudioMcpBinding.From(studio);
         var binding = await new StudioOAuthAddress(StudioOAuthHttp.Client).Resolve(studio, settings.McpUrl ?? previous?.Resource, settings.McpIssuer ?? previous?.Issuer, cancellationToken);
         var grants = StudioMcpGrants.Open();
         if (previous == binding && await Resume(binding, grants, cancellationToken))
         {
-            await selection.Publish(binding, grants, null, cancellationToken);
-            return;
+            return (binding, grants, null);
         }
         if (!GlobalSettings.IsInteractiveEnvironment()) throw new StudioMcpError("Run `cratis build connect` interactively as the same OS user to sign in to Studio.");
         var endpoints = await new StudioOAuthDiscovery(StudioOAuthHttp.Client).Discover(binding, cancellationToken);
         var tokens = await Authorize(binding, endpoints, cancellationToken);
-        await VerifyThenPublish(Client(binding, (rejected, _) => rejected is null ? Task.FromResult(tokens.Access) : throw new StudioSignInRequired()), binding, () => selection.Publish(binding, grants, tokens.Grant, cancellationToken), cancellationToken);
+        await Verify(Client(binding, (rejected, _) => rejected is null ? Task.FromResult(tokens.Access) : throw new StudioSignInRequired()), binding, cancellationToken);
+        return (binding, grants, tokens.Grant);
     }
 
-    internal static async Task VerifyThenPublish(StudioMcpClient client, StudioMcpBinding binding, Func<Task> publish, CancellationToken cancellationToken)
+    internal static async Task Verify(StudioMcpClient client, StudioMcpBinding binding, CancellationToken cancellationToken)
     {
-        await Verify(client, binding, cancellationToken);
-        await publish();
+        var who = await client.Call("studio_whoami", [], cancellationToken);
+        if (Organization(who) != binding.Organization) throw new StudioMcpError("Studio sign-in did not confirm the selected organization.");
     }
 
     static async Task<bool> Resume(StudioMcpBinding binding, StudioMcpGrants grants, CancellationToken cancellationToken)
@@ -50,12 +50,6 @@ internal static class StudioSignIn
 
     static StudioMcpClient Client(StudioMcpBinding binding, Func<string?, CancellationToken, Task<string>> access) =>
         new(StudioOAuthHttp.Client, new Uri(binding.Resource), access) { ResponseLimit = 65536, Deadline = TimeSpan.FromSeconds(15) };
-
-    static async Task Verify(StudioMcpClient client, StudioMcpBinding binding, CancellationToken cancellationToken)
-    {
-        var who = await client.Call("studio_whoami", [], cancellationToken);
-        if (Organization(who) != binding.Organization) throw new StudioMcpError("Studio sign-in did not confirm the selected organization.");
-    }
 
     static string? Organization(JsonNode? who)
     {

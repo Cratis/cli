@@ -109,12 +109,21 @@ public static class EventStoreSelector
                     .AddChoices(eventStores));
         }
 
+        if (!Save(config.ActiveContextName, selected)) return EventStoreSelectorResult.Declined;
         ctx.EventStore = selected;
-        config.Save();
 
         AnsiConsole.MarkupLine($"[green]Default event store set to '[bold]{selected.EscapeMarkup()}[/]'.[/]");
         AnsiConsole.MarkupLine("[dim]You can change it later with: cratis context set-value event-store <name>[/]");
         AnsiConsole.WriteLine();
         return EventStoreSelectorResult.Selected;
     }
+
+    static bool Save(string contextName, string eventStore) =>
+        CliConfiguration.UpdateSynchronously((latest, save) =>
+        {
+            if (latest.FindContextForUpdate(contextName) is not { } target) return false;
+            target.EventStore = eventStore;
+            save();
+            return true;
+        });
 }

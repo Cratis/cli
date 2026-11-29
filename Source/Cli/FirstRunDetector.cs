@@ -29,18 +29,19 @@ public static class FirstRunDetector
             return;
         }
 
+        // Another command may have created the configuration while we waited for the lock.
+        var created = CliConfiguration.UpdateSynchronously((config, save) =>
+        {
+            if (File.Exists(configPath)) return false;
+
+            config.GetCurrentContext().Server = DefaultServer;
+            save();
+            return true;
+        });
+        if (!created) return;
+
         var accent = OutputFormatter.Accent.ToMarkup();
         var muted = OutputFormatter.Muted.ToMarkup();
-
-        // Create and persist the default context so all subsequent commands resolve the connection
-        // string without any manual setup.
-        var config = new CliConfiguration
-        {
-            ActiveContext = CliConfiguration.DefaultContextName
-        };
-        var ctx = config.GetCurrentContext();
-        ctx.Server = DefaultServer;
-        config.Save();
 
         AnsiConsole.MarkupLine($"[{accent}]Welcome to Cratis CLI![/]");
         AnsiConsole.MarkupLine($"  [{muted}]Created default context →[/] [bold]{DefaultServer}[/]");
