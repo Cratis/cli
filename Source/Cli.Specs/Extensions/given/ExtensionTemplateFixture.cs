@@ -66,7 +66,11 @@ static class ExtensionTemplateFixture
             Directory.CreateDirectory(Path.Combine(directory.FullName, "placeholders"));
             File.WriteAllText(Path.Combine(directory.FullName, "placeholders", "sample.html"), "<div style=\"padding:8px\">Sample</div>");
             Directory.CreateDirectory(Path.Combine(directory.FullName, "frontend"));
-            File.WriteAllText(Path.Combine(directory.FullName, "frontend", "index.js"), "export {};");
+            File.WriteAllText(Path.Combine(directory.FullName, "frontend", "index.js"), """
+                import { mountComponent, reactComponent } from '@cratis/scene.extensions';
+                const kind = 'COMPONENTKIND';
+                export const Sample = kind === 'mount' ? mountComponent(() => undefined) : reactComponent(() => null);
+                """);
         }
     }
 }

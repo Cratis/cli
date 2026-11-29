@@ -6,7 +6,7 @@ using Cratis.Screenplay.Extensions;
 namespace Cratis.Cli.Extensions.Verification;
 
 /// <summary>
-/// A check that has to run the package's code: the frontend against the Scene conformance kit, or the backend through the protocol handshake.
+/// A runtime check of the built frontend exports or the handshake with a dedicated backend test instance.
 /// </summary>
 public interface IExtensionRuntimeCheck
 {

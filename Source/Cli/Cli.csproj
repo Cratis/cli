@@ -143,6 +143,7 @@
         <!-- The notes of every release, for 'cratis release-notes' and 'cratis update'. The publish workflow adds each
              release's file before it builds that release, so every build carries its own notes. -->
         <EmbeddedResource Include="$(MSBuildThisFileDirectory)/../../ReleaseNotes/*.md" LogicalName="ReleaseNotes/%(Filename)%(Extension)" />
+        <EmbeddedResource Include="Extensions/Verification/Frontend/Harness/harness.zip" LogicalName="Cratis.Cli.Extensions.Verification.Frontend.Harness.zip" />
     </ItemGroup>
 
     <ItemGroup>
