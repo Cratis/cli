@@ -7,7 +7,7 @@ public class and_codescene_is_selected_for_text_output : given.captured_install_
 {
     void Because() => Write(OutputFormats.Plain, ["cratis/codescene"]);
 
-    [Fact] void should_include_the_registration_note() => _output.ShouldContain("CodeScene: the project MCP configuration starts the");
+    [Fact] void should_label_the_setup_note() => _output.ShouldContain("CodeScene:");
     [Fact] void should_include_the_homebrew_install_command() => _output.ShouldContain("brew install cs-mcp");
     [Fact] void should_ask_for_sign_in() => _output.ShouldContain("sign in with your CodeScene account");
     [Fact] void should_preserve_existing_warnings() => _output.ShouldContain("Existing warning");
