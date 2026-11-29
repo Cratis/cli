@@ -7,7 +7,8 @@ public class as_plain_text_with_featured_profiles : given.captured_featured_prof
 {
     void Because() => Write(OutputFormats.Plain);
 
-    [Fact] void should_describe_the_featured_profile() => _output.ShouldContain("cratis/application\tBuild an application on Cratis.");
-    [Fact] void should_leave_out_the_other_profiles() => _output.ShouldNotContain("cratis/application/csharp");
+    [Fact] void should_write_the_original_header() => _output.ShouldContain("Profile\tCatalog\tLanguages\tComposes");
+    [Fact] void should_list_the_featured_profile() => _output.ShouldContain("cratis/application\tpublic\t-\t1");
+    [Fact] void should_list_the_other_profiles() => _output.ShouldContain("cratis/application/csharp\tpublic\tcsharp\t0");
     [Fact] void should_succeed() => _exitCode.ShouldEqual(ExitCodes.Success);
 }

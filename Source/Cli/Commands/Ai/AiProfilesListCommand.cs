@@ -30,16 +30,14 @@ public sealed class AiProfilesListCommand : AsyncCommand<AiProfilesListSettings>
     /// <returns>The success exit code.</returns>
     public static int Write(string format, IReadOnlyList<AiProfile> profiles, bool all = false)
     {
-        // Only what a person reads is narrowed. A script reading JSON or ids keeps the complete listing.
-        var tabular = format is not (OutputFormats.Json or OutputFormats.JsonCompact or OutputFormats.JsonQuiet or OutputFormats.Quiet);
-        if (tabular && !all && profiles.Any(profile => profile.Featured))
+        if (format == OutputFormats.Table && !all && profiles.Any(profile => profile.Featured))
         {
             OutputFormatter.Write(
                 format,
                 AiCorpusProfiles.Foregrounded(profiles),
                 ["Profile", "Description"],
                 profile => [profile.Id, profile.Description ?? "-"]);
-            if (format != OutputFormats.Plain) AnsiConsole.MarkupLineInterpolated($"[dim]{profiles.Count(profile => !profile.Featured)} more profiles remain selectable by id. Run 'cratis ai profiles list --all' to list them.[/]");
+            AnsiConsole.MarkupLineInterpolated($"[dim]{profiles.Count(profile => !profile.Featured)} more profiles remain selectable by id. Run 'cratis ai profiles list --all' to list them.[/]");
             return ExitCodes.Success;
         }
 
