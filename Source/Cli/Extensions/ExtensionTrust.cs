@@ -38,7 +38,9 @@ public class ExtensionTrust(ExtensionAllowList allowList, string projectRoot, IP
     /// <param name="package">The package.</param>
     /// <param name="lockedPublisher">The publisher the lock records, or <see langword="null"/> when the package is not locked yet.</param>
     /// <exception cref="ExtensionFailure">Thrown when the package may not be used.</exception>
-    public void Check(string reference, RegistryPackage package, string? lockedPublisher)
+    public void Check(string reference, RegistryPackage package, string? lockedPublisher) => Check(reference, package, lockedPublisher, true);
+
+    internal void Check(string reference, RegistryPackage package, string? lockedPublisher, bool mayIntroduce)
     {
         var signature = package.Signature ?? throw new ExtensionFailure(ExtensionFailureKind.NotSigned, reference, $"'{reference}' {package.Version} is not signed, so it cannot be used.");
         if (!signature.Verifies() || !signature.BindsTo(package))
@@ -46,7 +48,7 @@ public class ExtensionTrust(ExtensionAllowList allowList, string projectRoot, IP
             throw new ExtensionFailure(ExtensionFailureKind.SignatureInvalid, reference, $"The signature of '{reference}' {package.Version} is not valid for {package.Digest}.");
         }
 
-        if (lockedPublisher is not null && lockedPublisher != signature.Publisher && lockedPublisher != VendoredExtensionStore.Publisher)
+        if (lockedPublisher is not null && lockedPublisher != signature.Publisher)
         {
             throw new ExtensionFailure(ExtensionFailureKind.Mismatched, reference, $"'{reference}' {package.Version} is signed by '{signature.Publisher}' but the lock records '{lockedPublisher}'.");
         }
@@ -54,6 +56,11 @@ public class ExtensionTrust(ExtensionAllowList allowList, string projectRoot, IP
         var entry = allowList.Find(signature.Publisher);
         if (entry is null)
         {
+            if (!mayIntroduce)
+            {
+                throw new ExtensionFailure(ExtensionFailureKind.Unallowed, reference, $"'{signature.Publisher}' is not on the project's allow-list. Add it to .cratis/{ExtensionAllowList.FileName} before using a stored or mirrored package.");
+            }
+
             Introduce(reference, package, signature);
             return;
         }

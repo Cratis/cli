@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Cratis.Cli.Extensions;
 
@@ -37,16 +38,44 @@ static class ExtensionPackageFactory
     static RegistryPackage With(string version, string contract, string resolved, string? publisher, bool signed)
     {
         var contractBytes = new UTF8Encoding(false).GetBytes(contract);
-        var manifest = Encoding.UTF8.GetBytes($"{{\"version\":\"{version}\",\"contract\":\"{Convert.ToHexString(SHA256.HashData(contractBytes))}\"}}");
-        var digest = "sha256:" + Convert.ToHexString(SHA256.HashData(manifest)).ToLowerInvariant();
+        var contractDigest = FakeRegistryServer.DigestOf(contractBytes);
+        const string contractType = "application/octet-stream";
+        var config = JsonSerializer.SerializeToUtf8Bytes(new { version });
+        var configDigest = FakeRegistryServer.DigestOf(config);
+        const string configType = "application/vnd.oci.image.config.v1+json";
+        var manifest = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 2,
+            config = new { mediaType = configType, digest = configDigest, size = config.Length },
+            layers = new[]
+            {
+                new { mediaType = contractType, digest = contractDigest, size = contractBytes.Length, annotations = new Dictionary<string, string> { ["org.opencontainers.image.title"] = "contract.play" } }
+            }
+        });
+        var digest = FakeRegistryServer.DigestOf(manifest);
         SignatureEvidence? evidence = null;
         if (signed)
         {
-            var payload = Encoding.UTF8.GetBytes($"{{\"critical\":{{\"image\":{{\"docker-manifest-digest\":\"{digest}\"}}}},\"optional\":{{\"publisher\":\"{publisher}\"}}}}");
-            evidence = new(publisher!, SignatureAnchor.Embedded, PublicKeyOf(publisher!), payload, KeyOf(publisher!).SignData(payload, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
+            var key = PublicKeyOf(publisher!);
+            var payload = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                critical = new
+                {
+                    identity = new Dictionary<string, string> { ["docker-reference"] = $"{resolved}:{version}" },
+                    image = new Dictionary<string, string> { ["docker-manifest-digest"] = digest }
+                },
+                optional = new { publisher, key = Convert.ToBase64String(key) }
+            });
+            evidence = new(publisher!, SignatureAnchor.Embedded, key, payload, KeyOf(publisher!).SignData(payload, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence));
         }
 
-        return new(ExtensionPackageKind.Oci, resolved, version, digest, contractBytes, [new("manifest.json", "application/vnd.oci.image.manifest.v1+json", manifest)], evidence);
+        ArtifactPart[] parts =
+        [
+            new("manifest.json", "application/vnd.oci.image.manifest.v1+json", manifest),
+            new($"blob-{configDigest[7..]}", configType, config),
+            new($"blob-{contractDigest[7..]}", contractType, contractBytes)
+        ];
+        return new(ExtensionPackageKind.Oci, resolved, version, digest, contractBytes, parts, evidence);
     }
 
     static ECDsa KeyOf(string publisher) => _keys.GetOrAdd(publisher, _ => ECDsa.Create(ECCurve.NamedCurves.nistP256));

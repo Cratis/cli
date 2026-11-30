@@ -27,7 +27,12 @@ public class NpmExtensionRegistry(RegistryHttp http, string baseUrl = NpmExtensi
     /// <summary>The name of the part holding the package tarball.</summary>
     public const string TarballPart = "package.tgz";
 
-    string Host => new Uri(baseUrl).Authority;
+    Dictionary<string, string>? _publishedKeys;
+
+    Uri RegistryUri => Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) && ExtensionAddresses.IsHttps(uri) && uri.Query.Length == 0
+        ? uri : throw new ExtensionFailure(ExtensionFailureKind.Mismatched, "npm registry", "The configured npm registry must be an HTTPS URL without credentials or URL options.");
+
+    string Host => RegistryUri.Authority;
 
     /// <summary>
     /// Gets the npm package name of a full reference.
@@ -68,7 +73,7 @@ public class NpmExtensionRegistry(RegistryHttp http, string baseUrl = NpmExtensi
         return new(ExtensionPackageKind.Npm, resolved, version, digest, contract, [new(TarballPart, "application/gzip", tarball)], await Signature(resolved, version, integrity, dist, cancellationToken));
     }
 
-    static byte[]? ContractIn(byte[] tarball)
+    internal static byte[]? ContractIn(byte[] tarball)
     {
         try
         {
@@ -91,28 +96,38 @@ public class NpmExtensionRegistry(RegistryHttp http, string baseUrl = NpmExtensi
         return null;
     }
 
+    internal async Task<bool> AuthenticatesKey(string resolved, SignatureEvidence signature, CancellationToken cancellationToken)
+    {
+        var published = await PublishedKeys(resolved, cancellationToken);
+        return published?.ContainsValue(Convert.ToBase64String(signature.PublicKey)) == true;
+    }
+
     async Task<JsonDocument?> Packument(string resolved, CancellationToken cancellationToken)
     {
         using var response = await http.Send(Host, resolved, () => new(HttpMethod.Get, $"{baseUrl.TrimEnd('/')}/{PackageName(resolved).Replace("/", "%2F")}"), cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
-        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        RegistryHttp.RequireSuccess(response, resolved);
+        return JsonDocument.Parse(await RegistryHttp.ReadBytes(response, resolved, cancellationToken));
     }
 
     async Task<byte[]> Download(string resolved, string url, CancellationToken cancellationToken)
     {
-        using var response = await http.Send(new Uri(url).Authority, resolved, () => new(HttpMethod.Get, url), cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var target) || !ExtensionAddresses.IsHttps(target))
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.Mismatched, resolved, "The npm registry supplied an invalid tarball URL.");
+        }
+
+        using var response = target.Authority.Equals(Host, StringComparison.OrdinalIgnoreCase)
+            ? await http.Send(Host, resolved, () => new(HttpMethod.Get, target), cancellationToken)
+            : await http.DownloadAnonymously(resolved, target, cancellationToken);
+        return await http.ReadDownload(response, resolved, cancellationToken);
     }
 
     async Task<SignatureEvidence?> Signature(string resolved, string version, string integrity, JsonElement dist, CancellationToken cancellationToken)
     {
         if (!dist.TryGetProperty("signatures", out var signatures) || signatures.GetArrayLength() == 0) return null;
-        using var response = await http.Send(Host, resolved, () => new(HttpMethod.Get, $"{baseUrl.TrimEnd('/')}/-/npm/v1/keys"), cancellationToken);
-        if (!response.IsSuccessStatusCode) return null;
-        using var keys = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        var published = keys.RootElement.GetProperty("keys").EnumerateArray().ToDictionary(key => key.GetProperty("keyid").GetString()!, key => key.GetProperty("key").GetString()!);
+        var published = await PublishedKeys(resolved, cancellationToken);
+        if (published is null) return null;
         foreach (var signature in signatures.EnumerateArray())
         {
             if (!published.TryGetValue(signature.GetProperty("keyid").GetString()!, out var key)) continue;
@@ -121,5 +136,15 @@ public class NpmExtensionRegistry(RegistryHttp http, string baseUrl = NpmExtensi
         }
 
         return null;
+    }
+
+    async Task<Dictionary<string, string>?> PublishedKeys(string resolved, CancellationToken cancellationToken)
+    {
+        if (_publishedKeys is not null) return _publishedKeys;
+        using var response = await http.Send(Host, resolved, () => new(HttpMethod.Get, $"{baseUrl.TrimEnd('/')}/-/npm/v1/keys"), cancellationToken);
+        if (!response.IsSuccessStatusCode) return null;
+        using var keys = JsonDocument.Parse(await RegistryHttp.ReadBytes(response, resolved, cancellationToken));
+        return _publishedKeys = keys.RootElement.GetProperty("keys").EnumerateArray()
+            .ToDictionary(key => key.GetProperty("keyid").GetString()!, key => key.GetProperty("key").GetString()!);
     }
 }

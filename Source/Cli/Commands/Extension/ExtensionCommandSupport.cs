@@ -44,8 +44,7 @@ public static class ExtensionCommandSupport
             var current = Directory.GetCurrentDirectory();
             var root = ScreenplayMcpRoot.Resolve(settings.Root, null, null, current, Environment.GetEnvironmentVariable) ?? current;
             var workspace = ExtensionWorkspace.Load(root);
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("cratis-cli");
+            using var http = RegistryHttp.CreateClient();
             var (packages, registry) = await OpenPackages(settings, workspace.Root, http, cancellationToken);
             var report = await operation(new(workspace, new ExtensionService(packages, ExtensionCache.Default), registry), cancellationToken);
             OutputFormatter.WriteObject(format, report, render);
@@ -106,8 +105,13 @@ public static class ExtensionCommandSupport
     /// <param name="value">A folder, or <c language="csharp">oci://host/prefix</c>.</param>
     /// <param name="http">The registry client.</param>
     /// <returns>The destination.</returns>
-    public static IExtensionDestination OpenDestination(string value, RegistryHttp http) =>
-        value.StartsWith("oci://", StringComparison.Ordinal) ? Mirror(value, http) : new VendoredExtensionStore(Path.GetFullPath(value));
+    /// <exception cref="ExtensionFailure">The OCI location is not valid.</exception>
+    public static IExtensionDestination OpenDestination(string value, RegistryHttp http)
+    {
+        if (value.StartsWith("oci://", StringComparison.OrdinalIgnoreCase)) return Mirror(value, http);
+        if (value.Contains("://", StringComparison.Ordinal)) throw InvalidSource();
+        return new VendoredExtensionStore(Path.GetFullPath(value));
+    }
 
     /// <summary>
     /// Writes one outcome line.
@@ -121,9 +125,15 @@ public static class ExtensionCommandSupport
 
     static OciExtensionRegistry Mirror(string value, RegistryHttp http)
     {
-        var uri = new Uri(value);
+        if (!ExtensionAddresses.TryRegistrySource(value, out var uri))
+        {
+            throw InvalidSource();
+        }
+
         return new(http, uri.AbsolutePath.Trim('/'), uri.Authority);
     }
+
+    static ExtensionFailure InvalidSource() => new(ExtensionFailureKind.Mismatched, "extension source", "An extension source must be a folder or an OCI location without credentials or URL options.");
 
     static ProjectEnvironment? OpenEnvironment(ExtensionSettings settings)
     {

@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Cratis.Screenplay.Extensions;
 
 namespace Cratis.Cli.Extensions.for_NpmExtensionRegistry;
 
@@ -62,6 +63,35 @@ public class when_pulling_a_package : Specification
         _package = (await _registry.Pull("npm:" + Name, "1.2.0", CancellationToken.None))!;
         _missing = await _registry.Pull("npm:@acme/other", "1.0.0", CancellationToken.None);
         _tampered = await Catch.Exception(() => _registry.Pull("npm:" + Name, "1.3.0", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task should_require_the_origin_to_vouch_for_a_vendored_signing_key(bool originHasKey)
+    {
+        using var project = new ExtensionProject("npm:" + Name, "1");
+        var pinned = _package;
+        project.Lock("1", pinned, "npm:" + Name);
+        var store = new VendoredExtensionStore(project.Workspace().VendorFolder);
+        await store.Push(pinned, CancellationToken.None);
+        var allowList = new ExtensionAllowList([new("npm:@acme")]);
+        using var origin = new FakeRegistryServer();
+        var keys = originHasKey
+            ? JsonSerializer.Serialize(new { keys = new[] { new { keyid = "SHA256:npm-key", key = Convert.ToBase64String(pinned.Signature!.PublicKey) } } })
+            : """{"keys":[]} """;
+        origin.Serve("/-/npm/v1/keys", keys);
+        using var http = new HttpClient(origin);
+        var trust = new ExtensionTrust(allowList, project.Root, new FixedPublisherPrompt());
+        var packages = new ExtensionPackages(new NpmExtensionRegistry(new(http, new FixedCredentials())), null, store, trust);
+
+        var service = new ExtensionService(packages, project.Cache);
+        var report = await service.Restore(project.Workspace(), true, CancellationToken.None);
+
+        report.Outcomes.Single().Failure.ShouldEqual(originHasKey ? null : ExtensionFailureKind.SignatureInvalid);
+        origin.Requests.Single().ShouldEqual("/-/npm/v1/keys");
+        if (originHasKey) ExtensionHashes.Of(project.Cache.TryRead(pinned.Digest)).ShouldEqual(ExtensionHashes.Of(pinned.Contract));
+        else project.Cache.TryRead(pinned.Digest).ShouldBeNull();
     }
 
     [Fact] void should_list_the_versions() => _versions.Order().ShouldEqual(["1.2.0", "1.3.0"]);

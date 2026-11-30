@@ -116,8 +116,7 @@ public class VerifyExtensionCommand : AsyncCommand<VerifyExtensionSettings>
             var current = Directory.GetCurrentDirectory();
             var root = Path.GetFullPath(ScreenplayMcpRoot.Resolve(settings.Root, null, null, current, Environment.GetEnvironmentVariable) ?? current);
             var request = new VerifyRequest(settings.Target ?? current, settings.Range, root, new ExtensionVerifyOptions(null, null, LoadBaseline(settings.Baseline), CompilerVersion()));
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("cratis-cli");
+            using var http = RegistryHttp.CreateClient();
             var (packages, _) = await OpenPackages(settings, root, http, cancellationToken);
             var report = await Verify(request, CreateVerification(packages, backend, settings.RunFrontend), cancellationToken);
             OutputFormatter.WriteObject(format, Describe(report, settings.Strict), _ => Render(report, Console.Out));
@@ -227,6 +226,7 @@ public class VerifyExtensionCommand : AsyncCommand<VerifyExtensionSettings>
         if (File.Exists(target) && Path.GetFileName(target) == ExtensionVerifier.ContractFile) return verification.VerifyFolder(Path.GetDirectoryName(Path.GetFullPath(target))!, request.Options, cancellationToken);
         if (LooksLikeAPath(target)) throw new DirectoryNotFoundException($"'{target}' is not a folder.");
 
+        ExtensionAddresses.RequireReference(target);
         var locked = LockedEntry(request.Root, target);
         return verification.VerifyReference(target, request.Range ?? locked?.Range, locked, request.Options, cancellationToken);
     }
