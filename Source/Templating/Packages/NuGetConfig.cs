@@ -15,9 +15,9 @@ namespace Cratis.Templating.Packages;
 public record NuGetFeed(string Name, string Url, string? Username = null, string? Password = null);
 
 /// <summary>
-/// Discovers and parses NuGet configuration: machine-level, user-level and repository-level
-/// <c language="csharp">NuGet.Config</c> files, honoring <c language="csharp">&lt;packageSources&gt;</c>, <c language="csharp">&lt;packageSourceCredentials&gt;</c>
-/// (including base64 and clear-text values with <c language="csharp">%ENV%</c> expansion) and the disabled-sources list.
+/// Discovers and parses machine-level, user-level and repository-level NuGet configuration.
+/// Repository sources are anonymous. Only a trusted file that supplies both the effective HTTPS
+/// source and its credentials can use <c language="csharp">%ENV%</c> expansion.
 /// </summary>
 public static partial class NuGetConfig
 {
@@ -30,39 +30,56 @@ public static partial class NuGetConfig
     /// </summary>
     /// <param name="workingDirectory">The directory to resolve configuration for.</param>
     /// <returns>The effective feed list, in configuration order.</returns>
-    public static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory)
-    {
-        var feeds = new List<NuGetFeed>();
-        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
-
-        foreach (var path in ConfigPathCandidates(workingDirectory))
-        {
-            if (!File.Exists(path))
-            {
-                continue;
-            }
-            foreach (var feed in ParseFeeds(path))
-            {
-                if (seen.Add(feed.Url))
-                {
-                    feeds.Add(feed);
-                }
-            }
-        }
-
-        if (feeds.Count == 0)
-        {
-            feeds.Add(new NuGetFeed("nuget.org", "https://api.nuget.org/v3/index.json"));
-        }
-        return feeds;
-    }
+    public static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory) => DiscoverFeeds(
+        workingDirectory,
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "NuGet", "NuGet.Config"),
+        OperatingSystem.IsWindows() ? null : "/etc/nuget/NuGet.Config");
 
     /// <summary>
-    /// Parses the feeds from one configuration file.
+    /// Parses anonymous feeds from a single configuration file without establishing trust.
     /// </summary>
     /// <param name="path">The configuration file path.</param>
     /// <returns>The configured feeds that are not disabled.</returns>
     public static IReadOnlyList<NuGetFeed> ParseFeeds(string path)
+    {
+        var configuration = ReadConfiguration(path);
+        return [.. configuration.Feeds.Where(feed => !configuration.Disabled.Contains(feed.Name))];
+    }
+
+    internal static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory, string userConfig, string? machineConfig = null) =>
+        [.. EffectiveFeeds(NuGetConfigPaths.Discover(workingDirectory, userConfig, machineConfig))
+            .DefaultIfEmpty(new NuGetFeed("nuget.org", "https://api.nuget.org/v3/index.json"))];
+
+    static IEnumerable<NuGetFeed> EffectiveFeeds(IEnumerable<NuGetConfigPaths.Candidate> files)
+    {
+        HashSet<string> names = [with(StringComparer.OrdinalIgnoreCase)];
+        HashSet<string> urls = [with(StringComparer.OrdinalIgnoreCase)];
+        var credentials = new Dictionary<string, Credential>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var file in files)
+        {
+            var configuration = ReadConfiguration(file.Path);
+            foreach (var (name, node) in configuration.Credentials)
+            {
+                credentials.TryAdd(name, new(file, node));
+            }
+
+            foreach (var feed in configuration.Feeds.Where(feed => IsFirstSource(feed) && !configuration.Disabled.Contains(feed.Name)))
+            {
+                yield return ForSource(feed, file, credentials.GetValueOrDefault(feed.Name));
+            }
+        }
+
+        bool IsFirstSource(NuGetFeed feed)
+        {
+            // Reserve both identifiers so a higher-priority override cannot leave an authenticated fallback.
+            var newName = names.Add(feed.Name);
+            var newUrl = urls.Add(SourceKey(feed));
+            return newName && newUrl;
+        }
+    }
+
+    static Configuration ReadConfiguration(string path)
     {
         var document = new XmlDocument();
         try
@@ -71,54 +88,76 @@ public static partial class NuGetConfig
         }
         catch (XmlException)
         {
-            return [];
+            return new([], [], []);
         }
 
-        HashSet<string> disabled = [with(StringComparer.OrdinalIgnoreCase)];
-        foreach (var node in SelectNodes(document, "//disabledPackageSources/add"))
+        var disabled = SelectNodes(document, "//disabledPackageSources/add")
+            .Where(node => string.Equals(node.Attributes?["value"]?.Value, "true", StringComparison.Ordinal))
+            .Select(node => node.Attributes?["key"]?.Value)
+            .OfType<string>()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new(ReadSources(document), ReadCredentials(document), disabled);
+    }
+
+    static Dictionary<string, XmlNode> ReadCredentials(XmlDocument document)
+    {
+        var credentials = new Dictionary<string, XmlNode>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in SelectNodes(document, "//packageSourceCredentials/*"))
         {
-            var key = node.Attributes?["key"]?.Value;
-            if (key is not null && string.Equals(node.Attributes?["value"]?.Value, "true", StringComparison.Ordinal))
-            {
-                disabled.Add(key);
-            }
+            credentials[node.Name] = node;
         }
+        return credentials;
+    }
 
-        var credentials = new Dictionary<string, (string? User, string? Password)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in SelectNodes(document, "//packageSourceCredentials/*"))
-        {
-            credentials[source.Name] = (ReadTextCredential(source, "Username"), ReadPasswordCredential(source));
-        }
-
-        var feeds = new List<NuGetFeed>();
+    static IEnumerable<NuGetFeed> ReadSources(XmlDocument document)
+    {
         foreach (var node in SelectNodes(document, "//packageSources/add"))
         {
             var name = node.Attributes?["key"]?.Value;
             var url = node.Attributes?["value"]?.Value;
-            if (name is null || url is null || disabled.Contains(name))
+            if (name is not null && url is not null)
             {
-                continue;
+                yield return new NuGetFeed(name, url);
             }
-            var (user, password) = credentials.TryGetValue(name, out var credential) ? credential : (null, null);
-            feeds.Add(new NuGetFeed(name, url, user, password));
         }
-        return feeds;
     }
+
+    static string SourceKey(NuGetFeed feed) =>
+        !NuGetClient.IsLocalFolder(feed) && Uri.TryCreate(feed.Url, UriKind.Absolute, out var source) ? source.AbsoluteUri : feed.Url;
+
+    static NuGetFeed ForSource(NuGetFeed feed, NuGetConfigPaths.Candidate file, Credential? credential) =>
+        file.Trusted && credential?.File == file ? BindCredentials(feed, credential.Node) : feed;
+
+    static NuGetFeed BindCredentials(NuGetFeed feed, XmlNode credential)
+    {
+        var username = ReadTextCredential(credential, "Username");
+        var clearText = ReadTextCredential(credential, "ClearTextPassword");
+        var encoded = ReadTextCredential(credential, "Password");
+        if (!IsHttpsSource(feed.Url))
+        {
+            // Keep the HTTPS refusal at request time, without resolving any environment variables.
+            return feed with { Username = username, Password = clearText ?? encoded };
+        }
+
+        return feed with
+        {
+            Username = ExpandEnvironment(username),
+            Password = clearText is not null ? ExpandEnvironment(clearText) : DecodePassword(encoded)
+        };
+    }
+
+    static bool IsHttpsSource(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var source) && source.Scheme == Uri.UriSchemeHttps && source.UserInfo.Length == 0;
 
     static XmlNode[] SelectNodes(XmlDocument document, string xpath) =>
         document.SelectNodes(xpath) is { } nodes ? [.. nodes.Cast<XmlNode>()] : [];
 
     static string? ReadTextCredential(XmlNode source, string name) =>
-        source.SelectSingleNode($"add[@key='{name}']") is { } node ? ExpandEnvironment(node.Attributes?["value"]?.Value) : null;
+        source.SelectSingleNode($"add[@key='{name}']")?.Attributes?["value"]?.Value;
 
-    static string? ReadPasswordCredential(XmlNode source)
+    static string? DecodePassword(string? value)
     {
-        if (ReadTextCredential(source, "ClearTextPassword") is { } clearText)
-        {
-            return clearText;
-        }
-
-        var encoded = ReadTextCredential(source, "Password");
+        var encoded = ExpandEnvironment(value);
         if (encoded is null)
         {
             return null;
@@ -138,30 +177,7 @@ public static partial class NuGetConfig
         value is null ? null : PlaceholderRegex.Replace(value, match =>
             Environment.GetEnvironmentVariable(match.Groups["name"].Value) ?? match.Value);
 
-    static IEnumerable<string> ConfigPathCandidates(string workingDirectory)
-    {
-        // Repository level: walk up from the working directory.
-        var directory = new DirectoryInfo(Path.GetFullPath(workingDirectory));
-        while (directory is not null)
-        {
-            foreach (var name in new[] { "nuget.config", "NuGet.Config" })
-            {
-                yield return Path.Combine(directory.FullName, name);
-            }
-            directory = directory.Parent;
-        }
+    sealed record Credential(NuGetConfigPaths.Candidate File, XmlNode Node);
 
-        // User level.
-        yield return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".nuget",
-            "NuGet",
-            "NuGet.Config");
-
-        // Machine level.
-        if (!OperatingSystem.IsWindows())
-        {
-            yield return "/etc/nuget/NuGet.Config";
-        }
-    }
+    sealed record Configuration(IEnumerable<NuGetFeed> Feeds, Dictionary<string, XmlNode> Credentials, HashSet<string> Disabled);
 }

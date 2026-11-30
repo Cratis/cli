@@ -193,8 +193,13 @@ Local folder feeds in your `NuGet.Config` are honored the same as nuget.org, whi
 inner-loop iteration on templates straightforward: pack locally, point a feed at the output,
 scaffold, repeat.
 
-Feeds with credentials in `NuGet.Config` must use HTTPS. The CLI sends those credentials
-only to the configured source's scheme, host, and port, and does not follow redirects on
-authenticated requests. Package resources on a different origin are requested without the
+Repository-level `NuGet.Config` can add or override feeds, but those feeds are used without
+credentials. For an authenticated feed in CI, define both the HTTPS source and its
+`packageSourceCredentials` entry with a `%TOKEN%` password in the same user config
+(`~/.nuget/NuGet/NuGet.Config`, outside the checkout). Set `TOKEN` from your CI secret store
+and do not override that feed in repository config.
+
+Authenticated feeds must use HTTPS. The CLI sends credentials only to the configured source's
+scheme, host, and port, and does not follow redirects on authenticated requests. Package resources on a different origin are requested without the
 source's credentials. Source URLs must not contain user information. If a feed is refused for
 one of these authentication rules, the CLI does not try a later feed.

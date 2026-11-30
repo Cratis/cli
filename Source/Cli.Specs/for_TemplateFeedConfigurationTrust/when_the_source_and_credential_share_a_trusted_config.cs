@@ -1,0 +1,55 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using System.Xml.Linq;
+using Cratis.Cli.for_TemplateFeedAuthority.given;
+using Cratis.Templating.Packages;
+
+namespace Cratis.Cli.for_TemplateFeedConfigurationTrust;
+
+public class when_the_source_and_credential_share_a_trusted_config : a_feed
+{
+    readonly string _variable = $"CRATIS_SPEC_TOKEN_{Guid.NewGuid():N}";
+    string _root;
+    string _checkout;
+    string _config;
+
+    void Establish()
+    {
+        _root = Directory.CreateTempSubdirectory("cratis-trusted-feed-").FullName;
+        _checkout = Directory.CreateDirectory(Path.Combine(_root, "checkout")).FullName;
+        var user = Directory.CreateDirectory(Path.Combine(_root, "checkout-user")).FullName;
+        _config = Path.Combine(user, "NuGet.Config");
+        var fixture = FeedAt(FeedOrigin);
+        Environment.SetEnvironmentVariable(_variable, fixture.Password);
+        new XElement("configuration",
+            new XElement("packageSources", Entry(fixture.Name, fixture.Url)),
+            new XElement("packageSourceCredentials",
+                new XElement(fixture.Name, Entry("Username", fixture.Username!), Entry("ClearTextPassword", $"%{_variable}%"))))
+            .Save(_config);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    async Task should_authenticate_only_requests_to_the_configured_https_origin(bool sameOrigin)
+    {
+        ResourceOrigin = sameOrigin ? FeedOrigin : OtherOrigin;
+        var feed = NuGetConfig.DiscoverFeeds(_checkout, _config).Single();
+
+        var version = await LatestVersionFrom(feed);
+
+        version.ShouldEqual(Version);
+        RequestsAt(FeedOrigin, "/index.json").ShouldContainOnly(Authentication.Feed);
+        RequestsAt(ResourceOrigin, VersionPath).ShouldContainOnly(sameOrigin ? Authentication.Feed : Authentication.None);
+        RequestCount.ShouldEqual(2);
+    }
+
+    static XElement Entry(string key, string value) => new("add", new XAttribute("key", key), new XAttribute("value", value));
+
+    void Destroy()
+    {
+        Environment.SetEnvironmentVariable(_variable, null);
+        Directory.Delete(_root, recursive: true);
+    }
+}
