@@ -111,7 +111,7 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
         var updateResult = await RunWithStatus(
             strategy == CliUpdateStrategy.Homebrew ? "Updating via Homebrew..." : "Updating via dotnet tool...",
             () => strategy == CliUpdateStrategy.DotNetTool
-                ? CliUpdate.RunDotNetToolUpdate(settings.TargetVersion, installAnchor, RunProcess)
+                ? RunWithStagingErrorOutput(format, () => CliUpdate.RunDotNetToolUpdate(settings.TargetVersion, installAnchor, RunProcess))
                 : RunProcess(CliUpdate.CreateHomebrewUpdateProcessStartInfo()));
         if (updateResult == ExitCodes.NotFound)
         {
@@ -341,6 +341,23 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
     /// <returns>The refresh outcome, or null when the templates were skipped.</returns>
     internal static async Task<TemplateRefreshResult?> RefreshTemplatesUnlessSkipped(SelfUpdateSettings settings, TemplateInstaller installer, string cliVersion) =>
         settings.NoTemplates ? null : await installer.Refresh(cliVersion);
+
+    internal static async Task<int?> RunWithStagingErrorOutput(string format, Func<Task<int?>> update)
+    {
+        try
+        {
+            return await update();
+        }
+        catch (UpdateStagingException exception)
+        {
+            OutputFormatter.WriteError(
+                format,
+                exception.Message,
+                $"Check that the local application data directory is set and the CLI can stage updates in '{exception.Directory}'.",
+                ExitCodes.ServerErrorCode);
+            return ExitCodes.ServerError;
+        }
+    }
 
     static string ResolveFormat(string output)
     {

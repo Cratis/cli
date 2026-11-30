@@ -113,11 +113,12 @@ public class when_updating_from_a_checkout : Specification
     [InlineData("1.2.3.4", "1.2.3.4")]
     async Task should_accept_nuget_versions(string version, string expected)
     {
-        await CliUpdate.RunDotNetToolUpdate(version, _home, startInfo =>
+        var exitCode = await CliUpdate.RunDotNetToolUpdate(version, _home, startInfo =>
         {
             startInfo.ArgumentList[^1].ShouldEqual(expected);
             return Task.FromResult<int?>(null);
         });
+        exitCode.ShouldBeNull();
     }
 
     [Fact]

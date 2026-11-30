@@ -122,12 +122,21 @@ public static class CliUpdate
     internal static ProcessStartInfo? CreateHomebrewUpdateProcessStartInfo() =>
         CreatePackageManagerProcess(CliUpdateStrategy.Homebrew, "upgrade", HomebrewFormula);
 
-    internal static async Task<int?> RunDotNetToolUpdate(string? targetVersion, string? installHome, Func<ProcessStartInfo, Task<int?>> run)
+    internal static async Task<int?> RunDotNetToolUpdate(
+        string? targetVersion,
+        string? installHome,
+        Func<ProcessStartInfo, Task<int?>> run,
+        string? localApplicationData = null)
     {
         NuGetVersion? version = null;
         if (targetVersion is not null && !NuGetVersion.TryParse(targetVersion, out version))
         {
             return ExitCodes.ValidationError;
+        }
+
+        if (installHome is null)
+        {
+            return ExitCodes.NotFound;
         }
 
         var startInfo = CreatePackageManagerProcess(CliUpdateStrategy.DotNetTool, "tool", "update", "-g", PackageId);
@@ -136,55 +145,58 @@ public static class CliUpdate
             return ExitCodes.NotFound;
         }
 
-        return await InPrivateDirectory(async directory =>
-        {
-            // Source mapping also excludes feeds supplied by NuGet machine defaults.
-            var config = Path.Combine(directory, "NuGet.Config");
-            await File.WriteAllTextAsync(
-                config,
-                "<configuration><packageSources><clear />" +
-                $"<add key=\"nuget.org\" value=\"{OfficialToolFeed}\" />" +
-                "</packageSources><packageSourceMapping><clear />" +
-                "<packageSource key=\"nuget.org\"><package pattern=\"*\" /></packageSource>" +
-                "</packageSourceMapping></configuration>");
-            startInfo.WorkingDirectory = directory;
-            startInfo.ArgumentList.Add("--configfile");
-            startInfo.ArgumentList.Add(config);
-            startInfo.ArgumentList.Add("--no-http-cache");
-            startInfo.Environment["DOTNET_NUGET_SIGNATURE_VERIFICATION"] = "true";
-            if (version is not null)
+        return await InPrivateDirectory(
+            directory =>
             {
-                startInfo.ArgumentList.Add("--version");
-                startInfo.ArgumentList.Add(version.ToFullString());
-            }
+                startInfo.WorkingDirectory = directory;
+                startInfo.ArgumentList.Add("--configfile");
+                startInfo.ArgumentList.Add(Path.Combine(directory, "NuGet.Config"));
+                startInfo.ArgumentList.Add("--no-http-cache");
+                startInfo.Environment["DOTNET_NUGET_SIGNATURE_VERIFICATION"] = "true";
+                if (version is not null)
+                {
+                    startInfo.ArgumentList.Add("--version");
+                    startInfo.ArgumentList.Add(version.ToFullString());
+                }
 
-            return await run(startInfo);
-        });
+                return run(startInfo);
+            },
+            WritePackageConfig,
+            localApplicationData);
     }
 
     internal static string? GetInstallAnchor(CliUpdateStrategy strategy) => strategy switch
     {
-        CliUpdateStrategy.DotNetTool => GetGlobalToolsHome(GetEffectiveProcessPath()),
+        CliUpdateStrategy.DotNetTool => GetGlobalToolsHome(Environment.ProcessPath),
         CliUpdateStrategy.Homebrew => GetEffectiveProcessPath(),
         _ => null
     };
 
-    internal static string? GetGlobalToolsHome(string? runningExecutable)
+    internal static string? GetGlobalToolsHome(string? runningExecutable, string? userProfile = null)
     {
         if (runningExecutable is null || !Path.IsPathFullyQualified(runningExecutable))
         {
             return null;
         }
 
-        var tools = Directory.GetParent(runningExecutable);
-        var dotnet = tools?.Parent;
-        if (tools?.Name != "tools" || dotnet?.Name != ".dotnet" || !IsInstalledDirectory(tools.FullName))
+        try
+        {
+            var running = new FileInfo(runningExecutable);
+            if (!IsRealFile(running) || running.Directory is not { } directory)
+            {
+                return null;
+            }
+
+            var physicalExecutable = Path.Combine(PhysicalDirectory(directory.FullName), running.Name);
+
+            // The OS may report the physical executable path, omitting the user's .dotnet link.
+            return MatchGlobalToolHome(GetHomeFromToolsDirectory(directory), physicalExecutable) ??
+                MatchGlobalToolHome(userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), physicalExecutable);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return null;
         }
-
-        var shim = FindInstalledShim(tools.FullName);
-        return shim is not null && PathsEqual(shim.FullName, runningExecutable) ? dotnet.Parent?.FullName : null;
     }
 
     internal static Task<string?> GetInstalledVersion(CliUpdateStrategy strategy, string? installAnchor, CancellationToken cancellationToken) =>
@@ -387,7 +399,7 @@ public static class CliUpdate
     static bool IsOutsideCurrentDirectory(FileInfo executable, string currentDirectory) =>
         executable.Exists && executable.DirectoryName is { } directory && !PathsEqual(PhysicalDirectory(directory), currentDirectory);
 
-    static string PhysicalDirectory(string path)
+    static string PhysicalDirectory(string path, int linksRemaining = 40)
     {
         var directory = new DirectoryInfo(path);
         if (directory.Parent is not { } parent)
@@ -395,8 +407,16 @@ public static class CliUpdate
             return directory.FullName;
         }
 
-        var physical = new DirectoryInfo(Path.Combine(PhysicalDirectory(parent.FullName), directory.Name));
-        return physical.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? physical.FullName;
+        var physical = new DirectoryInfo(Path.Combine(PhysicalDirectory(parent.FullName, linksRemaining), directory.Name));
+        var target = physical.ResolveLinkTarget(returnFinalTarget: true);
+        if (target is null)
+        {
+            return physical.FullName;
+        }
+
+        return linksRemaining > 0
+            ? PhysicalDirectory(target.FullName, linksRemaining - 1)
+            : throw new IOException("Could not resolve the directory path.");
     }
 
     static bool PathsEqual(string first, string second) =>
@@ -437,38 +457,73 @@ public static class CliUpdate
         return process.ExitCode == 0 ? stdout : null;
     }
 
-    static async Task<TResult> InPrivateDirectory<TResult>(Func<string, Task<TResult>> action)
+    static Task WritePackageConfig(string directory)
     {
-        var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
-        if (!Path.IsPathFullyQualified(localData))
-        {
-            throw new IOException("Could not locate the local application data directory.");
-        }
+        // Source mapping also excludes feeds supplied by NuGet machine defaults.
+        return File.WriteAllTextAsync(
+            Path.Combine(directory, "NuGet.Config"),
+            "<configuration><packageSources><clear />" +
+            $"<add key=\"nuget.org\" value=\"{OfficialToolFeed}\" />" +
+            "</packageSources><packageSourceMapping><clear />" +
+            "<packageSource key=\"nuget.org\"><package pattern=\"*\" /></packageSource>" +
+            "</packageSourceMapping></configuration>");
+    }
 
-        var root = CreatePrivateDirectory(Path.Combine(localData, "Cratis"));
-        if (!IsRealDirectory(root) || IsWritableByOthers(root.FullName))
-        {
-            throw new IOException("The CLI staging location must be a private directory.");
-        }
-
-        var staging = CreatePrivateDirectory(Path.Combine(root.FullName, $"update-{Guid.NewGuid():N}"));
+    static async Task<TResult> InPrivateDirectory<TResult>(
+        Func<string, Task<TResult>> action,
+        Func<string, Task>? prepare = null,
+        string? localApplicationData = null)
+    {
+        var rootPath = Path.Combine(nameof(Environment.SpecialFolder.LocalApplicationData), "Cratis");
+        DirectoryInfo? staging = null;
+        var prepared = false;
         try
         {
+            localApplicationData ??= Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+            if (!Path.IsPathFullyQualified(localApplicationData))
+            {
+                throw new IOException("Could not locate the local application data directory.");
+            }
+
+            rootPath = Path.Combine(localApplicationData, "Cratis");
+            staging = CreateStagingDirectory(rootPath);
+
             // An empty global.json stops SDK discovery from searching parent directories.
             await File.WriteAllTextAsync(Path.Combine(staging.FullName, "global.json"), "{}");
+            if (prepare is not null)
+            {
+                await prepare(staging.FullName);
+            }
+
+            prepared = true;
             return await action(staging.FullName);
+        }
+        catch (Exception exception) when (!prepared && (exception is IOException or UnauthorizedAccessException))
+        {
+            throw new UpdateStagingException(rootPath, exception);
         }
         finally
         {
             try
             {
-                staging.Delete(recursive: true);
+                staging?.Delete(recursive: true);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 // Cleanup is best-effort and must not replace the update result.
             }
         }
+    }
+
+    static DirectoryInfo CreateStagingDirectory(string rootPath)
+    {
+        var root = CreatePrivateDirectory(rootPath);
+        if (!IsRealDirectory(root) || IsWritableByOthers(root.FullName))
+        {
+            throw new IOException("The CLI staging location must be a private directory.");
+        }
+
+        return CreatePrivateDirectory(Path.Combine(root.FullName, $"update-{Guid.NewGuid():N}"));
     }
 
     static DirectoryInfo CreatePrivateDirectory(string path) => OperatingSystem.IsWindows()
@@ -517,11 +572,33 @@ public static class CliUpdate
         return Path.Combine(formula.FullName, installedVersion, "bin");
     }
 
+    static string? GetHomeFromToolsDirectory(DirectoryInfo directory)
+    {
+        var dotnet = directory.Parent;
+        return string.Equals(directory.Name, "tools", StringComparison.Ordinal) && string.Equals(dotnet?.Name, ".dotnet", StringComparison.Ordinal)
+            ? dotnet?.Parent?.FullName
+            : null;
+    }
+
+    static string? MatchGlobalToolHome(string? home, string physicalExecutable)
+    {
+        if (home is null || !Path.IsPathFullyQualified(home))
+        {
+            return null;
+        }
+
+        var tools = Path.Combine(home, ".dotnet", "tools");
+        var shim = FindInstalledShim(tools);
+        return shim is not null && PathsEqual(Path.Combine(PhysicalDirectory(tools), shim.Name), physicalExecutable) ? home : null;
+    }
+
     static FileInfo? FindInstalledShim(string directory)
     {
         var executable = new FileInfo(Path.Combine(directory, ShimName));
-        return executable.Exists && !executable.Attributes.HasFlag(FileAttributes.ReparsePoint) ? executable : null;
+        return IsRealFile(executable) ? executable : null;
     }
+
+    static bool IsRealFile(FileInfo file) => file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint);
 
     static bool IsInstalledDirectory(string path)
     {
@@ -571,4 +648,10 @@ public static class CliUpdate
 
         return currentPath;
     }
+}
+
+internal sealed class UpdateStagingException(string directory, Exception innerException)
+    : IOException("Could not prepare the CLI update directory.", innerException)
+{
+    public string Directory { get; } = directory;
 }
