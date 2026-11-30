@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.Json.Serialization;
+
 namespace Cratis.Cli;
 
 /// <summary>
@@ -47,6 +49,18 @@ public class CliContext
     /// Gets or sets the normalized host and port that issued the login token.
     /// </summary>
     public string? TokenServer { get; set; }
+
+    /// <summary>
+    /// Gets or sets the version of the saved token's TLS endpoint binding.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TokenBindingVersion { get; set; }
+
+    /// <summary>
+    /// Gets or sets the fingerprint of the TLS trust settings used for the saved login.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TokenTlsTrustBinding { get; set; }
 
     /// <summary>
     /// Gets or sets the username of the currently logged-in user.
