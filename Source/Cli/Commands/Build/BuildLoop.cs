@@ -23,6 +23,8 @@ public sealed class BuildLoop(StudioBuilderClient client, Func<BuildOrder, Build
 {
     readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? Task.Delay;
 
+    internal StudioAiBridge? Ai { private get; init; }
+
     /// <summary>
     /// Connects, waiting while a maintainer has not yet approved the builder.
     /// </summary>
@@ -124,6 +126,7 @@ public sealed class BuildLoop(StudioBuilderClient client, Func<BuildOrder, Build
         JsonObject outcome;
         try
         {
+            Ai?.Bind(work.SliceId, work.Order.OrderId, lease.Token);
             binding?.Invoke(work);
             outcome = buildWithProgress is { } run
                 ? await run(work.Order, work.Git, progress.Publish, lease.Token)
@@ -138,6 +141,7 @@ public sealed class BuildLoop(StudioBuilderClient client, Func<BuildOrder, Build
         }
         finally
         {
+            Ai?.Bind(null, null);
             binding?.Invoke(null);
             await lease.CancelAsync();
             await heartbeat;
