@@ -15,7 +15,7 @@ cratis extension vendor <DESTINATION> [--root <PATH>] [--source <FOLDER|oci://HO
 
 Every entry of the lock is fetched, then verified against what the lock pins: the digest, the contract hash, a valid signature,
 an allowed publisher. Only then is it copied. A package that is unsigned or has changed is not copied, and the command fails.
-A reference in the model that the lock does not pin fails with `NotLocked`; the locked ones are still copied. Run
+A reference the lock does not pin for the model's current range fails with `NotLocked`; other valid pins can still be copied. Run
 [`cratis extension restore`](extension-restore.md) first.
 
 `<DESTINATION>` is one of:
@@ -44,23 +44,25 @@ cratis extension vendor oci://registry.internal/mirror
 cratis extension restore --locked --source oci://registry.internal/mirror
 ```
 
-Restore re-verifies a copied OCI artifact against the lock and the project's allow-list. It needs the same publisher and
-key fingerprint as an origin restore. An explicit `--source` is authoritative after the project's own `extensions` folder:
-if the selected source lacks a pinned package, restore fails instead of asking the original registry. The same source
-restriction applies when `vendor` uses `--source` to read a package.
+Restore re-verifies a copied OCI artifact against the lock and the project's allow-list. Provision the publisher and its key
+fingerprint before restoring; neither restore nor vendor offers first-time publisher acceptance for copies. With `--source`,
+both commands check the model's `extensions` folder first, then the selected source. They do not fall back to the original
+registry or cached package evidence.
 
 A folder can retain the original npm tarball and registry signature, but this release does not provision trusted npm
 registry keys offline. npm packages cannot be mirrored to OCI or restored from an explicit source. The copy's own key
 is not trusted. In a mixed lock, the command still processes the OCI references and reports the unsupported npm references
 as failures when using an OCI destination or restoring with `--source`.
 
-To make the compiler read the packages with no restore at all, vendor into the `extensions` folder beside the lock:
+To compile without filling the user cache first, vendor into the `extensions` folder beside the lock:
 
 ```bash
-cratis extension vendor ./Model/extensions
+cratis extension vendor ./Model/extensions --root ./Model
 ```
 
-The compiler reads contracts from that folder before the user cache. [Commit it](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/extension-contracts.md#the-cache-vendoring-and-restore) if the deployment builds from the repository.
+The compiler reads only the contracts from that folder, before looking in the user cache. The rest of the artifact is for
+package verification and copying. [Commit the folder](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/extension-contracts.md#the-cache-vendoring-and-restore)
+if the deployment builds from the repository. For runtime package loading, see [`cratis run`](run.md#extensions).
 
 ## Example
 
