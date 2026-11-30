@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 
 namespace Cratis.Environments.Secrets;
@@ -27,7 +28,12 @@ internal sealed record VaultDestination(Uri Origin, string? AuthMount)
         return FindConfiguredDestination(origin, testTrustFile) ?? RequireAmbientDestination(origin, read);
     }
 
-    public HttpClient CreateClient() => new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = Origin.Scheme != Uri.UriSchemeHttp });
+    public HttpClient CreateClient() => new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseProxy = Origin.Scheme != Uri.UriSchemeHttp,
+        SslOptions = new() { CertificateRevocationCheckMode = X509RevocationMode.Online }
+    });
 
     static VaultDestination? FindConfiguredDestination(Uri origin, string? path)
     {
