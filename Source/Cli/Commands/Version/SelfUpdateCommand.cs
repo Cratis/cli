@@ -36,7 +36,7 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
         // by asking the package manager what got installed, since this check can be stale
         // (cached) or fail outright without that meaning the real update will also fail.
         var expectedNewVersion = settings.TargetVersion;
-        if (string.IsNullOrWhiteSpace(expectedNewVersion))
+        if (settings.TargetVersion is null || (strategy != CliUpdateStrategy.DotNetTool && string.IsNullOrWhiteSpace(settings.TargetVersion)))
         {
             using var updateCheckCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             try
@@ -71,8 +71,8 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             }
         }
 
-        var startInfo = CliUpdate.CreateUpdateProcessStartInfo(strategy, settings.TargetVersion);
-        if (startInfo is null)
+        var homebrewUpdate = strategy == CliUpdateStrategy.Homebrew ? CliUpdate.CreateHomebrewUpdateProcessStartInfo(settings.TargetVersion) : null;
+        if (strategy != CliUpdateStrategy.DotNetTool && homebrewUpdate is null)
         {
             if (!string.IsNullOrWhiteSpace(settings.TargetVersion) && strategy == CliUpdateStrategy.Homebrew)
             {
@@ -108,9 +108,14 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             return ExitCodes.Success;
         }
 
+        var installAnchor = CliUpdate.GetInstallAnchor(strategy);
         var updateResult = await RunWithStatus(
             strategy == CliUpdateStrategy.Homebrew ? "Updating via Homebrew..." : "Updating via dotnet tool...",
-            () => RunProcess(startInfo));
+            () => homebrewUpdate is null ? CliUpdate.RunDotNetToolUpdate(settings.TargetVersion, RunProcess) : RunProcess(homebrewUpdate));
+        if (updateResult == ExitCodes.ValidationError)
+        {
+            OutputFormatter.WriteError(format, "Invalid target version", "Specify a NuGet version such as 1.2.3", ExitCodes.ValidationErrorCode);
+        }
         if (updateResult is not null)
         {
             return updateResult.Value;
@@ -163,23 +168,18 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
 
         // The version just installed shows what changed, since only it carries the notes of the release it brings.
         // Showing them is a courtesy: when that fails, the update still succeeded and the releases page has them.
-        async Task ShowReleaseNotes(string installedVersion)
+        async Task ShowReleaseNotes(string displayedVersion)
         {
-            if (format == OutputFormats.Quiet || ReleaseNoteVersion.Compare(installedVersion, currentVersion) <= 0)
+            if (format == OutputFormats.Quiet || ReleaseNoteVersion.Compare(displayedVersion, currentVersion) <= 0)
             {
                 return;
             }
 
             try
             {
-                using var process = Process.Start(CliUpdate.CreateReleaseNotesProcessStartInfo(currentVersion, format, settings.Yes));
-                if (process is not null)
+                if (await CliUpdate.RunReleaseNotes(strategy, installAnchor, installedVersion, currentVersion, format, settings.Yes, RunNotesProcess))
                 {
-                    await process.WaitForExitAsync(cancellationToken);
-                    if (process.ExitCode == ExitCodes.Success)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
             catch
@@ -188,6 +188,18 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             }
 
             AnsiConsole.MarkupLine($"[dim]See what changed: https://github.com/{LatestVersion.GitHubRepository}/releases[/]");
+        }
+
+        async Task<bool> RunNotesProcess(ProcessStartInfo startInfo)
+        {
+            using var process = Process.Start(startInfo);
+            if (process is null)
+            {
+                return false;
+            }
+
+            await process.WaitForExitAsync(cancellationToken);
+            return process.ExitCode == ExitCodes.Success;
         }
 
         async Task<int?> RunProcess(ProcessStartInfo processStartInfo)
