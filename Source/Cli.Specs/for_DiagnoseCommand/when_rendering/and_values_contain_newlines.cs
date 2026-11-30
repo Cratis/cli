@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Chronicle.Connections;
+
 namespace Cratis.Cli.for_DiagnoseCommand.when_rendering;
 
 [Collection(CliSpecsCollection.Name)]
@@ -26,7 +28,7 @@ public class and_values_contain_newlines : given.captured_reports
     }
 
     [Fact] void should_keep_each_record_on_one_line() => _lines.Length.ShouldEqual(19);
-    [Fact] void should_sanitize_the_server() => _lines[3].ShouldEqual("server=\"chronicle://user:***@localhost:35000/store  one\"");
+    [Fact] void should_hide_the_malformed_server() => _lines[3].ShouldEqual($"server=\"{ChronicleConnectionString.HiddenConnectionString}\"");
     [Fact] void should_sanitize_the_server_version() => _lines[5].ShouldEqual("server_version=\"19.6.1  current\"");
     [Fact] void should_sanitize_the_latest_server_version() => _lines[6].ShouldEqual("server_version_latest=\"19.6.2 latest available\"");
     [Fact] void should_sanitize_unavailable_check_values() => _lines[16].ShouldEqual("could_not_check=\"Observers query\" event_store=\"store  one\" namespace=\"tenant one\" reason=\"Permission  denied here\"");

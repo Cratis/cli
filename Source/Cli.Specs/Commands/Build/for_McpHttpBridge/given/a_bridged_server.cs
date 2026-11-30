@@ -8,9 +8,11 @@ public class a_bridged_server : Specification
     /// <summary>A stand-in MCP server: it logs a line of its own, then answers every request with its id and method, and ignores notifications.</summary>
     static readonly string Server = string.Join('\n', [
         "echo '{\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{}}'",
+        "count=0; suffix=",
         "while IFS= read -r line; do",
+        "  count=$((count+1)); if [ \"$1\" = count ]; then suffix=',\"received\":'$count; fi",
         "  case \"$line\" in",
-        "    *'\"id\":'*) id=$(printf '%s' \"$line\" | sed 's/.*\"id\":\\([^,}]*\\).*/\\1/'); method=$(printf '%s' \"$line\" | sed 's/.*\"method\":\"\\([^\"]*\\)\".*/\\1/'); printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"method\":\"%s\"}}\\n' \"$id\" \"$method\";;",
+        "    *'\"id\":'*) id=$(printf '%s' \"$line\" | sed 's/.*\"id\":\\([^,}]*\\).*/\\1/'); method=$(printf '%s' \"$line\" | sed 's/.*\"method\":\"\\([^\"]*\\)\".*/\\1/'); printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"method\":\"%s\"%s}}\\n' \"$id\" \"$method\" \"$suffix\";;",
         "  esac",
         "done"
     ]);
@@ -22,7 +24,7 @@ public class a_bridged_server : Specification
     void Establish()
     {
         _bridge = McpHttpBridge.Start("/bin/sh", ["-c", Server], Path.GetTempPath());
-        _described = _bridge.Describe(new BuildAgentTool("screenplay", "/bin/sh", ["-c", Server], null, null, ["read"]));
+        _described = Describe(_bridge);
         _client = new HttpClient();
     }
 
@@ -31,6 +33,12 @@ public class a_bridged_server : Specification
         _client.Dispose();
         await _bridge.DisposeAsync();
     }
+
+    internal static McpHttpBridge Start(BridgeRequestBodies bodies) =>
+        McpHttpBridge.Start("/bin/sh", ["-c", Server, "bridge-fixture", "count"], Path.GetTempPath(), bodies);
+
+    internal static BuildAgentTool Describe(McpHttpBridge bridge) =>
+        bridge.Describe(new BuildAgentTool("screenplay", "/bin/sh", ["-c", Server], null, null, ["read"]));
 
     protected Task<HttpResponseMessage> Post(string body, string? token)
     {

@@ -20,6 +20,8 @@ public sealed class a_fake_studio : HttpMessageHandler
 
     public Action<string>? OnRequest { get; set; }
 
+    public Func<string, CancellationToken, Task>? BeforeAnswer { get; set; }
+
     public void Answer(string path, HttpStatusCode status, string body = "") =>
         _answers.GetOrAdd(path, _ => new()).Enqueue((status, body));
 
@@ -32,6 +34,7 @@ public sealed class a_fake_studio : HttpMessageHandler
         Requests.Enqueue((path, request.Headers.Authorization?.ToString(), body));
         Credentials.Enqueue((path, request.Headers.TryGetValues(StudioBuilderClient.CredentialHeader, out var values) ? values.Single() : null));
         OnRequest?.Invoke(path);
+        if (BeforeAnswer is { } beforeAnswer) await beforeAnswer(path, cancellationToken);
         var fallback = path == "work" ? (HttpStatusCode.NoContent, string.Empty) : (HttpStatusCode.OK, "{}");
         var (status, answer) = _answers.TryGetValue(path, out var queue) && queue.TryDequeue(out var next) ? next : fallback;
         return new HttpResponseMessage(status) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
