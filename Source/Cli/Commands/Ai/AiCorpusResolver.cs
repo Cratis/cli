@@ -30,7 +30,7 @@ static class AiCorpusResolver
         var rules = RuleAssets(corpusRoot, configuration, selected).ToArray();
         var assets = rules
             .Concat(CategoryAssets(corpusRoot))
-            .Concat(SkillAssets(corpusRoot, skillNames))
+            .Concat(SkillAssets(corpusRoot, skillNames, configuration))
             .Concat(HarnessAssets(corpusRoot, configuration, rules));
         foreach (var asset in assets) yield return asset;
     }
@@ -63,8 +63,9 @@ static class AiCorpusResolver
     static IEnumerable<AiCorpusAsset> CategoryAssets(string corpusRoot) =>
         _categories.SelectMany(category => AssetsUnder(corpusRoot, category));
 
-    static IEnumerable<AiCorpusAsset> SkillAssets(string corpusRoot, IEnumerable<string> skillNames) =>
-        skillNames.SelectMany(skill => AssetsUnder(corpusRoot, $"{SkillsRoot}/{skill}", excludeVerification: true));
+    static IEnumerable<AiCorpusAsset> SkillAssets(string corpusRoot, IEnumerable<string> skillNames, AiConfiguration configuration) =>
+        skillNames.SelectMany(skill => AssetsUnder(corpusRoot, $"{SkillsRoot}/{skill}", excludeVerification: true))
+            .Where(asset => AiSkillReferenceLanguages.Allows(asset.Source, configuration.Languages));
 
     static IEnumerable<AiCorpusAsset> HarnessAssets(string corpusRoot, AiConfiguration configuration, IEnumerable<AiCorpusAsset> rules)
     {

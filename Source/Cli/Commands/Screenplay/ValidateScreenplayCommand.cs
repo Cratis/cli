@@ -95,7 +95,15 @@ public class ValidateScreenplayCommand : Command<ValidateScreenplaySettings>
             return ExitCodes.NotFound;
         }
 
-        return ValidateTarget(new ValidationRequest(settings, format, target.Path!, gate, declared), cancellationToken);
+        try
+        {
+            return ValidateTarget(new ValidationRequest(settings, format, target.Path!, gate, declared), cancellationToken);
+        }
+        catch (ScreenplayModelReadRefused exception)
+        {
+            OutputFormatter.WriteError(format, exception.Message, errorCode: ExitCodes.NotFoundCode);
+            return ExitCodes.NotFound;
+        }
     }
 
     static int CompleteValidation(
