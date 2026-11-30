@@ -21,6 +21,7 @@ public class NuGetClient
     /// <summary>
     /// Initializes a new instance of the <see cref="NuGetClient"/> class.
     /// </summary>
+    /// <remarks>Credentialed same-origin requests use the internal HTTP client, which does not follow redirects.</remarks>
     /// <param name="client">The HTTP client to use for requests without feed credentials.</param>
     public NuGetClient(HttpClient? client = null)
         : this(client, authenticatedHandler: null)
@@ -98,7 +99,7 @@ public class NuGetClient
         if (!File.Exists(path))
         {
             throw new TemplatePackageAcquisitionError(
-                $"package '{packageId}' {version} was not found in local feed '{feed.Name}' ({feed.Url}).");
+                $"package '{packageId}' {version} was not found in local feed {DescribeFeed(feed)}.");
         }
         return File.OpenRead(path);
     }
@@ -132,11 +133,16 @@ public class NuGetClient
     /// <param name="feed">The feed.</param>
     /// <param name="packageId">The package id.</param>
     /// <returns>The available versions, or null when not found.</returns>
+    /// <exception cref="TemplateFeedRefusedError">Thrown when the feed request is refused.</exception>
     public async Task<IReadOnlyList<string>?> GetVersions(NuGetFeed feed, string packageId)
     {
         PackageVersion.ValidateId(packageId);
         var baseAddress = await ResolveFlatContainerBase(feed);
         using var response = await Get(feed, $"{baseAddress}/{Uri.EscapeDataString(packageId.ToLowerInvariant())}/index.json");
+        if (HasCredentials(feed) && IsRedirect(response))
+        {
+            throw RedirectRefusal(feed, response);
+        }
         if (!response.IsSuccessStatusCode)
         {
             return null;
@@ -161,7 +167,7 @@ public class NuGetClient
         if (IsLocalFolder(feed))
         {
             return GetLatestLocalVersion(feed, packageId)
-                ?? throw new TemplatePackageAcquisitionError($"package '{packageId}' was not found in local feed '{feed.Name}' ({feed.Url}).");
+                ?? throw new TemplatePackageAcquisitionError($"package '{packageId}' was not found in local feed {DescribeFeed(feed)}.");
         }
         var versions = await GetVersions(feed, packageId)
             ?? throw new TemplatePackageAcquisitionError($"package '{packageId}' was not found on feed {DescribeFeed(feed)}.");
@@ -188,7 +194,7 @@ public class NuGetClient
         if (!response.IsSuccessStatusCode)
         {
             throw new TemplatePackageAcquisitionError(
-                $"failed to download '{packageId}' {version} from feed '{feed.Name}': {DescribeStatus(feed, response)}.");
+                $"failed to download '{packageId}' {version} from feed '{feed.Name}': {DescribeStatus(response)}.");
         }
         return new MemoryStream(await response.Content.ReadAsByteArrayAsync(), writable: false);
     }
@@ -209,26 +215,42 @@ public class NuGetClient
 
     static (string Scheme, string Host, int Port) Origin(Uri uri) => (uri.Scheme, uri.IdnHost.ToLowerInvariant(), uri.Port);
 
-    static string DescribeFeed(NuGetFeed feed) => HasCredentials(feed) ? $"'{feed.Name}'" : $"'{feed.Name}' ({feed.Url})";
+    static Uri? HttpSource(NuGetFeed feed) =>
+        Uri.TryCreate(feed.Url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri
+            : null;
 
-    static string DescribeStatus(NuGetFeed feed, HttpResponseMessage response)
-    {
-        // Do not surface server-supplied reason text for a feed that uses credentials.
-        var reason = HasCredentials(feed) ? response.StatusCode.ToString() : response.ReasonPhrase;
-        return $"{(int)response.StatusCode} {reason}";
-    }
+    static string DescribeFeed(NuGetFeed feed) => HttpSource(feed) is { } source
+        ? $"'{feed.Name}' ({source.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)})"
+        : $"'{feed.Name}'";
+
+    /// <summary>Formats the status code without server-supplied text that could include request details.</summary>
+    /// <param name="response">The feed response.</param>
+    /// <returns>The numeric and symbolic status code.</returns>
+    static string DescribeStatus(HttpResponseMessage response) => $"{(int)response.StatusCode} {response.StatusCode}";
+
+    static bool IsRedirect(HttpResponseMessage response) => (int)response.StatusCode is >= 300 and < 400;
+
+    static TemplateFeedRefusedError RedirectRefusal(NuGetFeed feed, HttpResponseMessage response) =>
+        new($"feed '{feed.Name}' returned HTTP {(int)response.StatusCode}; redirects are not allowed for this feed request.");
 
     async Task<HttpResponseMessage> Get(NuGetFeed feed, string url)
     {
+        var source = HttpSource(feed);
+        if (source is { UserInfo.Length: > 0 })
+        {
+            throw new TemplateFeedRefusedError($"feed '{feed.Name}' must not include user information in its source URL.");
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (!HasCredentials(feed))
         {
             return await _client.SendAsync(request);
         }
 
-        if (!Uri.TryCreate(feed.Url, UriKind.Absolute, out var source) || source.Scheme != Uri.UriSchemeHttps)
+        if (source is null || source.Scheme != Uri.UriSchemeHttps)
         {
-            throw new TemplatePackageAcquisitionError($"feed '{feed.Name}' must use HTTPS when credentials are configured.");
+            throw new TemplateFeedRefusedError($"feed '{feed.Name}' must use HTTPS when credentials are configured.");
         }
 
         if (request.RequestUri is not { IsAbsoluteUri: true } destination || Origin(destination) != Origin(source))
@@ -239,7 +261,15 @@ public class NuGetClient
         request.Headers.Authorization = new AuthenticationHeaderValue(
             "Basic",
             Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{feed.Username}:{feed.Password}")));
-        return await _authenticatedClient.SendAsync(request);
+        var response = await _authenticatedClient.SendAsync(request);
+        if (IsRedirect(response))
+        {
+            using (response)
+            {
+                throw RedirectRefusal(feed, response);
+            }
+        }
+        return response;
     }
 
     async Task<string> ResolveFlatContainerBase(NuGetFeed feed)
@@ -248,7 +278,7 @@ public class NuGetClient
         if (!response.IsSuccessStatusCode)
         {
             throw new TemplatePackageAcquisitionError(
-                $"failed to read service index for feed {DescribeFeed(feed)}: {DescribeStatus(feed, response)}.");
+                $"failed to read service index for feed {DescribeFeed(feed)}: {DescribeStatus(response)}.");
         }
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

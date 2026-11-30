@@ -52,7 +52,8 @@ public class TemplatePackageSource(string storeRoot, string workingDirectory) : 
             {
                 return await fromFeed(feed);
             }
-            catch (Exception error) when (error is TemplatePackageAcquisitionError or HttpRequestException or TaskCanceledException or IOException)
+            catch (Exception error) when (error is TemplatePackageAcquisitionError and not TemplateFeedRefusedError
+                or HttpRequestException or TaskCanceledException or IOException)
             {
                 failures.Add($"{feed.Name}: {error.Message}");
             }

@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Cratis.Templating.Packages;
@@ -21,8 +22,10 @@ public class a_feed : Specification
 
     protected const string PackagePath = "/packages/test.pkg/1.0.0/test.pkg.1.0.0.nupkg";
     protected const string Package = "template package bytes";
+    protected const string VersionPath = "/packages/test.pkg/index.json";
+    protected const string Version = "1.0.0";
 
-    readonly ConcurrentQueue<(int Port, Authentication Authentication)> _requests = new();
+    readonly ConcurrentQueue<(int Port, PathString Path, Authentication Authentication)> _requests = new();
     RSA _key;
     X509Certificate2 _certificate;
     WebApplication _app;
@@ -33,7 +36,9 @@ public class a_feed : Specification
     protected Uri OtherOrigin { get; private set; }
     protected Uri HttpOrigin { get; private set; }
     protected Uri ResourceOrigin { get; set; }
-    protected Uri Redirect { get; set; }
+    protected string? Redirect { get; set; }
+    protected bool ReturnRedirectWithoutDestination { get; set; }
+    protected NuGetClient Client { get; private set; }
     protected int RequestCount => _requests.Count;
 
     protected enum Authentication
@@ -70,16 +75,15 @@ public class a_feed : Specification
                 Authorization => Authentication.Feed,
                 _ => Authentication.Other
             };
-            _requests.Enqueue((context.Connection.LocalPort, authentication));
+            _requests.Enqueue((context.Connection.LocalPort, context.Request.Path, authentication));
             await next(context);
         });
         _app.MapGet("/index.json", () => new
         {
             resources = new[] { new Dictionary<string, string> { ["@type"] = "PackageBaseAddress/3.0.0", ["@id"] = new Uri(ResourceOrigin, "packages/").AbsoluteUri } }
         });
-        _app.MapGet(PackagePath, (HttpContext context) => Redirect is not null && context.Connection.LocalPort == FeedOrigin.Port
-            ? Results.Redirect(Redirect.AbsoluteUri)
-            : Results.Text(Package));
+        _app.MapGet(PackagePath, (HttpContext context) => ResourceResponse(context, Results.Text(Package)));
+        _app.MapGet(VersionPath, (HttpContext context) => ResourceResponse(context, Results.Json(new { versions = new[] { Version } })));
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await _app.StartAsync(deadline.Token);
@@ -92,24 +96,58 @@ public class a_feed : Specification
 
         _authenticatedHandler = CreateTransport();
         _anonymousClient = new HttpClient(CreateTransport());
+        Client = new NuGetClient(_anonymousClient, _authenticatedHandler);
     }
 
-    protected Authentication[] RequestsAt(Uri origin) => [.. _requests.Where(request => request.Port == origin.Port).Select(request => request.Authentication)];
+    protected static NuGetFeed FeedAt(Uri source) => new("test", new Uri(source, "index.json").AbsoluteUri, Username, Password);
+
+    protected Authentication[] RequestsAt(Uri origin, string? path = null) =>
+        [.. _requests.Where(request => request.Port == origin.Port && (path is null || request.Path == path)).Select(request => request.Authentication)];
 
     protected async Task<string> DownloadFrom(Uri source)
     {
-        var feed = new NuGetFeed("test", new Uri(source, "index.json").AbsoluteUri, Username, Password);
-        var client = new NuGetClient(_anonymousClient, _authenticatedHandler);
-        await using var package = await client.DownloadPackage(feed, "Test.Pkg", "1.0.0").WaitAsync(TimeSpan.FromSeconds(15));
+        await using var package = await Client.DownloadPackage(FeedAt(source), "Test.Pkg", Version).WaitAsync(TimeSpan.FromSeconds(15));
         using var reader = new StreamReader(package);
         return await reader.ReadToEndAsync();
+    }
+
+    protected Task<string> LatestVersionFrom(NuGetFeed feed) =>
+        Client.GetLatestVersion(feed, "Test.Pkg").WaitAsync(TimeSpan.FromSeconds(15));
+
+    IResult ResourceResponse(HttpContext context, IResult success)
+    {
+        if (ReturnRedirectWithoutDestination)
+        {
+            return Results.StatusCode(StatusCodes.Status302Found);
+        }
+        return Redirect is not null && context.Connection.LocalPort == FeedOrigin.Port
+            ? Results.Redirect(Redirect)
+            : success;
     }
 
     SocketsHttpHandler CreateTransport() => new()
     {
         UseProxy = false,
+        ConnectCallback = ConnectToFixture,
         SslOptions = { RemoteCertificateValidationCallback = (_, certificate, _, _) => _certificate.Equals(certificate) }
     };
+
+    async ValueTask<Stream> ConnectToFixture(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        // Exercise default-port origins without binding a privileged port or resolving external names.
+        var port = context.DnsEndPoint.Port == 443 ? FeedOrigin.Port : context.DnsEndPoint.Port;
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
 
     async Task Destroy()
     {

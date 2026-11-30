@@ -196,4 +196,5 @@ scaffold, repeat.
 Feeds with credentials in `NuGet.Config` must use HTTPS. The CLI sends those credentials
 only to the configured source's scheme, host, and port, and does not follow redirects on
 authenticated requests. Package resources on a different origin are requested without the
-source's credentials.
+source's credentials. Source URLs must not contain user information. If a feed is refused for
+one of these authentication rules, the CLI does not try a later feed.
