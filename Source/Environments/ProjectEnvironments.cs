@@ -177,9 +177,9 @@ public class ProjectEnvironments
     public void Select(string name)
     {
         _files.Check(PathFor(name));
-        _files.Check(IgnoreFile);
-        _files.WriteText(SelectionFile, name + Environment.NewLine);
+        _files.Check(SelectionFile);
         EnsureLocalIgnored();
+        _files.WriteText(SelectionFile, name + Environment.NewLine);
     }
 
     /// <summary>
