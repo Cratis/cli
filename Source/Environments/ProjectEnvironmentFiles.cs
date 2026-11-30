@@ -38,7 +38,7 @@ internal sealed class ProjectEnvironmentFiles(string projectRoot)
         }
     }
 
-    internal FileStream? OpenRead(string path)
+    internal string? ReadText(string path)
     {
         Check(path);
         if (!File.Exists(path))
@@ -46,42 +46,25 @@ internal sealed class ProjectEnvironmentFiles(string projectRoot)
             return null;
         }
 
-        var stream = File.OpenRead(path);
-        try
-        {
-            Check(path);
-            return stream;
-        }
-        catch
-        {
-            stream.Dispose();
-            throw;
-        }
-    }
-
-    internal string? ReadText(string path)
-    {
-        using var stream = OpenRead(path);
-        if (stream is null)
-        {
-            return null;
-        }
-
+        using var stream = File.OpenRead(path);
+        Check(path);
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
+    }
+
+    internal void AppendText(string path, string contents)
+    {
+        Check(path);
+        File.AppendAllText(path, contents);
     }
 
     internal void WriteText(string path, string contents)
     {
         Check(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        Write(path, stream => stream.Write(Encoding.UTF8.GetBytes(contents)));
-    }
-
-    internal void Write(string path, Action<Stream> write)
-    {
-        Check(path);
         var directory = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(directory);
+        Check(path);
+
         var temporary = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
         var options = new FileStreamOptions { Access = FileAccess.Write, Mode = FileMode.CreateNew, Share = FileShare.None };
         if (!OperatingSystem.IsWindows())
@@ -95,7 +78,7 @@ internal sealed class ProjectEnvironmentFiles(string projectRoot)
             using (var stream = new FileStream(temporary, options))
             {
                 created = true;
-                write(stream);
+                stream.Write(Encoding.UTF8.GetBytes(contents));
             }
 
             Check(temporary);

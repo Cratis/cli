@@ -36,6 +36,34 @@ public class when_project_storage_is_local
         File.Exists(project.SelectionFile).ShouldBeFalse();
     }
 
+    [Theory(Skip = "Unix file modes are not available on Windows.", SkipUnless = nameof(SupportsUnixModes))]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void should_preserve_existing_ignore_file_permissions(bool viaSelection)
+    {
+        using var workspace = new given.a_project();
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const UnixFileMode SharedMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite;
+        File.WriteAllText(workspace.IgnoreFile, "bin/" + Environment.NewLine);
+        File.SetUnixFileMode(workspace.IgnoreFile, SharedMode);
+
+        if (viaSelection)
+        {
+            workspace.Project.Select(given.a_project.Name);
+        }
+        else
+        {
+            workspace.Project.EnsureLocalIgnored();
+        }
+
+        File.GetUnixFileMode(workspace.IgnoreFile).ShouldEqual(SharedMode);
+        File.ReadAllLines(workspace.IgnoreFile).ShouldEqual("bin/", ProjectEnvironments.LocalIgnoreEntry);
+    }
+
     [Fact(Skip = "Unix file modes are not available on Windows.", SkipUnless = nameof(SupportsUnixModes))]
     public void should_publish_environment_and_selection_files_without_group_or_other_access()
     {
@@ -47,7 +75,7 @@ public class when_project_storage_is_local
         if (!OperatingSystem.IsWindows())
         {
             const UnixFileMode UserAccess = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-            foreach (var path in new[] { project.PathFor(given.a_project.Name), project.SelectionFile, workspace.IgnoreFile })
+            foreach (var path in new[] { project.PathFor(given.a_project.Name), project.SelectionFile })
             {
                 (File.GetUnixFileMode(path) & ~UserAccess).ShouldEqual(UnixFileMode.None);
             }

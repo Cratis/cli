@@ -1,8 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace Cratis.Environments;
 
 /// <summary>
@@ -214,15 +212,7 @@ public class ProjectEnvironments
     /// <returns>True when the file was changed.</returns>
     public bool EnsureLocalIgnored()
     {
-        using var contents = new MemoryStream();
-        using (var source = _files.OpenRead(IgnoreFile))
-        {
-            source?.CopyTo(contents);
-        }
-
-        contents.Position = 0;
-        using var reader = new StreamReader(contents);
-        var existing = reader.ReadToEnd();
+        var existing = _files.ReadText(IgnoreFile) ?? string.Empty;
         var covered = existing.Split('\n').Select(line => line.Trim().TrimEnd('/')).Any(line => string.Equals(line, ".cratis/local", StringComparison.Ordinal) || string.Equals(line, "/.cratis/local", StringComparison.Ordinal) || string.Equals(line, ".cratis/local/*", StringComparison.Ordinal));
         if (covered)
         {
@@ -230,13 +220,7 @@ public class ProjectEnvironments
         }
 
         var prefix = existing.Length == 0 || existing.EndsWith('\n') ? string.Empty : Environment.NewLine;
-        _files.Write(IgnoreFile, destination =>
-        {
-            // Keep the existing bytes, including any byte order mark.
-            contents.Position = 0;
-            contents.CopyTo(destination);
-            destination.Write(Encoding.UTF8.GetBytes($"{prefix}{LocalIgnoreEntry}{Environment.NewLine}"));
-        });
+        _files.AppendText(IgnoreFile, $"{prefix}{LocalIgnoreEntry}{Environment.NewLine}");
         return true;
     }
 
