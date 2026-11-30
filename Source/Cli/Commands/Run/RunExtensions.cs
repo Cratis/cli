@@ -101,9 +101,16 @@ public static class RunExtensions
             var refusals = RunExtensionAdmission.Check(workspace.References, workspace.Lock, ExtensionAllowList.Load(workspace.ProjectRoot));
             if (refusals.Count > 0) return Refused(format, refusals, ExitCodes.ValidationError);
 
-            using var http = RegistryHttp.CreateClient();
             var extensionSettings = new ExtensionSettings { Root = workspace.Root, EnvironmentShort = settings.EnvironmentShort, SelectedEnvironmentName = settings.SelectedEnvironmentName };
-            var (packages, _) = await ExtensionCommandSupport.OpenPackages(extensionSettings, workspace.Root, http, () => OpenRegistryEnvironment(extensionSettings, passphrase), cancellationToken);
+            _ = OpenValidatedEnvironment(extensionSettings, ProjectEnvironments.Discover(modelFolder), passphrase);
+
+            using var http = RegistryHttp.CreateClient();
+            var (packages, _) = await ExtensionCommandSupport.OpenPackages(
+                extensionSettings,
+                workspace.Root,
+                http,
+                () => OpenValidatedEnvironment(extensionSettings, EnvironmentCommandSupport.Project(), passphrase),
+                cancellationToken);
             var service = new ExtensionService(packages, ExtensionCache.Default);
             var report = await service.Restore(workspace, true, cancellationToken);
             if (!report.Succeeded)
@@ -130,9 +137,8 @@ public static class RunExtensions
         }
     }
 
-    static ProjectEnvironment? OpenRegistryEnvironment(ExtensionSettings settings, IPassphraseSource passphrase)
+    static ProjectEnvironment? OpenValidatedEnvironment(ExtensionSettings settings, ProjectEnvironments project, IPassphraseSource passphrase)
     {
-        var project = EnvironmentCommandSupport.Project();
         var name = settings.ResolveEnvironment(project).Name;
         if (!project.Exists(name)) return null;
         var environment = ProjectEnvironment.Open(project, name, passphrase);

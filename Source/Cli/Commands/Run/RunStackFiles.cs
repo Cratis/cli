@@ -23,8 +23,16 @@ public static partial class RunStackFiles
     public static DirectoryInfo CreateRunDirectory()
     {
         var directory = Directory.CreateTempSubdirectory("cratis-run-");
-        Restrict(directory.FullName, DirectoryMode);
-        return directory;
+        try
+        {
+            Restrict(directory.FullName, DirectoryMode);
+            return directory;
+        }
+        catch
+        {
+            Delete(directory.FullName);
+            throw;
+        }
     }
 
     /// <summary>
@@ -99,7 +107,6 @@ public static partial class RunStackFiles
         var cratis = Destination(projectRoot, ".cratis");
         var local = Destination(projectRoot, ".cratis/local");
         var mail = Destination(projectRoot, ".cratis/local/mail");
-        if (Attributes(projectRoot) is not { } root || !IsPlainDirectory(root)) throw MailPathRejected();
         EnsureMailDirectories([cratis, local, mail], create: true);
         EnsureMailDirectories([cratis, local, mail], create: false);
         if (Attributes(Path.Combine(projectRoot, ".gitignore")) is { } ignore && ignore.HasFlag(FileAttributes.ReparsePoint)) throw MailPathRejected();

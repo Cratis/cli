@@ -62,6 +62,7 @@ public class RunCommand : AsyncCommand<RunSettings>
     static readonly TimeSpan _stopTimeout = TimeSpan.FromSeconds(30);
 
     readonly IPassphraseSource _passphrase;
+    readonly Func<DirectoryInfo> _createRunDirectory;
     readonly Func<StageExtensions, string, CancellationToken, Task<StageExtensionFiles>> _writeExtensions;
 
     /// <summary>Initializes a new instance of the <see cref="RunCommand"/> class.</summary>
@@ -70,10 +71,11 @@ public class RunCommand : AsyncCommand<RunSettings>
     {
     }
 
-    internal RunCommand(IPassphraseSource passphrase, Func<StageExtensions, string, CancellationToken, Task<StageExtensionFiles>> writeExtensions)
+    internal RunCommand(IPassphraseSource passphrase, Func<StageExtensions, string, CancellationToken, Task<StageExtensionFiles>> writeExtensions, Func<DirectoryInfo>? createRunDirectory = null)
     {
         _passphrase = passphrase;
         _writeExtensions = writeExtensions;
+        _createRunDirectory = createRunDirectory ?? RunStackFiles.CreateRunDirectory;
     }
 
     /// <inheritdoc/>
@@ -93,12 +95,8 @@ public class RunCommand : AsyncCommand<RunSettings>
         var (approved, packages, packageExitCode) = await ResolvePackages(settings, format, cancellationToken);
         if (packageExitCode != ExitCodes.Success) return packageExitCode;
 
-        var modelFolder = ModelFolder(target);
-        var environmentExitCode = await ValidateMailNames(settings, modelFolder, format);
-        if (environmentExitCode != ExitCodes.Success) return environmentExitCode;
-
         // Refuse an extension the lock does not pin or the allow-list does not cover before compiling the model.
-        var admitted = await RunExtensions.Admit(settings, modelFolder, target is DirectoryInfo, format, _passphrase, cancellationToken);
+        var admitted = await RunExtensions.Admit(settings, ModelFolder(target), target is DirectoryInfo, format, _passphrase, cancellationToken);
         if (admitted.ExitCode != ExitCodes.Success) return admitted.ExitCode;
 
         // The profile is resolved before Docker starts: a package neither shipped nor approved would otherwise start a
@@ -257,9 +255,14 @@ public class RunCommand : AsyncCommand<RunSettings>
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            OutputFormatter.WriteError(launch.Format, exception.Message, "Nothing was started - fix the model's file references", ExitCodes.ValidationErrorCode);
-            return new(null, null, ExitCodes.ValidationError);
+            return RunFilesRefusal(launch.Format, exception);
         }
+    }
+
+    static StackPreparation RunFilesRefusal(string format, Exception exception)
+    {
+        OutputFormatter.WriteError(format, exception.Message, "Nothing was started - fix the model's file references", ExitCodes.ValidationErrorCode);
+        return new(null, null, ExitCodes.ValidationError);
     }
 
     static async Task<int> RunWithSeeds(RunLaunch launch, string? seedPlay, CancellationToken cancellationToken)
@@ -547,14 +550,6 @@ public class RunCommand : AsyncCommand<RunSettings>
 
     static int ExitCodeFor(StageSession session) => session.ExitCode == 0 ? ExitCodes.Success : ExitCodes.ServerError;
 
-    Task<int> ValidateMailNames(RunSettings settings, string modelFolder, string format) => EnvironmentCommandSupport.Run(format, () =>
-    {
-        var project = ProjectEnvironments.Discover(modelFolder);
-        var name = project.Resolve(settings.SelectedEnvironmentName ?? settings.EnvironmentShort).Name;
-        if (project.Exists(name)) RunEnvironment.ValidateMailNames(ProjectEnvironment.Open(project, name, _passphrase));
-        return Task.FromResult(ExitCodes.Success);
-    });
-
     async Task<StackPreparation> PrepareStack(RunLaunch launch, ApplicationSyntax? application, RunExtensionAdmitted admitted, CancellationToken cancellationToken)
     {
         var target = launch.Target;
@@ -571,10 +566,11 @@ public class RunCommand : AsyncCommand<RunSettings>
             return new(null, null, ExitCodes.ValidationError);
         }
 
-        var directory = RunStackFiles.CreateRunDirectory();
+        DirectoryInfo? directory = null;
         var handedOff = false;
         try
         {
+            directory = _createRunDirectory();
             var stack = application!.Authentication is null
                 ? new StackPreparation(null, directory, ExitCodes.Success)
                 : await PrepareRunFiles(launch, application, environment, directory, cancellationToken);
@@ -586,9 +582,13 @@ public class RunCommand : AsyncCommand<RunSettings>
             handedOff = stack.ExitCode == ExitCodes.Success;
             return stack;
         }
+        catch (Exception exception) when (directory is null && exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return RunFilesRefusal(format, exception);
+        }
         finally
         {
-            if (!handedOff) RunStackFiles.Delete(directory.FullName);
+            if (!handedOff && directory is not null) RunStackFiles.Delete(directory.FullName);
         }
     }
 
