@@ -77,15 +77,17 @@ cratis build run --level code --docker
 `--docker` runs the same `cratis build run` inside the packaged builder image instead of on your machine. Nothing but Docker and the CLI is needed on the host.
 
 - The project is mounted at `/workspace`.
-- The builder's connection travels in the environment: `CRATIS_STUDIO_URL`, `CRATIS_STUDIO_ORGANIZATION`, `CRATIS_BUILDER_ID` and `CRATIS_BUILDER_TOKEN`. Docker takes the token from the CLI's own environment, so it is never on a command line or in `docker ps`.
+- The Studio URL, organization, and builder ID travel in the environment. The CLI sets `CRATIS_BUILDER_HANDOFF=stdin-v1`, writes the builder token as one UTF-8 line to the container's standard input, then closes the stream. `--docker` does not forward input from your terminal. The token is not passed as an environment variable or command-line argument.
 - Agent sign-ins that are set on your machine (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GITHUB_TOKEN`, `GH_TOKEN`) are passed on. Your `~/.gitconfig` is mounted read-only. When `GITHUB_TOKEN` or `GH_TOKEN` is set, an HTTPS push to GitHub from the container signs in with it: Git asks the container's own environment for the token when it pushes, so it is never written to a file. SSH keys and credential managers are not passed in, so use an HTTPS remote, or `--no-push` and push from your machine.
 - The image follows the target: [`cratis/builder`](https://hub.docker.com/r/cratis/builder) for `cratis`, and [`cratis/studio-axon-builder`](https://hub.docker.com/r/cratis/studio-axon-builder) for `axon` (the [Axon builder](https://docs.cratis.studio/developers/builders/local/axon/)). `--image` picks another one, such as `cratis/studio-eventmodelers-builder`.
 
-A builder host running this CLI removes `CRATIS_BUILDER_TOKEN` and `CRATIS_STUDIO_MCP_SECRET` from workload environments, including agents, generators, verification commands, Git and MCP subprocesses. Scripts must not depend on those variables. With `--docker`, the Docker launcher still forwards the selected builder token by name for compatibility. Older images do not filter their own workloads; use an image containing the updated CLI for that protection.
+The image must have the Docker image label `io.cratis.builder.handoff=stdin-v1` on the selected platform. The CLI honors `DOCKER_DEFAULT_PLATFORM` and requires Docker API 1.49 or newer and an image store that reports platform manifest digests for images and containers. It sends the token only if the stopped container uses the exact manifest whose label was checked. Run `cratis update` for an older cached packaged image. If you use a pinned image, pull and select a newer tag that has the label.
+
+A builder host running this CLI removes `CRATIS_BUILDER_TOKEN` and `CRATIS_STUDIO_MCP_SECRET` from workload environments, including agents, generators, verification commands, Git and MCP subprocesses. Scripts must not depend on those variables.
 
 Custom launchers can instead set `CRATIS_BUILDER_HANDOFF=stdin-v1`, supply the URL, organization and builder ID as above, and pipe one UTF-8 token line into the inner `cratis build run`. Omit `CRATIS_BUILDER_TOKEN` in this mode. Missing input or an unknown marker fails the launch, without falling back to stored credentials. Without the marker, the host does not read stdin for credentials. The marker selects the protocol; it does not prove an image supports it.
 
-Inside a container there is no operating system credential store, so a container reads the connection from the environment. Outside Docker the same four variables work too, for a build server that has no CLI configuration:
+Standalone builder containers in pipelines still read all four connection variables from the environment when `CRATIS_BUILDER_HANDOFF` is unset. The same variables work outside Docker for a build server with no CLI configuration:
 
 ```bash
 export CRATIS_STUDIO_URL=https://studio.example.com CRATIS_STUDIO_ORGANIZATION=acme
@@ -107,11 +109,11 @@ The builder images are released with Studio, so their versions follow Studio's, 
 
 - [`cratis update`](../getting-started/update.md) pulls the newest version of every builder image already on your machine.
 
-The check is cached and only looks at images you have pulled, and `CRATIS_NO_UPDATE_CHECK` switches it off. An image with a tag, such as `--image cratis/builder:1.4.0`, runs exactly as given.
+The check is cached and only looks at images you have pulled, and `CRATIS_NO_UPDATE_CHECK` switches it off. With a tag, such as `--image cratis/builder:1.4.0`, the CLI uses that version, pulling it if it is not already present. Tagged images must pass the same label check.
 
 ### Use your own image
 
-Build an image on top of the packaged builder, give it a tag and pass it with `--image`. A tag tells the CLI to run the image as it is rather than look it up on Docker Hub:
+Build on a recent `cratis/builder` image that has the handoff label, give your image a tag, and pass it with `--image`. If you supply the label yourself, set it only if your image runs Cratis CLI 3.155.2 or newer and passes standard input through to `cratis build run`:
 
 ```bash
 cratis build run --level code --docker --image my-builder:1.0.0
