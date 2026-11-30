@@ -9,8 +9,6 @@ namespace Cratis.Templating.FileSystem;
 /// </summary>
 public static class OutputRoot
 {
-    static readonly StringComparison _comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-
     /// <summary>
     /// Resolves a template-supplied path against the output root when it stays inside it.
     /// </summary>
@@ -53,8 +51,9 @@ public static class OutputRoot
     {
         var trimmedRoot = Path.TrimEndingDirectorySeparator(root);
         var trimmedPath = Path.TrimEndingDirectorySeparator(path);
-        if (trimmedPath.Equals(trimmedRoot, _comparison)) return true;
-        return trimmedPath.StartsWith(Path.EndsInDirectorySeparator(trimmedRoot) ? trimmedRoot : trimmedRoot + Path.DirectorySeparatorChar, _comparison);
+        if (trimmedPath.Equals(trimmedRoot, StringComparison.Ordinal)) return true;
+        var childPrefix = Path.EndsInDirectorySeparator(trimmedRoot) ? trimmedRoot : trimmedRoot + Path.DirectorySeparatorChar;
+        return trimmedPath.StartsWith(childPrefix, StringComparison.Ordinal);
     }
 
     static string RealPath(string fullPath)

@@ -17,7 +17,7 @@ namespace Cratis.Templating;
 /// The inputs to a template instantiation.
 /// </summary>
 /// <param name="Name">The name for the instantiation; null uses the manifest default or output directory name.</param>
-/// <param name="OutputPath">The output directory; null uses the current directory.</param>
+/// <param name="OutputPath">The output directory; null uses the current directory or a named child.</param>
 /// <param name="ParameterValues">User-provided parameter values keyed by symbol name.</param>
 /// <param name="Baseline">The baseline name, when selected.</param>
 /// <param name="DryRun">Whether to only report what would be created.</param>
@@ -54,6 +54,8 @@ public record InstantiationResult(
 /// </summary>
 public class TemplateInstantiator
 {
+    static readonly char[] _invalidDirectoryNameCharacters = [.. Path.GetInvalidFileNameChars(), '/', '\\', ':'];
+
     readonly ValueFormRegistry _forms;
     readonly TemplateRenderer _renderer;
 
@@ -117,10 +119,28 @@ public class TemplateInstantiator
 
     static string ResolveOutputRoot(TemplateConfig manifest, InstantiationInputs inputs, string name)
     {
-        return inputs.OutputPath ?? (manifest.PreferNameDirectory
-            ? Path.Combine(Environment.CurrentDirectory, name)
-            : Environment.CurrentDirectory);
+        if (inputs.OutputPath is not null)
+        {
+            return inputs.OutputPath;
+        }
+
+        var invocationRoot = Environment.CurrentDirectory;
+        if (!manifest.PreferNameDirectory)
+        {
+            return invocationRoot;
+        }
+
+        if (!IsSinglePathComponent(name))
+        {
+            throw new InvalidTemplateManifest("The inferred output directory name must be a single path component.");
+        }
+
+        return OutputRoot.Resolve(invocationRoot, name);
     }
+
+    static bool IsSinglePathComponent(string name) =>
+        name.Length > 0 && name.IndexOfAny(_invalidDirectoryNameCharacters) < 0
+        && !name.Equals(".", StringComparison.Ordinal) && !name.Equals("..", StringComparison.Ordinal);
 
     static Dictionary<string, string> ApplyBaseline(TemplateConfig manifest, InstantiationInputs inputs)
     {
