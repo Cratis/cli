@@ -4,6 +4,7 @@
 using System.Net;
 using System.Text.Json;
 using Cratis.Cli.Commands.Direct;
+using Cratis.Cli.for_DirectCredentials.given;
 
 namespace Cratis.Cli.for_DirectTokenProvider;
 
@@ -19,7 +20,7 @@ public class when_refresh_persistence_is_canceled : Specification
         using var caller = new CancellationTokenSource();
         var target = DirectTarget.Create("https://direct.example", "team");
         var store = Substitute.For<IDirectSecretStore>();
-        var old = JsonSerializer.Serialize(new DirectTokens("old-access", "old-refresh", DateTimeOffset.UtcNow.AddMinutes(-1), "direct:read", "https://identity.example/"));
+        var old = JsonSerializer.Serialize(a_fake_authorization_server.Grant("old-access", "old-refresh", DateTimeOffset.UtcNow.AddMinutes(-1)));
         store.Read(target.Key, Arg.Any<CancellationToken>()).Returns(old);
         var released = false;
         var lease = new Lease(() => released = true);

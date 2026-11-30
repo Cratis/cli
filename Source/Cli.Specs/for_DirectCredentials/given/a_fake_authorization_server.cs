@@ -10,6 +10,10 @@ namespace Cratis.Cli.for_DirectCredentials.given;
 /// <summary>An in-memory authorization server and credential store; no network is used.</summary>
 internal sealed class a_fake_authorization_server : IDisposable
 {
+    public const string Issuer = "https://identity.example/";
+
+    static readonly DirectEndpointOrigins _sameOrigin = new("https://identity.example:443", "https://identity.example:443");
+
     readonly HttpClient _http;
 
     public a_fake_authorization_server() => _http = new HttpClient(new Handler(this));
@@ -19,16 +23,23 @@ internal sealed class a_fake_authorization_server : IDisposable
     public Dictionary<string, string> Stored { get; } = [];
     public HttpStatusCode RefusalStatus { get; set; } = HttpStatusCode.InternalServerError;
     public List<Uri> Requests { get; } = [];
+    public List<(Uri Endpoint, string Form)> TokenOperations { get; } = [];
     public Exception? ReadFailure { get; set; }
     public Exception? WriteFailure { get; set; }
     public Exception? DeleteFailure { get; set; }
     public Action<string>? BeforeRevocation { get; set; }
     public string? DiscoveryResponse { get; set; }
 
-    public void Store(DirectTarget target, string refreshToken, string? issuer = "https://identity.example/", DateTimeOffset? expiresAt = null) =>
-        Stored[target.Key] = JsonSerializer.Serialize(new DirectTokens("access", refreshToken, expiresAt ?? DateTimeOffset.UtcNow.AddHours(1), "direct:read", issuer));
+    public static DirectTokens Grant(string access, string refresh, DateTimeOffset? expiresAt = null) =>
+        new(access, refresh, expiresAt ?? DateTimeOffset.UtcNow.AddHours(1), "direct:read", Issuer, EndpointOrigins: _sameOrigin);
 
-    public DirectTokenProvider Provider(string issuer = "https://identity.example/", IDirectSecretStore? store = null) => new(store ?? new FakeStore(this), new Lock(), new DirectDiscovery(_http), _http, new Uri(issuer));
+    public void Store(DirectTarget target, string refreshToken, string? issuer = Issuer, DateTimeOffset? expiresAt = null) =>
+        Stored[target.Key] = JsonSerializer.Serialize(Grant("access", refreshToken, expiresAt) with { Issuer = issuer });
+
+    public DirectDiscovery Discovery(DirectConfiguration? config = null) => new(_http, config?.IssuerEndpoints);
+
+    public DirectTokenProvider Provider(string issuer = Issuer, IDirectSecretStore? store = null, DirectConfiguration? config = null) =>
+        new(store ?? new FakeStore(this), new Lock(), Discovery(config), _http, new Uri(issuer));
 
     public void Dispose() => _http.Dispose();
 
@@ -37,9 +48,18 @@ internal sealed class a_fake_authorization_server : IDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             server.Requests.Add(request.RequestUri);
-            if (request.RequestUri.AbsolutePath == "/revoke")
+            if (request.Method == HttpMethod.Post)
             {
                 var form = await request.Content.ReadAsStringAsync(cancellationToken);
+                server.TokenOperations.Add((request.RequestUri, form));
+                if (request.RequestUri.AbsolutePath.EndsWith("/token", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600,"token_type":"Bearer"}""")
+                    };
+                }
+
                 var token = form.Split('&').Select(pair => pair.Split('=')).First(pair => pair[0] == "token")[1];
                 server.BeforeRevocation?.Invoke(token);
                 if (server.RefusedTokens.Contains(token))

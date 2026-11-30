@@ -16,7 +16,7 @@ public class and_publication_in_a_new_store_fails : Specification
 
     void Establish() => _server.Store(_target, "previous-refresh");
 
-    async Task Because() => _error = await Catch.Exception(() => _server.Provider(store: _newStore).Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), _server.Provider(), CancellationToken.None, () => throw new IOException("config cannot be replaced")));
+    async Task Because() => _error = await Catch.Exception(() => _server.Provider(store: _newStore).Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), _server.Provider(), CancellationToken.None, () => throw new IOException("config cannot be replaced")));
 
     [Fact] void should_report_the_failure() => _error.ShouldBeOfExactType<IOException>();
     [Fact] void should_remove_the_new_store_entry() => _newStore.Received(1).Delete(_target.Key, CancellationToken.None);
