@@ -76,7 +76,7 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
         }
 
         return ChronicleDestination.HasLoginBinding(context)
-            ? "The stored login cannot be used for the selected connection. Select the original TLS endpoint and trust settings, or run 'cratis chronicle login' against the intended TLS endpoint."
+            ? "The stored login cannot be used for the selected connection. Select the original TLS endpoint and trust settings, or run 'cratis chronicle login <USERNAME>' against the intended TLS endpoint."
             : ChronicleSettings.LoginRefreshHint;
     }
 

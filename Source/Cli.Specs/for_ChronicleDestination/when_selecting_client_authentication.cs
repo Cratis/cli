@@ -28,7 +28,7 @@ public class when_selecting_client_authentication : given.a_temp_config_director
     [InlineData("chronicle://other:35000", false)]
     [InlineData("chronicle://other:35000", true)]
     [InlineData("chronicle://other:35000/?apiKey=", false)]
-    [InlineData("chronicle://production:35001", false)]
+    [InlineData("chronicle://production:35001/?skipTlsValidation=false&caCertificatePath=context.pem", false)]
     [InlineData("chronicle://production:35000/?disableTls=true", false)]
     [InlineData("chronicle+srv://production:35000", false)]
     [InlineData("chronicle://production:35000,other:35000", false)]

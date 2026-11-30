@@ -92,6 +92,8 @@ Note: the stored login for alice belongs to production:35000; this command conne
 
 The notice does not require `--debug` and leaves JSON on stdout unchanged. Run `cratis chronicle auth status` to compare the bound and selected servers, then log in to the selected server if needed. The workbench keeps its own panel messaging instead of writing this notice over the terminal UI.
 
+Use absolute paths for `caCertificatePath` and `certificatePath`. Relative paths bind the saved login to the working directory where you logged in.
+
 Saved logins from older CLI versions lack the required TLS trust binding and are not used for authentication. Run `cratis chronicle login` again to save a login for the selected TLS endpoint and trust settings.
 
 `~/.cratis/config.json` contains user login tokens. Client-credential access tokens are cached separately under `~/.cratis/tokens` in versioned, hashed filenames. Each entry records its HTTPS OAuth token endpoint and client ID, plus a required scope hash covering the context, client ID, token endpoint, selected Chronicle origin (scheme, host and effective port), and TLS trust settings. Neither filenames nor scope keys include passwords or tokens. These hashes bind cache reuse to a destination; they do not encrypt the token or protect against a local attacker rewriting the entry.

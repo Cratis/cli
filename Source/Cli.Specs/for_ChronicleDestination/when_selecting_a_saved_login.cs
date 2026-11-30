@@ -19,6 +19,7 @@ public class when_selecting_a_saved_login : an_auth_status
     [InlineData(2, StrictServer + "&disableTls=true", true, false)]
     [InlineData(2, StrictServer + "&Host=other", true, false)]
     [InlineData(2, StrictServer + "&Port=35001", true, false)]
+    [InlineData(2, "chronicle://production:35001/?skipTlsValidation=false&caCertificatePath=context.pem", true, false)]
     [InlineData(2, StrictServer + "&Scheme=chronicle%2Bsrv", true, false)]
     [InlineData(2, StrictServer + "&auth=none", true, false)]
     [InlineData(2, StrictServer + "&certificatePath=other.pfx", true, false)]
