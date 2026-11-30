@@ -35,6 +35,7 @@ public class when_admitting_releases
         project.Lock("2", original);
         var before = project.LockText;
         if (failure != ExtensionFailureKind.Unresolvable) project.Registry.With(offered);
+        if (operation == "update" && failure is null) project.Registry.With(original);
         var destination = Path.Combine(project.Root, "copies");
         var service = project.Service();
         var report = operation switch

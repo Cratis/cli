@@ -83,7 +83,10 @@ public static class ExtensionCommandSupport
         var npm = environment.Value is { } configured && configured.GetEntry("extensions.npm.registry") is not null ? await configured.GetValueAsync("extensions.npm.registry", cancellationToken) : null;
         var origin = new RoutingExtensionRegistry(new OciExtensionRegistry(registry), new NpmExtensionRegistry(registry, npm ?? NpmExtensionRegistry.DefaultRegistry));
         var projectRoot = ExtensionWorkspace.ProjectRootOf(root);
-        var trust = new ExtensionTrust(ExtensionAllowList.Load(projectRoot), projectRoot, new ConsolePublisherPrompt());
+        var prompt = settings is UpdateExtensionSettings && IsJson(settings.ResolveOutputFormat())
+            ? new ConsolePublisherPrompt(Console.Error)
+            : new ConsolePublisherPrompt();
+        var trust = new ExtensionTrust(ExtensionAllowList.Load(projectRoot), projectRoot, prompt);
         return (new ExtensionPackages(origin, OpenSource(settings.Source, registry), new VendoredExtensionStore(Path.Combine(root, ExtensionContractResolver.VendorFolder)), trust), registry);
     }
 
@@ -117,10 +120,17 @@ public static class ExtensionCommandSupport
     /// Writes one outcome line.
     /// </summary>
     /// <param name="outcome">The outcome.</param>
-    public static void WriteOutcome(ExtensionOutcome outcome)
+    public static void WriteOutcome(ExtensionOutcome outcome) => WriteOutcome(Console.Out, outcome);
+
+    internal static bool IsJson(string format) =>
+        string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) ||
+        string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal) ||
+        string.Equals(format, OutputFormats.JsonQuiet, StringComparison.Ordinal);
+
+    internal static void WriteOutcome(TextWriter output, ExtensionOutcome outcome)
     {
         var detail = outcome.Failure is null ? $"{outcome.Version} {outcome.Digest}".Trim() : $"{outcome.Failure}: {outcome.Message}";
-        Console.WriteLine($"{outcome.Status,-10} {outcome.Reference} {detail}".TrimEnd());
+        output.WriteLine($"{outcome.Status,-10} {outcome.Reference} {detail}".TrimEnd());
     }
 
     static OciExtensionRegistry Mirror(string value, RegistryHttp http)

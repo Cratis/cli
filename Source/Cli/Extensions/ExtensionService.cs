@@ -66,49 +66,8 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
     /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
     /// <returns>The report.</returns>
     /// <exception cref="ExtensionFailure">Thrown when the system does not name an extension.</exception>
-    public async Task<ExtensionReport> Update(ExtensionWorkspace workspace, string? system, bool dryRun, bool allowIncompatible, CancellationToken cancellationToken)
-    {
-        var current = workspace.Lock;
-        var outcomes = new List<ExtensionOutcome>();
-        var changes = new List<ExtensionChange>();
-        var targets = workspace.References.Where(item => system is null || item.System == system).DistinctBy(item => item.Reference).ToArray();
-        if (system is not null && targets.Length == 0) throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, system, $"System '{system}' does not name an extension.");
-        foreach (var reference in targets)
-        {
-            var old = workspace.Lock.Find(reference.Reference);
-            try
-            {
-                ValidateReference(workspace, reference);
-                ValidatePreviousPin(old);
-                var package = await packages.Resolve(reference, old?.Publisher, cancellationToken);
-                var entry = ExtensionPackages.EntryFor(reference, package);
-                if (old is not null && old.Digest == entry.Digest)
-                {
-                    outcomes.Add(Outcome(entry, "unchanged"));
-                    continue;
-                }
-
-                var change = ExtensionChanges.Describe(workspace, cache, old, entry, package);
-                changes.Add(change);
-                if (change.IncompatibleUses.Count > 0 && !allowIncompatible)
-                {
-                    outcomes.Add(Outcome(entry, "failed") with { Failure = ExtensionFailureKind.Incompatible, Message = $"'{reference.Reference}' {entry.Version} no longer offers what the model uses ({change.IncompatibleUses.Count} use(s)); the lock was not changed for it." });
-                    continue;
-                }
-
-                if (dryRun) cache.Store(package.Digest, package.Contract);
-                else await Store(package, cancellationToken);
-                current = current.With(entry);
-                outcomes.Add(Outcome(entry, dryRun ? "would-update" : "updated"));
-            }
-            catch (ExtensionFailure failure)
-            {
-                outcomes.Add(Failed(failure));
-            }
-        }
-
-        return new(outcomes, changes, !dryRun && workspace.Save(current));
-    }
+    public Task<ExtensionReport> Update(ExtensionWorkspace workspace, string? system, bool dryRun, bool allowIncompatible, CancellationToken cancellationToken) =>
+        Update(workspace, system, dryRun, allowIncompatible, _ => { }, cancellationToken);
 
     /// <summary>
     /// Copies every locked artifact to a destination.
@@ -181,20 +140,103 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
         references.Any(other => other.Reference == reference.Reference && other.Range != reference.Range)
             ? new(ExtensionFailureKind.Mismatched, reference.Reference, $"'{reference.Reference}' is requested with conflicting version ranges.") : null;
 
+    internal async Task<ExtensionReport> Update(ExtensionWorkspace workspace, string? system, bool dryRun, bool allowIncompatible, Action<ExtensionReport> preview, CancellationToken cancellationToken)
+    {
+        var proposal = await ProposeUpdate(workspace, system, allowIncompatible, cancellationToken);
+        preview(proposal.Report);
+        if (dryRun) return proposal.Report;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        workspace.EnsureLockUnchanged();
+        foreach (var package in proposal.Packages) await Store(package, cancellationToken);
+        packages.AcceptApprovals(proposal.Admission);
+        var changed = workspace.Save(proposal.Lock);
+        var outcomes = proposal.Report.Outcomes.Select(outcome => outcome.Status == "would-update" ? outcome with { Status = "updated" } : outcome).ToArray();
+        return proposal.Report with { Outcomes = outcomes, LockChanged = changed };
+    }
+
     static void ValidateReference(ExtensionWorkspace workspace, ExtensionReference reference)
     {
         ExtensionAddresses.RequireReference(reference.Reference);
         if (RangeConflict(reference, workspace.References) is { } conflict) throw conflict;
     }
 
-    static void ValidatePreviousPin(ExtensionLockEntry? entry)
-    {
-        if (entry is not null) ExtensionPackages.ValidatePin(entry);
-    }
-
     static ExtensionOutcome Outcome(ExtensionLockEntry entry, string status) => new(entry.Reference, status, entry.Version, entry.Digest, entry.Publisher);
 
     static ExtensionOutcome Failed(ExtensionFailure failure) => new(failure.Reference, "failed", Failure: failure.Kind, Message: failure.Message);
+
+    static ExtensionReference[] UpdateTargets(ExtensionWorkspace workspace, string? system)
+    {
+        var targets = workspace.References.Where(item => system is null || item.System == system).DistinctBy(item => item.Reference).ToArray();
+        if (system is not null && targets.Length == 0) throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, system, $"System '{system}' does not name an extension.");
+        return targets;
+    }
+
+    async Task<UpdateProposal> ProposeUpdate(ExtensionWorkspace workspace, string? system, bool allowIncompatible, CancellationToken cancellationToken)
+    {
+        var current = workspace.Lock;
+        var admission = packages.Preview();
+        var updates = new List<RegistryPackage>();
+        var outcomes = new List<ExtensionOutcome>();
+        var changes = new List<ExtensionChange>();
+        foreach (var reference in UpdateTargets(workspace, system))
+        {
+            try
+            {
+                var trial = admission.Preview();
+                var (package, entry, change) = await CompareUpdate(workspace, reference, trial, cancellationToken);
+                if (change is null)
+                {
+                    admission.AcceptApprovals(trial);
+                    outcomes.Add(Outcome(entry, "unchanged"));
+                    continue;
+                }
+
+                changes.Add(change);
+                if (change.IncompatibleUses.Count > 0 && !allowIncompatible)
+                {
+                    outcomes.Add(Outcome(entry, "failed") with { Failure = ExtensionFailureKind.Incompatible, Message = $"'{reference.Reference}' {entry.Version} no longer offers what the model uses ({change.IncompatibleUses.Count} use(s)); the lock was not changed for it." });
+                    continue;
+                }
+
+                current = current.With(entry);
+                updates.Add(package);
+                admission.AcceptApprovals(trial);
+                outcomes.Add(Outcome(entry, "would-update"));
+            }
+            catch (ExtensionFailure failure)
+            {
+                outcomes.Add(Failed(failure));
+            }
+        }
+
+        return new(current, admission, updates, new(outcomes, changes, false));
+    }
+
+    async Task<(RegistryPackage Package, ExtensionLockEntry Entry, ExtensionChange? Change)> CompareUpdate(
+        ExtensionWorkspace workspace, ExtensionReference reference, ExtensionPackages trial, CancellationToken cancellationToken)
+    {
+        ValidateReference(workspace, reference);
+        var old = workspace.Lock.Find(reference.Reference);
+        if (old is not null) ExtensionPackages.ValidatePin(old);
+        var package = await trial.Resolve(reference, old?.Publisher, cancellationToken);
+        var entry = ExtensionPackages.EntryFor(reference, package);
+        var resolution = ExtensionChanges.ResolveCandidate(reference, entry, package.Contract);
+        if (old == entry) return (package, entry, null);
+
+        // A range-only change compares the admitted release with itself.
+        ExtensionChanges.Baseline? previous = null;
+        if (old is not null)
+        {
+            var bytes = old with { Range = entry.Range } == entry ? package.Contract : await ReadPrevious(trial, old, cancellationToken);
+            previous = new(old.Version, ExtensionChanges.ParsePinned(old, bytes));
+        }
+
+        return (package, entry, ExtensionChanges.Describe(workspace.Application, previous, entry, resolution));
+    }
+
+    async Task<byte[]> ReadPrevious(ExtensionPackages admission, ExtensionLockEntry old, CancellationToken cancellationToken) =>
+        cache.TryRead(old.Digest) ?? (await admission.Fetch(old, Evidence(old.Digest, old.Resolved, old.Version), cancellationToken)).Contract;
 
     async Task<bool> Fill(ExtensionLockEntry entry, CancellationToken cancellationToken)
     {
@@ -222,4 +264,6 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
         var release = ExtensionHashes.Of(System.Text.Encoding.UTF8.GetBytes($"{resolved}\n{version}"))[7..];
         return new(Path.Combine(Path.GetDirectoryName(cache.PathOf(digest))!, "evidence", release));
     }
+
+    sealed record UpdateProposal(ExtensionLock Lock, ExtensionPackages Admission, IReadOnlyList<RegistryPackage> Packages, ExtensionReport Report);
 }

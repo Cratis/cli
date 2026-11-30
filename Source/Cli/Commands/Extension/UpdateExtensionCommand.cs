@@ -51,19 +51,30 @@ public class UpdateExtensionCommand : AsyncCommand<UpdateExtensionSettings>
 {
     /// <inheritdoc/>
     public override Task<int> ExecuteAsync(CommandContext context, UpdateExtensionSettings settings, CancellationToken cancellationToken) =>
-        ExtensionCommandSupport.Run(settings, (runtime, token) => runtime.Service.Update(runtime.Workspace, settings.System, settings.DryRun, settings.AllowIncompatible, token), Render, cancellationToken);
+        ExtensionCommandSupport.Run(
+            settings,
+            (runtime, token) => runtime.Service.Update(runtime.Workspace, settings.System, settings.DryRun, settings.AllowIncompatible, report => RenderPreview(settings.ResolveOutputFormat(), report), token),
+            RenderCompletion,
+            cancellationToken);
 
-    static void Render(ExtensionReport report)
+    static void RenderPreview(string format, ExtensionReport report)
     {
-        foreach (var outcome in report.Outcomes) ExtensionCommandSupport.WriteOutcome(outcome);
+        if (format == OutputFormats.Quiet) return;
+        var output = ExtensionCommandSupport.IsJson(format) ? Console.Error : Console.Out;
+        foreach (var outcome in report.Outcomes) ExtensionCommandSupport.WriteOutcome(output, outcome);
         foreach (var change in report.Changes)
         {
-            Console.WriteLine($"{change.Reference}: {change.From ?? "(not locked)"} -> {change.To}");
-            foreach (var added in change.Added) Console.WriteLine($"  + {added}");
-            foreach (var removed in change.Removed) Console.WriteLine($"  - {removed}");
-            foreach (var use in change.IncompatibleUses) Console.WriteLine($"  ! {use}");
+            output.WriteLine($"{change.Reference}: {change.From ?? "(not locked)"} -> {change.To}");
+            foreach (var added in change.Added) output.WriteLine($"  + {added}");
+            foreach (var removed in change.Removed) output.WriteLine($"  - {removed}");
+            foreach (var use in change.IncompatibleUses) output.WriteLine($"  ! {use}");
         }
 
+        output.Flush();
+    }
+
+    static void RenderCompletion(ExtensionReport report)
+    {
         if (report.LockChanged) Console.WriteLine($"Wrote {ExtensionLock.FileName}.");
     }
 }

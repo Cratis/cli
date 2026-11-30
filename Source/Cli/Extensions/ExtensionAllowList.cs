@@ -82,11 +82,13 @@ public class ExtensionAllowList(IEnumerable<AllowedPublisher> publishers)
     /// <param name="entry">The publisher to allow.</param>
     public void Add(string projectRoot, AllowedPublisher entry)
     {
-        Publishers = [.. Publishers.Where(existing => existing.Publisher != entry.Publisher), entry];
+        Remember(entry);
         var path = PathFor(projectRoot);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(new Document { Publishers = Publishers }, _options) + "\n");
     }
+
+    internal void Remember(AllowedPublisher entry) => Publishers = [.. Publishers.Where(existing => existing.Publisher != entry.Publisher), entry];
 
     sealed class Document
     {
