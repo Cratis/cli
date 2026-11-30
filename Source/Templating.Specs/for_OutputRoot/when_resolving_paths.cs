@@ -25,5 +25,7 @@ public class when_resolving_paths : Specification
     [Fact] void should_refuse_a_traversal_hidden_in_the_middle() => OutputRoot.TryResolve(_root, Path.Combine("src", "..", "..", "outside.json"), out _).ShouldBeFalse();
     [Fact] void should_refuse_an_absolute_path_outside() => OutputRoot.TryResolve(_root, Path.Combine(_parent, "outside.json"), out _).ShouldBeFalse();
     [Fact] void should_refuse_a_sibling_sharing_the_root_prefix() => OutputRoot.TryResolve(_root, Path.Combine(_parent, "app-other", "a.json"), out _).ShouldBeFalse();
+    [Fact] void should_not_contain_the_root_with_different_casing() => OutputRoot.Contains(_root, Path.Combine(_parent, "APP")).ShouldBeFalse();
+    [Fact] void should_refuse_a_sibling_differing_only_in_case() => OutputRoot.TryResolve(_root, Path.Combine("..", "APP", "x"), out _).ShouldBeFalse();
     [Fact] void should_throw_when_resolving_a_path_outside() => Catch.Exception(() => OutputRoot.Resolve(_root, Path.Combine("..", "x"))).ShouldBeOfExactType<InvalidTemplateManifest>();
 }
