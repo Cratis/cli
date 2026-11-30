@@ -26,6 +26,8 @@ public class when_the_login_has_expired : a_temp_config_directory
                     LoggedInUser = "admin",
                     AccessToken = "expired",
                     TokenExpiry = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O"),
+                    TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                    TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://localhost")!.TlsTrustBinding,
                     TokenServer = "production:35000"
                 }
             }

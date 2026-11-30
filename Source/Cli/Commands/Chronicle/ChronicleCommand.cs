@@ -356,7 +356,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
         var ctx = CliConfiguration.Load().GetCurrentContext();
         return !string.IsNullOrWhiteSpace(ctx.LoggedInUser) &&
                !string.IsNullOrWhiteSpace(ctx.AccessToken) &&
-               !ChronicleSettings.HasEmbeddedAuth(settings.ResolveServer()) &&
+               ChronicleSettings.LoginMatches(settings.ResolveServer(), ctx) &&
                resolvedConnectionString is not null &&
                string.Equals(new ChronicleConnectionString(resolvedConnectionString).ApiKey, ctx.AccessToken, StringComparison.Ordinal);
     }

@@ -50,7 +50,7 @@ public class and_a_legacy_login_has_no_token : given.a_temp_config_directory
     }
 
     [Fact] void should_warn_only_once() => _warning.ToString().Split("Warning:").Length.ShouldEqual(2);
-    [Fact] void should_fall_back_to_development_credentials() => _connection.ShouldContain(ChronicleConnectionString.DevelopmentClient);
+    [Fact] void should_connect_without_authentication() => new ChronicleConnectionString(_connection).AuthenticationMode.ShouldEqual(AuthenticationMode.None);
     [Fact] void should_warn_on_stderr_to_log_in_again() => _warning.ToString().ShouldContain("cratis chronicle login");
     [Fact] void should_not_include_warning_in_connection_string() => _connection.ShouldNotContain("Warning:");
 }

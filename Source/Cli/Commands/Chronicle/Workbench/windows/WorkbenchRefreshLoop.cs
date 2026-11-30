@@ -189,7 +189,7 @@ public class WorkbenchRefreshLoop(
 
         if (settings.LegacyLoginNeedsRefresh)
         {
-            SetPanelText("Legacy login has no saved token — run cratis chronicle login again");
+            SetPanelText(ChronicleSettings.LoginRefreshHint);
             return;
         }
 

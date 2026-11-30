@@ -12,7 +12,7 @@ public class and_the_token_belongs_to_an_equivalent_ipv6_address : given.a_temp_
     {
         Contexts = new Dictionary<string, CliContext>
         {
-            ["default"] = new() { LoggedInUser = "admin", AccessToken = "ipv6-token", TokenServer = "[2001:db8::1]:35000", TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O") }
+            ["default"] = new() { LoggedInUser = "admin", AccessToken = "ipv6-token", TokenBindingVersion = ChronicleDestination.TlsBindingVersion, TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://localhost")!.TlsTrustBinding, TokenServer = "[2001:db8::1]:35000", TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O") }
         }
     }.Save();
 
