@@ -46,11 +46,11 @@ public sealed partial class BuildRedaction(IEnumerable<string?> known)
     /// <returns>The text without credentials.</returns>
     public string Redact(string text)
     {
-        var redacted = _known.Aggregate(text, (current, secret) => current.Replace(secret, Mask, StringComparison.Ordinal));
+        var redacted = _known.Aggregate(RedactBridgeTokens(text), (current, secret) => current.Replace(secret, Mask, StringComparison.Ordinal));
         redacted = PrivateKey.Replace(redacted, Mask);
         redacted = Bearer.Replace(redacted, match => $"{match.Groups["prefix"].Value}{Mask}");
         redacted = UrlCredential.Replace(redacted, match => $"{match.Groups["prefix"].Value}{Mask}@");
-        return RedactBridgeTokens(TokenLike.Replace(redacted, Mask));
+        return TokenLike.Replace(redacted, Mask);
     }
 
     /// <summary>

@@ -25,12 +25,14 @@ public sealed class StudioAiBridge : IAsyncDisposable
     readonly Action<string> _log;
     readonly CancellationTokenSource _stop = new();
     readonly Task _serving;
+    readonly BridgeRequestBodies _bodies;
     volatile ActiveBuild? _active;
 
-    StudioAiBridge(StudioBuilderClient client, int port, Action<string> log)
+    StudioAiBridge(StudioBuilderClient client, int port, Action<string> log, BridgeRequestBodies bodies)
     {
         _client = client;
         _log = log;
+        _bodies = bodies;
         Url = $"http://127.0.0.1:{port}";
         _listener.Prefixes.Add($"{Url}/");
         _listener.Start();
@@ -46,7 +48,7 @@ public sealed class StudioAiBridge : IAsyncDisposable
     /// <param name="client">The connection to Studio.</param>
     /// <param name="log">Where the bridge writes what it is doing.</param>
     /// <returns>The bridge.</returns>
-    public static StudioAiBridge Start(StudioBuilderClient client, Action<string> log) => new(client, FreePort(), log);
+    public static StudioAiBridge Start(StudioBuilderClient client, Action<string> log) => Start(client, log, new());
 
     /// <summary>
     /// Binds the bridge to the slice being built, so the agent's calls are made for that slice's lease. Passing
@@ -96,6 +98,8 @@ public sealed class StudioAiBridge : IAsyncDisposable
         _stop.Dispose();
     }
 
+    internal static StudioAiBridge Start(StudioBuilderClient client, Action<string> log, BridgeRequestBodies bodies) => new(client, FreePort(), log, bodies);
+
     internal void Bind(string? sliceId, string? orderId, CancellationToken lease)
     {
         ActiveBuild? retired;
@@ -130,7 +134,6 @@ public sealed class StudioAiBridge : IAsyncDisposable
         context.Response.ContentType = "application/json";
         context.Response.ContentLength64 = bytes.Length;
         await context.Response.OutputStream.WriteAsync(bytes);
-        context.Response.Close();
     }
 
     static async Task Stream(HttpListenerContext context, IEnumerable<(string? Event, string Data)> events)
@@ -147,8 +150,6 @@ public sealed class StudioAiBridge : IAsyncDisposable
             await writer.WriteLineAsync();
             await writer.FlushAsync();
         }
-
-        context.Response.Close();
     }
 
     async Task Serve()
@@ -165,15 +166,16 @@ public sealed class StudioAiBridge : IAsyncDisposable
                 return;
             }
 
-            _ = Task.Run(() => Answer(context), _stop.Token);
+            _ = Answer(context);
         }
     }
 
     async Task Answer(HttpListenerContext context)
     {
-        var active = Authenticate(context.Request);
+        ActiveBuild? active = null;
         try
         {
+            active = Authenticate(context.Request);
             if (active is null)
             {
                 await Write(context, 401, Error("The request carries no valid token."));
@@ -193,19 +195,11 @@ public sealed class StudioAiBridge : IAsyncDisposable
                 return;
             }
 
-            using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-            if (JsonNode.Parse(await reader.ReadToEndAsync(active.Cancellation)) is not JsonObject request)
-            {
-                await Write(context, 400, Error("The request is not a JSON object."));
-                return;
-            }
-
-            await Complete(context, request, active, anthropic: path == "/v1/messages");
+            await _bodies.Run(context, body => AnswerPost(context, active, body, path == "/v1/messages"), active.Cancellation);
         }
         catch (OperationCanceledException) when (active is not null && (active.Cancellation.IsCancellationRequested || !ReferenceEquals(active, _active)))
         {
-            context.Response.StatusCode = (int)HttpStatusCode.Conflict;
-            context.Response.Close();
+            BridgeRequestBodies.Refuse(context.Response, HttpStatusCode.Conflict);
         }
         catch (Exception exception) when (exception is System.Text.Json.JsonException or HttpListenerException or IOException or OperationCanceledException)
         {
@@ -218,6 +212,27 @@ public sealed class StudioAiBridge : IAsyncDisposable
             {
             }
         }
+        finally
+        {
+            try
+            {
+                context.Response.Close();
+            }
+            catch (Exception exception) when (exception is HttpListenerException or ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    async Task AnswerPost(HttpListenerContext context, ActiveBuild active, string body, bool anthropic)
+    {
+        if (JsonNode.Parse(body) is not JsonObject request)
+        {
+            await Write(context, 400, Error("The request is not a JSON object."));
+            return;
+        }
+
+        await Complete(context, request, active, anthropic);
     }
 
     async Task Complete(HttpListenerContext context, JsonObject request, ActiveBuild active, bool anthropic)
