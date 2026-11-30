@@ -54,12 +54,12 @@ public sealed class ScreenplayBinding(ISemanticModelCompiler compiler)
     /// <returns>Whether the model binds, and every diagnostic binding and attachment loading reported.</returns>
     public (bool Executable, IReadOnlyList<ScreenplayDiagnostic> Diagnostics) Bind(string root, IEnumerable<PlayFileSource> sources)
     {
-        var result = BindCompilation(root, sources, ApplicationName, false);
+        var result = BindCompilation(root, sources, ApplicationName, null);
         return (result.Executable, result.Diagnostics);
     }
 
     internal (bool Executable, IReadOnlyList<ScreenplayDiagnostic> Diagnostics, CompilationResult<SemanticCompilation>? Compilation, ImmutableArray<Diagnostic> AttachmentDiagnostics)
-        BindCompilation(string root, IEnumerable<PlayFileSource> sources, string? applicationName, bool useModelRoot)
+        BindCompilation(string root, IEnumerable<PlayFileSource> sources, string? applicationName, ScreenplayWorkspace? workspace)
     {
         var compiled = sources.ToArray();
 
@@ -77,19 +77,9 @@ public sealed class ScreenplayBinding(ISemanticModelCompiler compiler)
 
         try
         {
-            ScreenplayWorkspace? workspace = null;
-            if (useModelRoot && File.Exists(Path.Combine(root, ".screenplay", "identities.json")))
+            if (workspace is not null && NameConflicts(applicationName, workspace))
             {
-                var opened = ScreenplayModelRoot.OpenForReleaseBaselineCheck(root);
-                if (!opened.Success)
-                {
-                    return (false, [new(ScreenplayDiagnosticSeverity.Error, RefusedCode, opened.Reason, null)], null, []);
-                }
-                workspace = opened.Workspace;
-                if (applicationName is not null && applicationName != workspace.ApplicationName)
-                {
-                    return (false, [new(ScreenplayDiagnosticSeverity.Error, RefusedCode, $"Application name '{applicationName}' does not match the model root's '{workspace.ApplicationName}'.", null)], null, []);
-                }
+                return (false, [new(ScreenplayDiagnosticSeverity.Error, RefusedCode, $"Application name '{applicationName}' does not match the model root's '{workspace.ApplicationName}'.", null)], null, []);
             }
 
             var name = workspace?.ApplicationName ?? applicationName ?? new DirectoryInfo(root).Name;
@@ -97,7 +87,9 @@ public sealed class ScreenplayBinding(ISemanticModelCompiler compiler)
             ImmutableArray<SemanticSourceDocument> documents = workspace is null
                 ? [.. compiled.Select(source => Document(catalog, source))]
                 : [.. workspace.Documents.Select(document => SemanticSourceDocument.Create(document.Id, document.StableKey, document.Path.Value, document.Text))];
-            var attachments = AttachmentFiles.Load(root, documents);
+            var attachments = workspace is null
+                ? AttachmentFiles.Load(root, documents)
+                : new AttachmentFileResult { Contents = workspace.AttachmentContents, Diagnostics = workspace.AttachmentDiagnostics };
             var compilation = compiler.Compile(name, SemanticDocumentSet.Create(documents, catalog, attachments.Contents));
             var diagnostics = compilation.Diagnostics.Concat(attachments.Diagnostics).Select(Map).ToArray();
             return (compilation.Success, diagnostics, compilation, attachments.Diagnostics);
@@ -117,6 +109,9 @@ public sealed class ScreenplayBinding(ISemanticModelCompiler compiler)
         var key = $"file-{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(relativePath.Normalize(NormalizationForm.FormC))))}";
         return SemanticSourceDocument.Create(catalog.ResolveDocument(key), key, relativePath, source.Source);
     }
+
+    static bool NameConflicts(string? requested, ScreenplayWorkspace workspace) =>
+        requested is not null && !string.Equals(requested, workspace.ApplicationName, StringComparison.Ordinal);
 
     static ScreenplayDiagnostic Map(Diagnostic diagnostic) =>
         new(

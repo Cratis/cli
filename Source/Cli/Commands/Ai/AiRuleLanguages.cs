@@ -27,6 +27,12 @@ static class AiRuleLanguages
     };
 
     static readonly HashSet<string> _documentationExtensions = [with(StringComparer.OrdinalIgnoreCase), "md", "mdx"];
+    static readonly HashSet<string> _languages = [with(StringComparer.OrdinalIgnoreCase), .. _languageByExtension.Values];
+
+    /// <summary>Checks whether a name is one of the languages guidance can be specific to.</summary>
+    /// <param name="name">The candidate language name.</param>
+    /// <returns>Whether the name is a recognized language.</returns>
+    internal static bool IsLanguage(string name) => _languages.Contains(name);
 
     /// <summary>Classifies every concrete pattern the applyTo globs describe.</summary>
     /// <param name="applyTo">The applyTo frontmatter value.</param>
