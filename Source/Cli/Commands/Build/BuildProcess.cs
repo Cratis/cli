@@ -58,16 +58,7 @@ public static class BuildProcess
             ? Run("cmd.exe", ["/d", "/s", "/c", command], workingDirectory, environment, null, onLine, cancellationToken)
             : Run("/bin/sh", ["-c", command], workingDirectory, environment, null, onLine, cancellationToken);
 
-    internal static ProcessStartInfo DockerHost(IReadOnlyList<string> arguments, string directory, IReadOnlyDictionary<string, string> environment, string token)
-    {
-        var start = BuildChildEnvironment.Start("docker", arguments, directory, environment);
-
-        // Existing builder images bootstrap from a name-forwarded variable. Only their trusted launcher gets it.
-        start.Environment[StudioConnection.BuilderTokenVariable] = token;
-        return start;
-    }
-
-    internal static async Task<BuildProcessResult> Execute(ProcessStartInfo start, string? input, Action<string>? onLine, CancellationToken cancellationToken)
+    internal static async Task<BuildProcessResult> Execute(ProcessStartInfo start, string? input, Action<string>? onLine, CancellationToken cancellationToken, bool preserveOutput = false)
     {
         using var process = new Process { StartInfo = start };
         var output = new StringBuilder();
@@ -75,6 +66,7 @@ public static class BuildProcess
         process.OutputDataReceived += (_, line) => Append(output, line.Data, onLine);
         process.ErrorDataReceived += (_, line) => Append(error, line.Data, onLine);
 
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
             process.Start();
@@ -84,22 +76,49 @@ public static class BuildProcess
             return new(127, string.Empty, $"{start.FileName} could not be started: {exception.Message}");
         }
 
-        process.BeginOutputReadLine();
+        // A machine-readable response may distinguish CR/LF or an initial BOM from the expected value.
+        using var exactOutput = preserveOutput
+            ? new StreamReader(process.StandardOutput.BaseStream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false, leaveOpen: true)
+            : null;
+        var rawOutput = exactOutput?.ReadToEndAsync(cancellationToken);
+        if (!preserveOutput) process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        if (input is not null) await process.StandardInput.WriteAsync(input);
-        process.StandardInput.Close();
 
+        // Kill the reader even if an in-flight OS pipe write cannot itself be interrupted by the token.
+        await using var stopOnCancellation = cancellationToken.UnsafeRegister(static state => Stop((Process)state!), process);
+        await using var inputPipe = process.StandardInput.BaseStream;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (input is not null)
+            {
+                await process.StandardInput.WriteAsync(input.AsMemory(), cancellationToken);
+                await process.StandardInput.FlushAsync(cancellationToken);
+            }
+
+            process.StandardInput.Close();
             await process.WaitForExitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(process.ExitCode, rawOutput is null ? output.ToString() : await rawOutput, error.ToString());
         }
-        catch (OperationCanceledException)
+        catch (IOException)
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            Stop(process);
+            cancellationToken.ThrowIfCancellationRequested();
             throw;
         }
+    }
 
-        return new(process.ExitCode, output.ToString(), error.ToString());
+    static void Stop(Process process)
+    {
+        try
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // The process may exit concurrently. Do not replace the cancellation or I/O failure.
+        }
     }
 
     static void Append(StringBuilder builder, string? line, Action<string>? onLine)
