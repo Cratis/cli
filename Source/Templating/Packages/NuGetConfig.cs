@@ -1,8 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Xml;
-
 namespace Cratis.Templating.Packages;
 
 /// <summary>
@@ -48,14 +46,13 @@ public static partial class NuGetConfig
 
     static IReadOnlyList<NuGetFeed> EffectiveFeeds(IEnumerable<NuGetConfigPaths.Candidate> files, bool useDefault)
     {
+        var layers = files.Reverse().Select(file => (File: file, Configuration: NuGetConfigFile.Read(file.Path))).ToArray();
+        var canAuthenticate = layers.All(layer => layer.Configuration is not null);
         var state = new NuGetConfigState();
-        var priority = 0;
-        foreach (var file in files.Reverse())
+        for (var priority = 0; priority < layers.Length; priority++)
         {
-            if (!state.TryApply(file, priority++))
-            {
-                return [];
-            }
+            var (file, configuration) = layers[priority];
+            state.Apply(file, configuration, priority);
         }
 
         if (useDefault && state.UseDefaultSource)
@@ -65,20 +62,18 @@ public static partial class NuGetConfig
 
         return [.. state.EnabledSources
             .DistinctBy(source => SourceKey(source.Feed), StringComparer.OrdinalIgnoreCase)
-            .Select(source => ForSource(source, state.Credentials.GetValueOrDefault(source.Feed.Name)))];
+            .Select(source => canAuthenticate ? ForSource(source, state.Credentials.GetValueOrDefault(source.Feed.Name)) : source.Feed)];
     }
 
     static string SourceKey(NuGetFeed feed) =>
         !NuGetClient.IsLocalFolder(feed) && Uri.TryCreate(feed.Url, UriKind.Absolute, out var source) ? source.GetLeftPart(UriPartial.Query) : feed.Url;
 
     static NuGetFeed ForSource(NuGetConfigState.Source source, NuGetConfigState.Credential? credential) =>
-        source.File.Trusted && credential?.File == source.File ? BindCredentials(source.Feed, credential.Node) : source.Feed;
+        source.File.Trusted && credential?.File == source.File ? BindCredentials(source.Feed, credential.Values) : source.Feed;
 
-    static NuGetFeed BindCredentials(NuGetFeed feed, XmlNode credential)
+    static NuGetFeed BindCredentials(NuGetFeed feed, NuGetConfigFile.CredentialValues credential)
     {
-        var username = ReadTextCredential(credential, "Username");
-        var clearText = ReadTextCredential(credential, "ClearTextPassword");
-        var encoded = ReadTextCredential(credential, "Password");
+        var (username, clearText, encoded) = credential;
         if (!IsHttpsSource(feed.Url))
         {
             // Keep the HTTPS refusal at request time, without resolving any environment variables.
@@ -94,9 +89,6 @@ public static partial class NuGetConfig
 
     static bool IsHttpsSource(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var source) && source.Scheme == Uri.UriSchemeHttps && source.UserInfo.Length == 0;
-
-    static string? ReadTextCredential(XmlNode source, string name) =>
-        source.SelectSingleNode($"add[@key='{name}']")?.Attributes?["value"]?.Value;
 
     static string? DecodePassword(string? value)
     {

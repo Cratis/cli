@@ -99,7 +99,7 @@ public class when_merging_feed_settings : Specification
     }
 
     [Theory]
-    [InlineData("repository re-adds source after clear", Private, RepositoryUrl, false)]
+    [InlineData("repository adds a source after clear", Private, RepositoryUrl, false)]
     [InlineData("a disabled higher priority alias does not reserve the URL", Private, TrustedUrl, true)]
     [InlineData("repository disables inherited source and adds an enabled alias", "mirror", TrustedUrl, false)]
     [InlineData("repository clears the inherited disabled state", Private, TrustedUrl, true)]
@@ -108,8 +108,8 @@ public class when_merging_feed_settings : Specification
         var path = Path.Combine(_checkout, "NuGet.Config");
         switch (scenario)
         {
-            case "repository re-adds source after clear":
-                WriteConfig(path, Sources(Add(Private, TrustedUrl), new XElement("clear"), Add(Private, RepositoryUrl)));
+            case "repository adds a source after clear":
+                WriteConfig(path, Sources(Add("discarded", TrustedUrl), new XElement("clear"), Add(Private, RepositoryUrl)));
                 break;
             case "a disabled higher priority alias does not reserve the URL":
                 WriteConfig(path, Sources(Add("disabled-alias", TrustedUrl)), Disabled(Add("disabled-alias", "true")));
