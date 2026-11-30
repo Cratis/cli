@@ -13,19 +13,20 @@ namespace Cratis.Environments.for_VaultDestination;
 public class when_vault_redirects_a_request : Specification
 {
     [Theory]
-    [InlineData("token", false, "GET /v1/secret/data/fixture", typeof(SecretNotAvailableException))]
-    [InlineData("approle", false, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
-    [InlineData("kubernetes", false, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException))]
-    [InlineData("approle", true, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
-    [InlineData("kubernetes", true, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException))]
-    public async Task should_fail_after_one_request_without_contacting_the_redirect_target(string mode, bool authenticateDirectly, string requestLine, Type failure)
+    [InlineData("token", Surface.Provider, "GET /v1/secret/data/fixture", typeof(SecretNotAvailableException))]
+    [InlineData("approle", Surface.Provider, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
+    [InlineData("kubernetes", Surface.Provider, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException))]
+    [InlineData("approle", Surface.Address, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
+    [InlineData("kubernetes", Surface.Address, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException))]
+    [InlineData("approle", Surface.HttpClient, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
+    public async Task should_fail_after_one_request_without_contacting_the_redirect_target(string mode, Surface surface, string requestLine, Type failure)
     {
         using var origin = new TcpListener(IPAddress.Loopback, 0);
         using var target = new TcpListener(IPAddress.Loopback, 0);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         origin.Start();
         target.Start();
-        var request = Send(mode, origin.LocalEndpoint, authenticateDirectly, deadline.Token);
+        var request = Send(mode, origin.LocalEndpoint, surface, deadline.Token);
         using var peer = await origin.AcceptTcpClientAsync(deadline.Token);
         await using var stream = peer.GetStream();
         using var reader = new StreamReader(stream, leaveOpen: true);
@@ -41,7 +42,14 @@ public class when_vault_redirects_a_request : Specification
         error.GetType().ShouldEqual(failure);
     }
 
-    static async Task Send(string mode, EndPoint endpoint, bool authenticateDirectly, CancellationToken cancellationToken)
+    public enum Surface
+    {
+        Provider,
+        Address,
+        HttpClient
+    }
+
+    static async Task Send(string mode, EndPoint endpoint, Surface surface, CancellationToken cancellationToken)
     {
         using var setup = new VaultScenario(mode);
         setup.Variables["CRATIS_VAULT_ALLOW_HTTP"] = "1";
@@ -55,10 +63,15 @@ public class when_vault_redirects_a_request : Specification
                 Environment.SetEnvironmentVariable(name, setup.Variables.GetValueOrDefault(name));
             }
 
-            if (authenticateDirectly)
+            var address = new Uri($"http://{endpoint}");
+            switch (surface)
             {
-                await VaultAuthentication.GetTokenAsync(new Uri($"http://{endpoint}"), cancellationToken);
-                return;
+                case Surface.Address:
+                    await VaultAuthentication.GetTokenAsync(address, cancellationToken);
+                    return;
+                case Surface.HttpClient:
+                    await AuthenticateWithClient(address, cancellationToken);
+                    return;
             }
 
             using var provider = new HashiCorpVaultSecretsProvider(SecretsProviderSpec.Parse($"hashivault+http://{endpoint}/secret"), "production");
@@ -70,6 +83,22 @@ public class when_vault_redirects_a_request : Specification
             {
                 Environment.SetEnvironmentVariable(name, value);
             }
+        }
+    }
+
+    static async Task AuthenticateWithClient(Uri address, CancellationToken cancellationToken)
+    {
+        using var handler = new RecordingVault();
+        using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = address };
+        try
+        {
+#pragma warning disable CS0618 // Exercise the compatibility overload.
+            await VaultAuthentication.GetTokenAsync(client, cancellationToken);
+#pragma warning restore CS0618
+        }
+        finally
+        {
+            handler.Requests.Count.ShouldEqual(0);
         }
     }
 }

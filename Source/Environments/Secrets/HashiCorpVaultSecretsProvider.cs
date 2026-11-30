@@ -32,16 +32,29 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     {
     }
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="HashiCorpVaultSecretsProvider"/> class using its own transport.
+    /// </summary>
+    /// <param name="spec">The Vault provider specification.</param>
+    /// <param name="environment">The environment name.</param>
+    /// <param name="handler">Ignored. Vault requests always use the provider's own transport with redirects disabled.</param>
+    [Obsolete("Use HashiCorpVaultSecretsProvider(SecretsProviderSpec, string). The supplied handler is ignored.")]
+    public HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler = null)
+        : this(spec, environment)
+    {
+    }
+
     internal HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler, Func<string, string?> readEnvironment, string? testTrustFile = null)
     {
-        var parts = spec.Target.Split('/', 3);
+        var parts = spec.Target.Split('/', 2);
         if (parts.Length < 2)
         {
             throw new EnvironmentException("A HashiCorp Vault provider needs an address and a KV v2 mount.");
         }
 
-        _mount = Uri.EscapeDataString(ValidateSegment(parts[1]));
-        _prefix = ValidatePath(parts.Length > 2 ? parts[2] : "cratis");
+        var segments = TrimLeadingSlash(parts[1]).Split('/', 2);
+        _mount = Uri.EscapeDataString(ValidateSegment(segments[0]));
+        _prefix = segments.Length == 1 || segments[1].Length == 0 ? "cratis" : ValidatePath(TrimEdgeSlash(segments[1]));
         _environment = ValidateSegment(environment);
         var scheme = spec.Text.StartsWith("hashivault+http://", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
         _readEnvironment = readEnvironment;
@@ -108,6 +121,10 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
 
     /// <inheritdoc/>
     public void Dispose() => _http.Dispose();
+
+    static string TrimLeadingSlash(string path) => path.StartsWith('/') ? path[1..] : path;
+
+    static string TrimEdgeSlash(string path) => TrimLeadingSlash(path.EndsWith('/') ? path[..^1] : path);
 
     static string ValidatePath(string path)
     {

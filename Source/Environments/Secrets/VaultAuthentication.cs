@@ -29,6 +29,17 @@ public static class VaultAuthentication
         return await GetTokenAsync(http, destination, Environment.GetEnvironmentVariable, cancellationToken);
     }
 
+    /// <summary>
+    /// Resolves a client token using the supplied client's base address. Authentication uses its own transport with redirects disabled.
+    /// </summary>
+    /// <param name="http">A client with <see cref="HttpClient.BaseAddress"/> set to the trusted Vault origin. Its handler is not used.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The client token.</returns>
+    /// <exception cref="EnvironmentException">Thrown when the client has no base address or authentication fails.</exception>
+    [Obsolete("Use GetTokenAsync(Uri, CancellationToken). The supplied HttpClient is used only to read its BaseAddress.")]
+    public static Task<string> GetTokenAsync(HttpClient http, CancellationToken cancellationToken) =>
+        GetTokenAsync(http.BaseAddress ?? throw new EnvironmentException("The HTTP client must set BaseAddress to a trusted HashiCorp Vault origin."), cancellationToken);
+
     internal static async Task<string> GetTokenAsync(HttpClient http, VaultDestination destination, Func<string, string?> readEnvironment, CancellationToken cancellationToken)
     {
         var token = readEnvironment("VAULT_TOKEN");

@@ -34,7 +34,7 @@ public class a_vault_move : a_temp_project
     protected async Task Create(string provider)
     {
         HashiCorpVaultSecretsProvider CreateProvider(SecretsProviderSpec spec, string name) => new(spec, name, _vault, Environment.GetEnvironmentVariable, _trustFile);
-        _environment = ProjectEnvironment.Create(_environments, "production", provider, PassphraseSources.Fixed("p"), CreateProvider, null, null);
+        _environment = ProjectEnvironment.CreateWithVaultProvider(_environments, "production", provider, PassphraseSources.Fixed("p"), CreateProvider, null, null);
         await _environment.SetAsync(Key, Value, secret: true);
         _originalLocation = _vault.Values.Keys.Single();
     }

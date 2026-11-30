@@ -8,6 +8,23 @@ namespace Cratis.Environments.for_VaultDestination;
 
 public class when_destination_is_trusted : Specification
 {
+    [Theory]
+    [InlineData("secret/app")]
+    [InlineData("secret/app/")]
+    [InlineData("/secret//app/")]
+    public async Task should_store_at_the_same_path_with_or_without_edge_slashes(string target)
+    {
+        using var setup = new VaultScenario("token");
+        using var vault = new RecordingVault();
+        setup.Variables["VAULT_ADDR"] = "https://vault.example.test";
+        using var subject = setup.Open($"hashivault://vault.example.test/{target}", vault);
+
+        var entry = await subject.StoreAsync("key", "fixture-value", TestContext.Current.CancellationToken);
+
+        entry.ShouldEqual(new ConfigEntry(ConfigEntryKind.Reference, "app/production/key"));
+        vault.Requests.Single().Uri.ShouldEqual(new Uri("https://vault.example.test/v1/secret/data/app/production/key"));
+    }
+
     public static IEnumerable<TheoryDataRow<string, string?, string?, string>> TrustedDestinations =>
         from mode in new (string Name, string? Property, string? Value)[]
         {

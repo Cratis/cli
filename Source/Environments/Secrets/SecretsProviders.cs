@@ -15,12 +15,14 @@ public static class SecretsProviders
     /// <param name="document">The environment document.</param>
     /// <param name="passphrase">The passphrase source, used by the passphrase provider.</param>
     /// <param name="keyVault">Optional Key Vault access, defaulting to <see cref="AzureKeyVaultSecrets"/>.</param>
+    /// <param name="vaultHandler">Ignored. HashiCorp Vault requests use the provider's own transport with redirects disabled.</param>
     /// <returns>The provider.</returns>
     public static ISecretsProvider Create(
         string environment,
         EnvironmentDocument document,
         IPassphraseSource passphrase,
-        IKeyVaultSecrets? keyVault = null) =>
+        IKeyVaultSecrets? keyVault = null,
+        HttpMessageHandler? vaultHandler = null) =>
         Create(environment, SecretsProviderSpec.Parse(document.SecretsProvider), document, passphrase, keyVault);
 
     /// <summary>
@@ -31,6 +33,7 @@ public static class SecretsProviders
     /// <param name="document">The environment document, which carries the passphrase provider's salt.</param>
     /// <param name="passphrase">The passphrase source, used by the passphrase provider.</param>
     /// <param name="keyVault">Optional Key Vault access, defaulting to <see cref="AzureKeyVaultSecrets"/>.</param>
+    /// <param name="vaultHandler">Ignored. HashiCorp Vault requests use the provider's own transport with redirects disabled.</param>
     /// <returns>The provider.</returns>
     /// <exception cref="EnvironmentException">Thrown when the provider kind is not supported.</exception>
     public static ISecretsProvider Create(
@@ -38,10 +41,11 @@ public static class SecretsProviders
         SecretsProviderSpec spec,
         EnvironmentDocument document,
         IPassphraseSource passphrase,
-        IKeyVaultSecrets? keyVault = null) =>
-        Create(environment, spec, document, passphrase, keyVault, null);
+        IKeyVaultSecrets? keyVault = null,
+        HttpMessageHandler? vaultHandler = null) =>
+        CreateWithVaultProvider(environment, spec, document, passphrase, keyVault, null);
 
-    internal static ISecretsProvider Create(
+    internal static ISecretsProvider CreateWithVaultProvider(
         string environment,
         SecretsProviderSpec spec,
         EnvironmentDocument document,

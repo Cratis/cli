@@ -2,9 +2,11 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using Cratis.Environments.for_VaultDestination.given;
+using Cratis.Environments.Secrets;
 
 namespace Cratis.Environments.for_VaultDestination;
 
+[Collection(EnvironmentSpecsCollection.Name)]
 public class when_destination_is_not_trusted : Specification
 {
     public static IEnumerable<TheoryDataRow<string, string, string?, bool, string?, string>> RejectedDestinations =>
@@ -24,6 +26,31 @@ public class when_destination_is_not_trusted : Specification
             ("hashivault://vault.example.test/secret", null, false, null, """[{"origin":"https://vault.example.test","authMount":"%2e%2e"}]""")
         }
         select new TheoryDataRow<string, string, string?, bool, string?, string>(mode, rejection.Provider, rejection.Address, rejection.AllowHttp, rejection.Mount, rejection.Trust);
+
+    [Fact]
+    public async Task should_not_authenticate_with_a_client_at_an_untrusted_origin()
+    {
+        using var vault = new RecordingVault();
+        using var client = new HttpClient(vault, disposeHandler: false) { BaseAddress = new Uri($"https://{Guid.NewGuid():N}.example.test") };
+        var previous = Environment.GetEnvironmentVariable("VAULT_TOKEN");
+        try
+        {
+            Environment.SetEnvironmentVariable("VAULT_TOKEN", "fixture-token");
+            var error = await Catch.Exception(async () =>
+            {
+#pragma warning disable CS0618 // Exercise the compatibility overload.
+                await VaultAuthentication.GetTokenAsync(client, TestContext.Current.CancellationToken);
+#pragma warning restore CS0618
+            });
+
+            error.ShouldBeOfExactType<EnvironmentException>();
+            vault.Requests.Count.ShouldEqual(0);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VAULT_TOKEN", previous);
+        }
+    }
 
     [Fact]
     public void should_not_use_a_project_file_named_by_a_process_variable()
