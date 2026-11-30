@@ -192,3 +192,8 @@ A template's `tags.language` must match `--language`; untagged templates count a
 Local folder feeds in your `NuGet.Config` are honored the same as nuget.org, which makes
 inner-loop iteration on templates straightforward: pack locally, point a feed at the output,
 scaffold, repeat.
+
+Feeds with credentials in `NuGet.Config` must use HTTPS. The CLI sends those credentials
+only to the configured source's scheme, host, and port, and does not follow redirects on
+authenticated requests. Package resources on a different origin are requested without the
+source's credentials.

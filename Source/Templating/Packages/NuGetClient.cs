@@ -14,16 +14,26 @@ namespace Cratis.Templating.Packages;
 /// </summary>
 public class NuGetClient
 {
+    static readonly HttpClient _defaultAuthenticatedClient = CreateAuthenticatedClient(new SocketsHttpHandler(), disposeHandler: true);
     readonly HttpClient _client;
+    readonly HttpClient _authenticatedClient;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NuGetClient"/> class.
     /// </summary>
-    /// <param name="client">The HTTP client to use.</param>
+    /// <param name="client">The HTTP client to use for requests without feed credentials.</param>
     public NuGetClient(HttpClient? client = null)
+        : this(client, authenticatedHandler: null)
+    {
+    }
+
+    internal NuGetClient(HttpClient? client, SocketsHttpHandler? authenticatedHandler)
     {
         _client = client ?? new HttpClient();
         _client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("cratis-cli", "1.0"));
+        _authenticatedClient = authenticatedHandler is null
+            ? _defaultAuthenticatedClient
+            : CreateAuthenticatedClient(authenticatedHandler, disposeHandler: false);
     }
 
     /// <summary>
@@ -126,7 +136,7 @@ public class NuGetClient
     {
         PackageVersion.ValidateId(packageId);
         var baseAddress = await ResolveFlatContainerBase(feed);
-        using var response = await _client.GetAsync($"{baseAddress}/{Uri.EscapeDataString(packageId.ToLowerInvariant())}/index.json");
+        using var response = await Get(feed, $"{baseAddress}/{Uri.EscapeDataString(packageId.ToLowerInvariant())}/index.json");
         if (!response.IsSuccessStatusCode)
         {
             return null;
@@ -154,7 +164,7 @@ public class NuGetClient
                 ?? throw new TemplatePackageAcquisitionError($"package '{packageId}' was not found in local feed '{feed.Name}' ({feed.Url}).");
         }
         var versions = await GetVersions(feed, packageId)
-            ?? throw new TemplatePackageAcquisitionError($"package '{packageId}' was not found on feed '{feed.Name}' ({feed.Url}).");
+            ?? throw new TemplatePackageAcquisitionError($"package '{packageId}' was not found on feed {DescribeFeed(feed)}.");
         return PackageVersion.SelectLatest(versions);
     }
 
@@ -174,19 +184,11 @@ public class NuGetClient
         var id = Uri.EscapeDataString(packageId.ToLowerInvariant());
         var transportVersion = Uri.EscapeDataString(version.ToLowerInvariant());
         var url = $"{baseAddress}/{id}/{transportVersion}/{id}.{transportVersion}.nupkg";
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        if (feed.Username is not null && feed.Password is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue(
-                "Basic",
-                Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{feed.Username}:{feed.Password}")));
-        }
-
-        using var response = await _client.SendAsync(request);
+        using var response = await Get(feed, url);
         if (!response.IsSuccessStatusCode)
         {
             throw new TemplatePackageAcquisitionError(
-                $"failed to download '{packageId}' {version} from feed '{feed.Name}': {(int)response.StatusCode} {response.ReasonPhrase}.");
+                $"failed to download '{packageId}' {version} from feed '{feed.Name}': {DescribeStatus(feed, response)}.");
         }
         return new MemoryStream(await response.Content.ReadAsByteArrayAsync(), writable: false);
     }
@@ -194,13 +196,59 @@ public class NuGetClient
     static bool IsMetadata(ZipArchiveEntry entry) => entry.FullName.Replace('\\', '/').StartsWith("_rels/", StringComparison.Ordinal)
         || entry.FullName.Replace('\\', '/').StartsWith("package/", StringComparison.Ordinal);
 
+    static HttpClient CreateAuthenticatedClient(SocketsHttpHandler handler, bool disposeHandler)
+    {
+        handler.AllowAutoRedirect = false;
+        handler.UseCookies = false;
+        var client = new HttpClient(handler, disposeHandler);
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("cratis-cli", "1.0"));
+        return client;
+    }
+
+    static bool HasCredentials(NuGetFeed feed) => feed.Username is not null && feed.Password is not null;
+
+    static (string Scheme, string Host, int Port) Origin(Uri uri) => (uri.Scheme, uri.IdnHost.ToLowerInvariant(), uri.Port);
+
+    static string DescribeFeed(NuGetFeed feed) => HasCredentials(feed) ? $"'{feed.Name}'" : $"'{feed.Name}' ({feed.Url})";
+
+    static string DescribeStatus(NuGetFeed feed, HttpResponseMessage response)
+    {
+        // Do not surface server-supplied reason text for a feed that uses credentials.
+        var reason = HasCredentials(feed) ? response.StatusCode.ToString() : response.ReasonPhrase;
+        return $"{(int)response.StatusCode} {reason}";
+    }
+
+    async Task<HttpResponseMessage> Get(NuGetFeed feed, string url)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!HasCredentials(feed))
+        {
+            return await _client.SendAsync(request);
+        }
+
+        if (!Uri.TryCreate(feed.Url, UriKind.Absolute, out var source) || source.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new TemplatePackageAcquisitionError($"feed '{feed.Name}' must use HTTPS when credentials are configured.");
+        }
+
+        if (request.RequestUri is not { IsAbsoluteUri: true } destination || Origin(destination) != Origin(source))
+        {
+            return await _client.SendAsync(request);
+        }
+
+        request.Headers.Authorization = new AuthenticationHeaderValue(
+            "Basic",
+            Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{feed.Username}:{feed.Password}")));
+        return await _authenticatedClient.SendAsync(request);
+    }
+
     async Task<string> ResolveFlatContainerBase(NuGetFeed feed)
     {
-        using var response = await _client.GetAsync(feed.Url);
+        using var response = await Get(feed, feed.Url);
         if (!response.IsSuccessStatusCode)
         {
             throw new TemplatePackageAcquisitionError(
-                $"failed to read service index for feed '{feed.Name}' ({feed.Url}): {(int)response.StatusCode} {response.ReasonPhrase}.");
+                $"failed to read service index for feed {DescribeFeed(feed)}: {DescribeStatus(feed, response)}.");
         }
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -226,6 +274,6 @@ public class NuGetClient
             }
         }
 
-        throw new TemplatePackageAcquisitionError($"feed '{feed.Name}' ({feed.Url}) does not expose a flat container resource.");
+        throw new TemplatePackageAcquisitionError($"feed {DescribeFeed(feed)} does not expose a flat container resource.");
     }
 }
