@@ -15,6 +15,8 @@ namespace Cratis.Cli.Extensions;
 /// <param name="trust">The trust checks.</param>
 public class ExtensionPackages(IExtensionRegistry origin, IExtensionRegistry? source, VendoredExtensionStore vendored, ExtensionTrust trust)
 {
+    ExtensionTrust Trust => trust;
+
     /// <summary>
     /// Creates the lock entry that pins a package.
     /// </summary>
@@ -55,6 +57,10 @@ public class ExtensionPackages(IExtensionRegistry origin, IExtensionRegistry? so
             throw new ExtensionFailure(ExtensionFailureKind.Mismatched, entry.Reference, $"The lock entry for '{entry.Reference}' does not match the requested package and version range.");
         }
     }
+
+    internal ExtensionPackages Preview() => new(origin, source, vendored, trust.Preview());
+
+    internal void AcceptApprovals(ExtensionPackages preview) => trust.AcceptApprovals(preview.Trust);
 
     internal Task<RegistryPackage> Fetch(ExtensionLockEntry entry, VendoredExtensionStore? evidence, CancellationToken cancellationToken) =>
         Named(entry.Reference, () => FetchCore(entry, evidence, cancellationToken));

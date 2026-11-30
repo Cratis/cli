@@ -10,10 +10,20 @@ namespace Cratis.Cli.Commands.Extension;
 /// </summary>
 public class ConsolePublisherPrompt : IPublisherPrompt
 {
+    readonly IAnsiConsole _console;
+
+    /// <summary>
+    /// Creates a prompt on the main console.
+    /// </summary>
+    public ConsolePublisherPrompt() => _console = AnsiConsole.Console;
+
+    internal ConsolePublisherPrompt(TextWriter output) =>
+        _console = AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(output), Interactive = InteractionSupport.Yes });
+
     /// <inheritdoc/>
     public bool IsInteractive => GlobalSettings.IsInteractiveEnvironment();
 
     /// <inheritdoc/>
     public bool Confirm(string publisher, string? fingerprint, string resolved) =>
-        AnsiConsole.Confirm($"Trust publisher '{Markup.Escape(publisher)}'{(fingerprint is null ? string.Empty : $" (key {fingerprint})")} to supply '{Markup.Escape(resolved)}'? It is recorded in .cratis/{ExtensionAllowList.FileName}.", false);
+        _console.Confirm($"Trust publisher '{Markup.Escape(publisher)}'{(fingerprint is null ? string.Empty : $" (key {fingerprint})")} to supply '{Markup.Escape(resolved)}'? It is recorded in .cratis/{ExtensionAllowList.FileName}.", false);
 }
