@@ -1,0 +1,32 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+namespace Cratis.Cli.Commands.Screenplay;
+
+internal static class ScreenplayModelCommandLine
+{
+    internal static bool IsModelCommand(IReadOnlyList<string> args) => args.Count >= 2 &&
+        string.Equals(args[0], "screenplay", StringComparison.OrdinalIgnoreCase) &&
+        args[1].ToLowerInvariant() is "export" or "diff" or "rename";
+
+    internal static bool IsValid(CommandContext context, params string[] switches)
+    {
+        if (context.Remaining.Raw.Count > 0 || context.Remaining.Parsed.Count > 0) return false;
+
+        // Spectre owns binding; inspect only the option tokens it can silently collapse.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return Options(context).All(option => switches.Contains(option, StringComparer.Ordinal) && seen.Add(option));
+    }
+
+    static IEnumerable<string> Options(CommandContext context) => context.Arguments.Skip(2)
+        .TakeWhile(argument => argument != "--")
+        .Where(argument => argument.StartsWith('-'))
+        .Select(argument => argument.Split(['=', ':'], 2)[0])
+        .Select(option => option switch { "-o" => "--output", "-q" => "--quiet", "-y" => "--yes", _ => option });
+
+    internal static int Refuse(string message)
+    {
+        Console.Error.WriteLine(message);
+        return 2;
+    }
+}

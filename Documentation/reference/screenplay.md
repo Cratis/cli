@@ -1020,11 +1020,50 @@ These commands use **check-specific exit codes**, not the general CLI codes:
 | `-1` (`255` on POSIX) | CLI usage error, such as unknown options or a missing `--release`. |
 | `10` (`unexpected_error`) | An unexpected failure occurred. |
 
+## `cratis screenplay export [PATH] [--scope ADDRESS] [-o PATH]`
+
+Export the bound model as canonical executable semantic model JSON. `PATH` defaults to the current directory. A `.play` file includes only its resolved imports, not unrelated siblings. `--scope` takes an exact `Module[.Feature…][.Slice]` address and retains application-wide declarations. See the [Screenplay compiler reference](https://github.com/Cratis/Screenplay/tree/main/Documentation/screenplay) for the language and model format.
+
+```bash
+cratis screenplay export ./plays --scope Sales.Orders -o model.json
+cratis screenplay export ./MyApp.play > model.json
+```
+
+Without `-o`, stdout contains only the canonical UTF-8 bytes, without a BOM or trailing newline. Here `-o`/`--output` names a destination file, **not** an output format. Its parent must exist. An already identical destination is left unchanged. Source and scope checks run before the destination is opened.
+
+## `cratis screenplay diff <BEFORE> <AFTER> [--format text|json]`
+
+Compare two folders, two `.play` files, or one of each. The default is text even when redirected. `--format json` returns both sides’ source revisions, identity provenance and available executable model revisions, plus a structured difference including section completeness. The generic `-o plain|table|json|json-compact` selects the report format; if used alongside `--format`, both must agree.
+
+```bash
+cratis screenplay diff ./before ./after --format json
+```
+
+Export and diff use a folder’s persisted `.screenplay/identities.json` when present. Without a catalog, or for a single file with its imports, identities are derived in memory. When both sides have compatible persisted identities, diff can recognize an identity-preserving rename; otherwise it matches by address. Incompatible persisted catalogs are refused. Neither command repairs stale metadata or creates a catalog.
+
+## `cratis screenplay rename <ADDRESS> <NEW-NAME> [FOLDER] [--kind KIND]`
+
+Rename a declaration and its bound references without replacing its semantic identity. Use the full, case-sensitive `Module[.Feature…][.Slice][.Declaration]` address; if several declaration kinds match, select one with case-insensitive `--kind`. `FOLDER` defaults to the current directory; a single file is not accepted.
+
+```bash
+cratis screenplay rename Sales.Orders.OrderPlaced OrderRecorded ./plays --kind EventContract
+```
+
+Rename applies a revision-checked embedded MCP proposal and may change multiple `.play` files and create or update `.screenplay/identities.json`. The result includes the prior semantic ID, when assigned, and the applied catalog revision. A concurrent source or catalog change is refused rather than retried. A pending journal is not recovered by rename; see [manual workspace recovery](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/mcp/recovery.md).
+
+| Exit | Export | Diff | Rename |
+|---|---|---|---|
+| `0` | JSON emitted or written | Report emitted, including changed and incomplete comparisons | Rename applied |
+| `1` | No executable model | — | Authoring proposal refused |
+| `2` | Usage, path, scope, read or write refusal | Usage, incompatible identities or read refusal | Usage, selection, conflict or tool refusal |
+
+Parser errors for these three commands return `2`; `validate` keeps the exit codes below. Running specifications remains with the standalone `screenplay test`.
+
 ## `cratis screenplay validate [PATH]`
 
 Compiles Screenplay documents and reports everything the compiler found. It does not care what wrote them — `screenplay generate`, [`cratis prologue`](prologue.md), or a person designing a system before any code exists.
 
-`PATH` is a Screenplay (`.play`) file, or a folder. A file is the root of an application: it is compiled together with every document its imports bring in, diagnostics name the imported document they belong to, and the reported file count includes imported documents. A folder is compiled as one application: declarations are merged before resolution, so a concept, event, or policy declared in one file resolves when another file references it. Keep unrelated applications in separate root folders, or target each application file individually. `PATH` defaults to the current directory.
+`PATH` is a Screenplay (`.play`) file, or a folder. A file is the root of an application: it is compiled together with every document its imports bring in, diagnostics name the imported document they belong to, and the reported file count includes imported documents. A folder is compiled as one application: declarations are merged before resolution, so a concept, event, or policy declared in one file resolves when another file references it. Keep unrelated applications in separate root folders, or target each application file individually. `PATH` defaults to the current directory. With a persisted identity catalog, folder validation uses its admitted documents; `--executable` also binds with its application and document identities. Source-only validation still checks source, not executable admission. A single-file invocation does not consult a neighboring catalog.
 
 ```bash
 cratis screenplay validate                 # one application from every .play file beneath the current folder
@@ -1177,7 +1216,8 @@ Stage diagnostics in validation, `render` and `render --check` resolve semantic 
 | An option is unknown | `5` | Validation error naming the option and pointing to help. |
 | `--open-questions fail` reports open questions | `5` | Validation failed; findings remain visible. |
 | `--open-questions` is invalid or repeated | `5` | Validation error requiring one `report` or `fail` value. |
-| Requested model notes or identity state cannot be read | `1` | Invalid input; compiler errors still take precedence with exit `5`. |
+| Persisted folder identity state cannot be opened | `1` | Invalid input; repair the model root or target a single file. |
+| Requested model notes cannot be read | `1` | Invalid input; compiler errors still take precedence with exit `5`. |
 | `--executable` is set and the model does not bind | `5` | Validation error. |
 | CLI usage is invalid, such as a missing option value or combining `--scope` with `--executable` | `-1` (`255` on POSIX) | CLI usage error. |
 | An unexpected failure occurs | `10` (`unexpected_error`) | Unexpected error. |

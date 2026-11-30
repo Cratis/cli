@@ -7,6 +7,7 @@ using Cratis.Screenplay.Diagnostics;
 using Cratis.Screenplay.Files;
 using Cratis.Screenplay.Mcp;
 using Cratis.Screenplay.Syntax;
+using Cratis.Screenplay.Workspaces;
 
 namespace Cratis.Cli.Commands.Screenplay;
 
@@ -22,7 +23,7 @@ public sealed class ScreenplayValidation : IScreenplayValidation
     readonly IPlayFileCompiler _playFileCompiler;
     readonly ScreenplayBinding _binding = new();
     readonly string? _applicationName = ScreenplayBinding.ApplicationName;
-    readonly bool _useModelRoot;
+    readonly bool _forTargetAdmission;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ScreenplayValidation"/> class with the default compilers.
@@ -48,7 +49,7 @@ public sealed class ScreenplayValidation : IScreenplayValidation
         : this()
     {
         _applicationName = applicationName;
-        _useModelRoot = true;
+        _forTargetAdmission = true;
     }
 
     /// <inheritdoc/>
@@ -58,35 +59,20 @@ public sealed class ScreenplayValidation : IScreenplayValidation
     public bool TryValidateScoped(string targetPath, string scope, CompletenessChecks checks, out ValidatedScreenplay? validated, out ScopeSelectionError? error)
     {
         validated = null;
-        if (!ScopedDiagnostics.TryValidate(targetPath, scope, checks, out var scoped, out error))
-        {
-            return false;
-        }
-
         try
         {
-            // Resolve imports only to count the same documents as unscoped validation; do not compile again.
-            var isFile = File.Exists(targetPath);
-            var source = new DocumentDiscovery(isFile ? Path.GetDirectoryName(targetPath)! : targetPath);
-            var roots = isFile ? [Path.GetFileName(targetPath)] : source.FilesBeneath(string.Empty);
-            var fileCount = PlayImports.Resolve(roots, source).Documents.Count;
-            var requested = checks.Selected.Count > 0;
-            var errors = scoped.WholeApplicationErrorCount;
-            validated = new(fileCount, [.. scoped.Diagnostics.Select(diagnostic => Map(diagnostic.Location.Path, diagnostic))])
-            {
-                Scoped = scoped,
-                Checks = checks,
-                CompletenessStatus = (requested, errors == 0) switch
-                {
-                    (false, _) => "not requested",
-                    (_, true) => "ran",
-                    _ => "skipped"
-                },
-                CompletenessNote = requested && errors > 0 ? $"completeness checks skipped: the model has {errors} error(s)" : null
-            };
+            var workspace = OpenFolder(targetPath);
+            ScopedDiagnosticResult? scoped;
+            var resolved = workspace is null
+                ? ScopedDiagnostics.TryValidate(targetPath, scope, checks, out scoped, out error)
+                : ScopedDiagnostics.TryValidate(workspace.Documents.ToDictionary(document => document.Path.Value, document => document.Text, StringComparer.Ordinal), scope, checks, out scoped, out error);
+            if (!resolved) return false;
+
+            var fileCount = workspace?.Documents.Length ?? CountScopedDocuments(targetPath);
+            validated = ScopedResult(fileCount, scoped!, checks);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ScreenplayModelReadRefused)
         {
             error = new(ScopeSelectionErrorKind.UnreadablePath, $"Could not check '{targetPath}': {exception.Message}");
             return false;
@@ -99,14 +85,15 @@ public sealed class ScreenplayValidation : IScreenplayValidation
     /// <inheritdoc/>
     public ValidatedScreenplay Validate(string targetPath, CompletenessChecks checks)
     {
-        var (compilation, sources) = Compile(targetPath);
+        var (compilation, sources) = Compile(targetPath, OpenFolder(targetPath));
         return Validated(compilation, sources, checks);
     }
 
     /// <inheritdoc/>
     public ValidatedScreenplay ValidateExecutable(string targetPath, CompletenessChecks checks)
     {
-        var (compilation, sources) = Compile(targetPath);
+        var workspace = OpenFolder(targetPath, _forTargetAdmission);
+        var (compilation, sources) = Compile(targetPath, workspace);
         var validated = Validated(compilation, sources, checks);
         if (sources.Length == 0 || !compilation.Result.Success)
         {
@@ -115,16 +102,36 @@ public sealed class ScreenplayValidation : IScreenplayValidation
 
         // Binding compiles the same documents again, so only what it adds beyond the source validation is reported.
         var root = File.Exists(targetPath) ? Path.GetDirectoryName(targetPath)! : targetPath;
-        var (executable, diagnostics, bound, attachmentDiagnostics) = _binding.BindCompilation(root, sources, _applicationName, _useModelRoot);
+        var (executable, diagnostics, bound, attachmentDiagnostics) = _binding.BindCompilation(root, sources, BindingName(workspace), workspace);
         var reported = validated.Diagnostics.ToHashSet();
         return validated with
         {
             Diagnostics = [.. validated.Diagnostics, .. diagnostics.Where(diagnostic => !reported.Contains(diagnostic))],
             Executable = executable,
-            BindingCompilation = _useModelRoot ? bound : null,
-            AttachmentDiagnostics = _useModelRoot ? attachmentDiagnostics : []
+            BindingCompilation = _forTargetAdmission || workspace is not null ? bound : null,
+            AttachmentDiagnostics = _forTargetAdmission ? attachmentDiagnostics : []
         };
     }
+
+    static ValidatedScreenplay ScopedResult(int fileCount, ScopedDiagnosticResult scoped, CompletenessChecks checks)
+    {
+        var requested = checks.Selected.Count > 0;
+        var errors = scoped.WholeApplicationErrorCount;
+        return new(fileCount, [.. scoped.Diagnostics.Select(diagnostic => Map(diagnostic.Location.Path, diagnostic))])
+        {
+            Scoped = scoped,
+            Checks = checks,
+            CompletenessStatus = (requested, errors == 0) switch
+            {
+                (false, _) => "not requested",
+                (_, true) => "ran",
+                _ => "skipped"
+            },
+            CompletenessNote = requested && errors > 0 ? $"completeness checks skipped: the model has {errors} error(s)" : null
+        };
+    }
+
+    string? BindingName(ScreenplayWorkspace? workspace) => !_forTargetAdmission && workspace is not null ? null : _applicationName;
 
     static ValidatedScreenplay Validated(ApplicationCompilation<ApplicationSyntax> compilation, PlayFileSource[] sources, CompletenessChecks checks)
     {
@@ -153,11 +160,33 @@ public sealed class ScreenplayValidation : IScreenplayValidation
             diagnostic.Message,
             path is null ? null : $"{path}({diagnostic.Location.Line},{diagnostic.Location.Column})");
 
-    (ApplicationCompilation<ApplicationSyntax> Compilation, PlayFileSource[] Sources) Compile(string targetPath)
+    static ScreenplayWorkspace? OpenFolder(string targetPath, bool forTargetAdmission = false)
     {
-        var compilation = File.Exists(targetPath)
-            ? _playFileCompiler.CompileApplication(targetPath)
-            : _playFileCompiler.CompileFolder(targetPath);
+        if (!Directory.Exists(targetPath)) return null;
+        try
+        {
+            return ScreenplayModelSource.OpenPersisted(targetPath, forTargetAdmission);
+        }
+        catch (Exception exception) when (ScreenplayModelSource.IsReadFailure(exception) && exception is not ScreenplayModelReadRefused)
+        {
+            throw new ScreenplayModelReadRefused(exception.Message);
+        }
+    }
+
+    static int CountScopedDocuments(string targetPath)
+    {
+        // Resolve imports only to count the same documents as unscoped validation; do not compile again.
+        var isFile = File.Exists(targetPath);
+        var source = new DocumentDiscovery(isFile ? Path.GetDirectoryName(targetPath)! : targetPath);
+        var roots = isFile ? [Path.GetFileName(targetPath)] : source.FilesBeneath(string.Empty);
+        return PlayImports.Resolve(roots, source).Documents.Count;
+    }
+
+    (ApplicationCompilation<ApplicationSyntax> Compilation, PlayFileSource[] Sources) Compile(string targetPath, ScreenplayWorkspace? workspace)
+    {
+        var compilation = workspace is not null
+            ? _playFileCompiler.CompileFolder(workspace.Documents.Select(document => new PlayFileContent(document.Path.Value, document.Text)))
+            : File.Exists(targetPath) ? _playFileCompiler.CompileApplication(targetPath) : _playFileCompiler.CompileFolder(targetPath);
         return (compilation, compilation.Sources.ToArray());
     }
 
