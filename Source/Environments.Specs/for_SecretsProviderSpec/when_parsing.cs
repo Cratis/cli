@@ -10,6 +10,30 @@ public class when_parsing : Specification
     [Fact] void should_parse_azure_key_vault() => SecretsProviderSpec.Parse("azurekeyvault://my-vault").Target.ShouldEqual("my-vault");
     [Fact] void should_accept_the_hyphenated_alias() => SecretsProviderSpec.Parse("azure-keyvault://my-vault").Text.ShouldEqual("azurekeyvault://my-vault");
     [Fact] void should_parse_hashicorp_vault() => SecretsProviderSpec.Parse("hashivault://vault.example.com:8200/secret/cratis").Kind.ShouldEqual(SecretsProviderKind.HashiCorpVault);
-    [Fact] void should_require_a_mount_for_hashicorp_vault() => Catch.Exception(() => SecretsProviderSpec.Parse("hashivault://vault.example.com:8200")).ShouldBeOfExactType<EnvironmentException>();
     [Fact] void should_reject_unknown_providers() => Catch.Exception(() => SecretsProviderSpec.Parse("plaintext")).ShouldBeOfExactType<EnvironmentException>();
+
+    [Theory]
+    [InlineData("hashivault://vault.example.com:8200")]
+    [InlineData("hashivault://vault.example.com:8200/")]
+    [InlineData("hashivault://vault.example.com:8200//")]
+    [InlineData("hashivault://vault.example.com:8200///prefix")]
+    [InlineData("hashivault:///secret")]
+    public void should_require_an_address_and_mount_before_creating_an_environment(string provider)
+    {
+        var root = Directory.CreateTempSubdirectory("cratis-env-");
+        try
+        {
+            var environments = ProjectEnvironments.ForProject(root.FullName);
+            var parseError = Catch.Exception(() => SecretsProviderSpec.Parse(provider));
+            var createError = Catch.Exception(() => ProjectEnvironment.Create(environments, "production", provider, PassphraseSources.Fixed("fixture")));
+
+            parseError.ShouldBeOfExactType<EnvironmentException>();
+            createError.ShouldBeOfExactType<EnvironmentException>();
+            environments.Exists("production").ShouldBeFalse();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
 }

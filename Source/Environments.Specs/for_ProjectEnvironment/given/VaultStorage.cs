@@ -13,8 +13,11 @@ public sealed class VaultStorage : HttpMessageHandler
 
     public List<string> Deletes { get; } = [];
 
+    public int Requests { get; private set; }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        Requests++;
         var ns = request.Headers.TryGetValues("X-Vault-Namespace", out var namespaces) ? namespaces.Single() : string.Empty;
         var location = $"{ns}|{request.RequestUri!.AbsoluteUri.Replace("/metadata/", "/data/", StringComparison.Ordinal)}";
         if (request.Method == HttpMethod.Put)

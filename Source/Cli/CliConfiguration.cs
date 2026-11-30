@@ -114,9 +114,25 @@ public class CliConfiguration
     /// <summary>
     /// Saves the configuration to disk, creating the directory if needed.
     /// </summary>
-    public void Save()
+    public void Save() => Save(GetConfigPath());
+
+    internal static Task<T> Update<T>(Func<CliConfiguration, Action, T> update, CancellationToken cancellationToken) =>
+        DirectConfigurationStore.Open().Update((latest, save) => Task.FromResult(update(latest, save)), cancellationToken);
+
+    internal static T UpdateSynchronously<T>(Func<CliConfiguration, Action, T> update) =>
+        Task.Run(() => Update(update, CancellationToken.None)).GetAwaiter().GetResult();
+
+    internal static CliConfiguration LoadUnderLock()
     {
-        var path = GetConfigPath();
+        var (config, migrated) = Read();
+        if (migrated) config.Save();
+        return config;
+    }
+
+    /// <summary>Saves the configuration at a specified path with private file access.</summary>
+    /// <param name="path">The path to the configuration file.</param>
+    internal void Save(string path)
+    {
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
         if (!OperatingSystem.IsWindows())
@@ -132,12 +148,19 @@ public class CliConfiguration
         }
 
         var json = JsonSerializer.Serialize(this, _jsonOptions);
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            WindowsPrivateConfiguration.Write(path, json);
+            return;
         }
+
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        };
 
         try
         {
@@ -160,19 +183,6 @@ public class CliConfiguration
                 // A cleanup failure must not hide the original save failure; the configuration is untouched.
             }
         }
-    }
-
-    internal static Task<T> Update<T>(Func<CliConfiguration, Action, T> update, CancellationToken cancellationToken) =>
-        DirectConfigurationStore.Open().Update((latest, save) => Task.FromResult(update(latest, save)), cancellationToken);
-
-    internal static T UpdateSynchronously<T>(Func<CliConfiguration, Action, T> update) =>
-        Task.Run(() => Update(update, CancellationToken.None)).GetAwaiter().GetResult();
-
-    internal static CliConfiguration LoadUnderLock()
-    {
-        var (config, migrated) = Read();
-        if (migrated) config.Save();
-        return config;
     }
 
     internal CliContext? FindContextForUpdate(string name)
