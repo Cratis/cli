@@ -3,35 +3,35 @@
 
 using System.Net;
 using System.Text;
+using Cratis.Environments.for_VaultDestination.given;
 
 namespace Cratis.Environments.for_HashiCorpVaultSecretsProvider;
 
 [Collection(EnvironmentSpecsCollection.Name)]
 public class when_storing_and_resolving : Specification
 {
-    string _previousToken;
     FakeVault _vault;
     ConfigEntry _entry;
     string _resolved;
 
     async Task Because()
     {
-        _previousToken = Environment.GetEnvironmentVariable("VAULT_TOKEN");
-        Environment.SetEnvironmentVariable("VAULT_TOKEN", "test-token");
+        using var setup = new VaultScenario("token");
+        setup.Variables["VAULT_ADDR"] = "https://vault:8200";
         _vault = new FakeVault();
-        using var provider = new HashiCorpVaultSecretsProvider(SecretsProviderSpec.Parse("hashivault+http://vault:8200/secret/cratis"), "production", _vault);
+        using var provider = setup.Open("hashivault://vault:8200/secret/cratis", _vault);
         _entry = await provider.StoreAsync("smtp:password", "value");
         _resolved = await provider.ResolveAsync("smtp:password", _entry);
         await provider.RemoveAsync("smtp:password", _entry);
     }
 
-    void Destroy() => Environment.SetEnvironmentVariable("VAULT_TOKEN", _previousToken);
+    void Destroy() => _vault.Dispose();
 
-    [Fact] void should_use_the_kv_v2_data_path() => _vault.Requests.ShouldContain("PUT http://vault:8200/v1/secret/data/cratis/production/smtp%3Apassword");
-    [Fact] void should_send_the_token() => _vault.Tokens.TrueForAll(token => token == "test-token").ShouldBeTrue();
+    [Fact] void should_use_the_kv_v2_data_path() => _vault.Requests.ShouldContain("PUT https://vault:8200/v1/secret/data/cratis/production/smtp%3Apassword");
+    [Fact] void should_send_the_token() => _vault.Tokens.TrueForAll(token => token == "fixture-token").ShouldBeTrue();
     [Fact] void should_hand_back_the_logical_path_as_reference() => _entry.ShouldEqual(new ConfigEntry(ConfigEntryKind.Reference, "cratis/production/smtp:password"));
     [Fact] void should_resolve_the_value() => _resolved.ShouldEqual("value");
-    [Fact] void should_delete_all_versions_on_removal() => _vault.Requests.ShouldContain("DELETE http://vault:8200/v1/secret/metadata/cratis/production/smtp%3Apassword");
+    [Fact] void should_delete_all_versions_on_removal() => _vault.Requests.ShouldContain("DELETE https://vault:8200/v1/secret/metadata/cratis/production/smtp%3Apassword");
 
     sealed class FakeVault : HttpMessageHandler
     {

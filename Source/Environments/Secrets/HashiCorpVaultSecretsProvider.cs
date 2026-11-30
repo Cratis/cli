@@ -15,6 +15,8 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     const string ValueField = "value";
 
     readonly HttpClient _http;
+    readonly VaultDestination _destination;
+    readonly Func<string, string?> _readEnvironment;
     readonly string _mount;
     readonly string _prefix;
     readonly string _environment;
@@ -25,13 +27,22 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     /// </summary>
     /// <param name="spec">The parsed <c language="csharp">hashivault://</c> specification.</param>
     /// <param name="environment">The environment name, used in the secret path.</param>
-    /// <param name="handler">Optional HTTP handler, for tests.</param>
+    /// <param name="handler">Optional HTTP handler, for tests. It must not follow redirects.</param>
     public HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler = null)
+        : this(spec, environment, handler, Environment.GetEnvironmentVariable)
+    {
+    }
+
+    internal HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler, Func<string, string?> readEnvironment)
     {
         var parts = spec.Target.Split('/', 3, StringSplitOptions.RemoveEmptyEntries);
         var scheme = spec.Text.StartsWith("hashivault+http://", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
-        _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        _http.BaseAddress = new Uri($"{scheme}://{parts[0]}/");
+        _readEnvironment = readEnvironment;
+        _destination = VaultDestination.Require($"{scheme}://{parts[0]}", readEnvironment);
+        _http = handler is null
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true, UseProxy = scheme != "http" })
+            : new HttpClient(handler, disposeHandler: false);
+        _http.BaseAddress = _destination.Origin;
         _mount = parts[1];
         _prefix = parts.Length > 2 ? parts[2].Trim('/') : "cratis";
         _environment = environment;
@@ -107,7 +118,7 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
 
     async Task<HttpRequestMessage> CreateAsync(HttpMethod method, string path, CancellationToken cancellationToken)
     {
-        _token ??= await VaultAuthentication.GetTokenAsync(_http, cancellationToken);
+        _token ??= await VaultAuthentication.GetTokenAsync(_http, _destination, _readEnvironment, cancellationToken);
         var request = new HttpRequestMessage(method, path);
         request.Headers.Add("X-Vault-Token", _token);
         return request;
