@@ -100,19 +100,6 @@ brew install cratis
 ```
 
 </td></tr>
-<tr><td><b>Binary</b><br><sub>no toolchain</sub></td><td>
-
-```bash
-V=$(curl -s https://api.github.com/repos/Cratis/cli/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
-curl -sSLo cratis.tar.gz "https://github.com/Cratis/cli/releases/download/$V/cratis-${V#v}-osx-arm64.tar.gz"
-tar -xzf cratis.tar.gz && sudo mv cratis /usr/local/bin/
-```
-
-Release assets are named `cratis-<version>-<rid>.tar.gz` for `osx-arm64`, `osx-x64`,
-`linux-arm64` and `linux-x64` — swap the last part. The version is in the filename, which is
-why the URL is built from the tag rather than pointing at `latest/download`.
-
-</td></tr>
 <tr><td><b>.NET tool</b><br><sub>.NET 10+ runtime required</sub></td><td>
 
 ```bash

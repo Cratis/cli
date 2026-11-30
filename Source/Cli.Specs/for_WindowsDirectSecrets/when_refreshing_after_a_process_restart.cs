@@ -3,6 +3,7 @@
 
 using System.Net;
 using Cratis.Cli.Commands.Direct;
+using Cratis.Cli.for_DirectCredentials.given;
 using Cratis.Cli.for_WindowsDirectSecrets.given;
 
 namespace Cratis.Cli.for_WindowsDirectSecrets;
@@ -33,7 +34,7 @@ public class when_refreshing_after_a_process_restart : Specification
         }));
         var store = new WindowsDirectSecrets(_api);
         var initial = new DirectTokenProvider(store, new Lock(), new DirectDiscovery(http), http, issuer);
-        await initial.Save(target, new DirectTokens(new string('a', 6000), "original-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), CancellationToken.None);
+        await initial.Save(target, a_fake_authorization_server.Grant(new string('a', 6000), "original-refresh"), CancellationToken.None);
         var restarted = new DirectTokenProvider(new WindowsDirectSecrets(_api), new Lock(), new DirectDiscovery(http), http, issuer);
         _access = await restarted.GetAccessToken(target, issuer, CancellationToken.None);
         _secondAccess = await restarted.GetAccessToken(target, issuer, CancellationToken.None);

@@ -37,7 +37,7 @@ public class a_configuration_store : Specification
 
         var target = DirectTarget.Create("https://direct.example", tenant);
         var provider = Server.Provider();
-        return await provider.Replace(target, new DirectTokens("access", "refresh-" + tenant, DateTimeOffset.UtcNow.AddHours(1), "direct:read"), provider, CancellationToken.None, () =>
+        return await provider.Replace(target, a_fake_authorization_server.Grant("access", "refresh-" + tenant), provider, CancellationToken.None, () =>
         {
             DirectCredentials.Record(config.Direct, Entry(tenant));
             save();

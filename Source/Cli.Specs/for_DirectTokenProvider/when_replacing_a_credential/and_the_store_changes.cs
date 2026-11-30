@@ -15,7 +15,7 @@ public class and_the_store_changes : Specification
 
     void Establish() => _server.Store(_target, "previous-refresh");
 
-    async Task Because() => await _server.Provider(store: _newStore).Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), _server.Provider(), CancellationToken.None, () => _previousRetainedAtPublication = _server.Stored.ContainsKey(_target.Key));
+    async Task Because() => await _server.Provider(store: _newStore).Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), _server.Provider(), CancellationToken.None, () => _previousRetainedAtPublication = _server.Stored.ContainsKey(_target.Key));
 
     [Fact] void should_keep_the_previous_secret_until_publication() => _previousRetainedAtPublication.ShouldBeTrue();
     [Fact] void should_save_the_new_secret() => _newStore.Received(1).Write(_target.Key, Arg.Any<string>(), CancellationToken.None);

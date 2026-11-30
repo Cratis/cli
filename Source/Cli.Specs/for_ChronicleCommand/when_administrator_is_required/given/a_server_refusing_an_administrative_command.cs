@@ -34,6 +34,8 @@ public class a_server_refusing_an_administrative_command : a_temp_config_directo
                     LoggedInUser = "admin",
                     AccessToken = "stored-token",
                     TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
+                    TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                    TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://localhost")!.TlsTrustBinding,
                     TokenServer = "override:35001"
                 }
             }

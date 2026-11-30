@@ -21,7 +21,7 @@ Cratis CLI provides the `cratis` terminal command for inspecting Cratis Chronicl
 
 You need a running Chronicle store you are authorized to inspect. If you do not have one, follow the [Chronicle get-started](/chronicle/get-started/) first. With no connection overrides, the CLI targets `chronicle://localhost:35000`.
 
-Choose Homebrew, a native release binary, or the .NET global tool for installation. The .NET tool targets .NET 10; its installation command below uses the .NET SDK.
+Choose Homebrew or the .NET global tool for installation. The .NET tool targets .NET 10; its installation command below uses the .NET SDK.
 
 ## Install it
 
@@ -39,17 +39,7 @@ Pick one installation method. Each makes the `cratis` command available on your 
   </TabItem>
   <TabItem label="Linux" icon="linux">
 
-  Download the pre-built native binary from the [latest release](https://github.com/Cratis/cli/releases/latest) and put it on your `PATH`. Release assets are named with their version, so resolve the version first:
-
-  ```bash title="Install the native binary"
-  # x64 (Intel/AMD) — swap x64 for arm64 throughout for an ARM machine
-  VERSION=$(curl -fsSL https://api.github.com/repos/Cratis/cli/releases/latest | grep -Po '"tag_name": "v\K[^"]*')
-  curl -Lo cratis.tar.gz "https://github.com/Cratis/cli/releases/download/v${VERSION}/cratis-${VERSION}-linux-x64.tar.gz"
-  tar -xzf cratis.tar.gz
-  sudo mv cratis /usr/local/bin/cratis
-  ```
-
-  Check that the release provides the asset for your architecture. Native binary upgrades require downloading and replacing the binary; `cratis update` prints instructions rather than replacing it.
+  Install the [official .NET global tool](https://www.nuget.org/packages/Cratis.Cli) using the instructions in the .NET tool tab. For existing native Linux installations, `cratis update` prints guidance rather than replacing the binary.
   </TabItem>
   <TabItem label=".NET tool" icon="seti:c-sharp">
 

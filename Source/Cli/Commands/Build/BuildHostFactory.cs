@@ -56,7 +56,7 @@ internal static class BuildHostFactory
 
         var guidance = settings.NoGuidance ? null : await Guidance(connection, cancellationToken);
         var binding = connection?.Mcp is null ? null : StudioMcpBinding.From(connection.Configuration);
-        var redaction = new BuildRedaction([.. connection?.Secrets ?? [], ai?.Token()]);
+        var redaction = new BuildRedaction(connection?.Secrets ?? []);
 
         return new BuildHostOptions(
             settings.ProjectPath,

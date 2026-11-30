@@ -48,11 +48,12 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
         try
         {
             resolvedConnectionString = settings.ResolveConnectionString();
-            connectionString = new ChronicleConnectionString(resolvedConnectionString);
             if (settings.Debug)
             {
                 WriteDebugInfo(settings, resolvedConnectionString);
             }
+
+            connectionString = new ChronicleConnectionString(resolvedConnectionString);
         }
         catch (LoginSessionExpired ex)
         {
@@ -63,7 +64,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
 
             return ExitCodes.AuthenticationError;
         }
-        catch (Exception ex) when (ex is InvalidServerAddress or MissingServerAddress or FormatException or ArgumentException or JsonException)
+        catch (Exception ex) when (ex is InvalidServerAddress or MissingServerAddress or InvalidUserInfo or FormatException or ArgumentException or OverflowException or JsonException)
         {
             if (!settings.ConnectionResolutionReported)
             {
@@ -138,7 +139,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
             catch (HttpRequestException ex)
             {
                 var message = ex.InnerException is SocketException
-                    ? $"Connection refused ({ConnectionStringRedaction.Redact(resolvedConnectionString)})"
+                    ? $"Connection refused ({ChronicleDiagnosticAddress.Format(resolvedConnectionString)})"
                     : ex.Message;
                 ReportFailure(format, message, BuildConnectionHint(format, settings, resolvedConnectionString), ExitCodes.ConnectionErrorCode);
                 return ExitCodes.ConnectionError;
@@ -355,7 +356,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
         var ctx = CliConfiguration.Load().GetCurrentContext();
         return !string.IsNullOrWhiteSpace(ctx.LoggedInUser) &&
                !string.IsNullOrWhiteSpace(ctx.AccessToken) &&
-               !ChronicleSettings.HasEmbeddedAuth(settings.ResolveServer()) &&
+               ChronicleSettings.LoginMatches(settings.ResolveServer(), ctx) &&
                resolvedConnectionString is not null &&
                string.Equals(new ChronicleConnectionString(resolvedConnectionString).ApiKey, ctx.AccessToken, StringComparison.Ordinal);
     }
@@ -367,7 +368,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
 
         Console.Error.WriteLine($"[debug] config:       {configPath}");
         Console.Error.WriteLine($"[debug] context:      {config.ActiveContextName}");
-        Console.Error.WriteLine($"[debug] server:       {ConnectionStringRedaction.Redact(connectionString)}");
+        Console.Error.WriteLine($"[debug] server:       {ChronicleDiagnosticAddress.Format(connectionString)}");
         Console.Error.WriteLine($"[debug] output:       {settings.ResolveOutputFormat()}");
 
         if (settings is EventStoreSettings ess)
@@ -390,7 +391,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
     static string BuildConnectionHint(string format, ChronicleSettings settings, string connectionString)
     {
         // In JSON/machine-readable formats only include the minimal connection info, not multi-line hints.
-        connectionString = ConnectionStringRedaction.Redact(connectionString);
+        connectionString = ChronicleDiagnosticAddress.Format(connectionString);
         if (string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) ||
             string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal))
         {

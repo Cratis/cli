@@ -35,6 +35,8 @@ public class LogoutCommand : AsyncCommand<GlobalSettings>
             ctx.AccessToken = null;
             ctx.TokenExpiry = null;
             ctx.TokenServer = null;
+            ctx.TokenBindingVersion = null;
+            ctx.TokenTlsTrustBinding = null;
             ctx.LoggedInUser = null;
             save();
 

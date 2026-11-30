@@ -71,3 +71,9 @@ public class ExpressionEvaluationError(string expression, string detail) : Excep
 /// </remarks>
 /// <param name="detail">Human readable explanation of the acquisition failure.</param>
 public class TemplatePackageAcquisitionError(string detail) : Exception(detail);
+
+/// <summary>
+/// The exception that is thrown when a template feed request is refused and another feed must not be tried.
+/// </summary>
+/// <param name="detail">Human readable explanation of the refusal.</param>
+public sealed class TemplateFeedRefusedError(string detail) : TemplatePackageAcquisitionError(detail);

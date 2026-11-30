@@ -7,8 +7,11 @@ namespace Cratis.Cli.Commands.Direct;
 
 /// <summary>Resolves the authorization server from RFC 9728 and its endpoints from RFC 8414 or OIDC metadata.</summary>
 /// <param name="http">HTTP transport.</param>
-internal sealed class DirectDiscovery(HttpClient http)
+/// <param name="issuerEndpoints">Additional endpoint origins approved per issuer in the user's CLI configuration.</param>
+internal sealed class DirectDiscovery(HttpClient http, IDictionary<string, string[]>? issuerEndpoints = null)
 {
+    internal DirectEndpointPolicy EndpointPolicy { get; } = new(issuerEndpoints);
+
     /// <summary>Validates an issuer: HTTPS, or HTTP on a loopback host for local development, without query, fragment, or credentials.</summary>
     /// <param name="value">The issuer.</param>
     /// <returns>The validated issuer.</returns>
@@ -60,7 +63,7 @@ internal sealed class DirectDiscovery(HttpClient http)
         return await DiscoverIssuer(issuer, cancellationToken);
     }
 
-    internal async Task<DirectEndpoints> DiscoverIssuer(Uri issuer, CancellationToken cancellationToken)
+    internal async Task<DirectEndpoints> DiscoverIssuer(Uri issuer, CancellationToken cancellationToken, DirectEndpointOrigins? binding = null)
     {
         issuer = ValidateIssuer(issuer.OriginalString);
         var suffix = issuer.AbsolutePath.TrimEnd('/');
@@ -74,7 +77,9 @@ internal sealed class DirectDiscovery(HttpClient http)
             throw new DirectAuthError("Authorization server issuer mismatch.");
         }
 
-        return new(issuer, Endpoint(metadata, "authorization_endpoint", issuer), Endpoint(metadata, "token_endpoint", issuer), Endpoint(metadata, "revocation_endpoint", issuer));
+        var endpoints = new DirectEndpoints(issuer, Endpoint(metadata, "authorization_endpoint", issuer), Endpoint(metadata, "token_endpoint", issuer), Endpoint(metadata, "revocation_endpoint", issuer));
+        EndpointPolicy.Validate(endpoints, binding);
+        return endpoints;
     }
 
     static Uri Endpoint(JsonElement metadata, string name, Uri issuer)

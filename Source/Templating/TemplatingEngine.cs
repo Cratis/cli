@@ -110,7 +110,7 @@ public class TemplatingEngine(string storeRoot)
                 var packageRoot = await Store.Acquire(feed, packageId, version);
                 return TemplatePackageStore.DiscoverTemplates(packageRoot);
             }
-            catch (TemplatePackageAcquisitionError)
+            catch (TemplatePackageAcquisitionError error) when (error is not TemplateFeedRefusedError)
             {
                 // Try the next feed.
             }

@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.Json.Serialization;
+
 namespace Cratis.Cli;
 
 /// <summary>Non-secret selection of the active Direct login.</summary>
@@ -17,6 +19,10 @@ public sealed record DirectConfiguration
 
     /// <summary>Gets or sets whether the user explicitly enabled plaintext credential storage.</summary>
     public bool InsecureFileStore { get; set; }
+
+    /// <summary>Gets or sets the extra token and revocation origins explicitly approved per issuer in user configuration.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IDictionary<string, string[]>? IssuerEndpoints { get; set; }
 
     /// <summary>Gets or sets the non-secret index of every Direct credential target this CLI has stored.</summary>
     public IList<DirectCredentialEntry> Credentials { get; set; } = [];

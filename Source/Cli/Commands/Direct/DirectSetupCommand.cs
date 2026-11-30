@@ -72,7 +72,7 @@ public sealed class DirectSetupCommand : AsyncCommand<DirectSetupSettings>
         {
             var (_, credential) = DirectMcpRunner.Resolve(config, new(DirectCredentials.OriginOf(target), target.Tenant, NoTenant: target.Tenant is null));
             using var http = DirectLoginFlow.CreateHttp();
-            await DirectLoginFlow.TokenProviderFor(credential, http).GetAccessToken(target, credential.Issuer is null ? target.Origin : new Uri(credential.Issuer), cancellationToken);
+            await DirectLoginFlow.TokenProviderFor(credential, http, issuerEndpoints: config?.IssuerEndpoints).GetAccessToken(target, credential.Issuer is null ? target.Origin : new Uri(credential.Issuer), cancellationToken);
             return true;
         }
         catch (DirectAuthError)
