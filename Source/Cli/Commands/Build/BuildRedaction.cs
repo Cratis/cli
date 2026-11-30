@@ -36,6 +36,9 @@ public sealed partial class BuildRedaction(IEnumerable<string?> known)
     [GeneratedRegex(@"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b", RegexOptions.ExplicitCapture, 1000)]
     private static partial Regex TokenLike { get; }
 
+    [GeneratedRegex(StudioAiBridge.TokenPrefix + "[A-Za-z0-9_-]{43}", RegexOptions.ExplicitCapture, 1000)]
+    private static partial Regex BridgeToken { get; }
+
     /// <summary>
     /// Removes credentials from a text.
     /// </summary>
@@ -47,7 +50,7 @@ public sealed partial class BuildRedaction(IEnumerable<string?> known)
         redacted = PrivateKey.Replace(redacted, Mask);
         redacted = Bearer.Replace(redacted, match => $"{match.Groups["prefix"].Value}{Mask}");
         redacted = UrlCredential.Replace(redacted, match => $"{match.Groups["prefix"].Value}{Mask}@");
-        return TokenLike.Replace(redacted, Mask);
+        return RedactBridgeTokens(TokenLike.Replace(redacted, Mask));
     }
 
     /// <summary>
@@ -64,6 +67,8 @@ public sealed partial class BuildRedaction(IEnumerable<string?> known)
 
         return outcome;
     }
+
+    internal static string RedactBridgeTokens(string text) => BridgeToken.Replace(text, Mask);
 
     JsonNode? Redact(JsonNode? node) => node switch
     {

@@ -17,12 +17,14 @@ namespace Cratis.Cli.Commands.Build;
 /// </summary>
 public sealed class StudioAiBridge : IAsyncDisposable
 {
+    internal const string TokenPrefix = "cratis-build-ai-";
+
+    readonly Lock _binding = new();
     readonly HttpListener _listener = new();
     readonly StudioBuilderClient _client;
     readonly Action<string> _log;
     readonly CancellationTokenSource _stop = new();
     readonly Task _serving;
-    readonly string _token = StudioCredentials.NewToken();
     volatile ActiveBuild? _active;
 
     StudioAiBridge(StudioBuilderClient client, int port, Action<string> log)
@@ -52,33 +54,36 @@ public sealed class StudioAiBridge : IAsyncDisposable
     /// </summary>
     /// <param name="sliceId">The slice, or <see langword="null"/>.</param>
     /// <param name="orderId">The order being built.</param>
-    public void Bind(string? sliceId, string? orderId) => _active = sliceId is null || orderId is null ? null : new(sliceId, orderId);
+    public void Bind(string? sliceId, string? orderId) => Bind(sliceId, orderId, CancellationToken.None);
 
     /// <summary>
     /// Gets the environment that points an agent, or a generator that calls a model, at the bridge.
     /// </summary>
     /// <returns>The environment values.</returns>
-    public IReadOnlyDictionary<string, string> Environment() => new Dictionary<string, string>(StringComparer.Ordinal)
+    public IReadOnlyDictionary<string, string> Environment()
     {
-        ["ANTHROPIC_BASE_URL"] = Url,
-        ["ANTHROPIC_AUTH_TOKEN"] = _token,
-        ["ANTHROPIC_API_KEY"] = _token,
-        ["OPENAI_BASE_URL"] = $"{Url}/v1",
-        ["OPENAI_API_KEY"] = _token,
-        ["STUDIO_AI_URL"] = $"{Url}/v1",
-        ["STUDIO_AI_TOKEN"] = _token
-    };
+        var token = Token();
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["ANTHROPIC_BASE_URL"] = Url,
+            ["ANTHROPIC_AUTH_TOKEN"] = token,
+            ["ANTHROPIC_API_KEY"] = token,
+            ["OPENAI_BASE_URL"] = $"{Url}/v1",
+            ["OPENAI_API_KEY"] = token,
+            ["STUDIO_AI_URL"] = $"{Url}/v1",
+            ["STUDIO_AI_TOKEN"] = token
+        };
+    }
 
-    /// <summary>
-    /// Gets the token an agent presents, so it can be kept out of what is logged and reported.
-    /// </summary>
+    /// <summary>Gets the active agent token, or an empty string when no lease is active.</summary>
     /// <returns>The token.</returns>
-    public string Token() => _token;
+    public string Token() => _active is { Cancellation.IsCancellationRequested: false } active ? active.Credential : string.Empty;
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
+        Bind(null, null);
         _listener.Close();
         try
         {
@@ -89,6 +94,22 @@ public sealed class StudioAiBridge : IAsyncDisposable
         }
 
         _stop.Dispose();
+    }
+
+    internal void Bind(string? sliceId, string? orderId, CancellationToken lease)
+    {
+        ActiveBuild? retired;
+        lock (_binding)
+        {
+            retired = _active;
+            _active = sliceId is not null && orderId is not null && !_stop.IsCancellationRequested
+                ? new(sliceId, orderId, TokenPrefix + StudioCredentials.NewToken(), CancellationTokenSource.CreateLinkedTokenSource(lease, _stop.Token))
+                : null;
+        }
+
+        if (retired is null) return;
+        using var scope = retired.Scope;
+        scope.Cancel();
     }
 
     static int FreePort()
@@ -150,9 +171,10 @@ public sealed class StudioAiBridge : IAsyncDisposable
 
     async Task Answer(HttpListenerContext context)
     {
+        var active = Authenticate(context.Request);
         try
         {
-            if (!Authorized(context.Request))
+            if (active is null)
             {
                 await Write(context, 401, Error("The request carries no valid token."));
                 return;
@@ -172,17 +194,22 @@ public sealed class StudioAiBridge : IAsyncDisposable
             }
 
             using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-            if (JsonNode.Parse(await reader.ReadToEndAsync(_stop.Token)) is not JsonObject request)
+            if (JsonNode.Parse(await reader.ReadToEndAsync(active.Cancellation)) is not JsonObject request)
             {
                 await Write(context, 400, Error("The request is not a JSON object."));
                 return;
             }
 
-            await Complete(context, request, anthropic: path == "/v1/messages");
+            await Complete(context, request, active, anthropic: path == "/v1/messages");
+        }
+        catch (OperationCanceledException) when (active is not null && (active.Cancellation.IsCancellationRequested || !ReferenceEquals(active, _active)))
+        {
+            context.Response.StatusCode = (int)HttpStatusCode.Conflict;
+            context.Response.Close();
         }
         catch (Exception exception) when (exception is System.Text.Json.JsonException or HttpListenerException or IOException or OperationCanceledException)
         {
-            _log($"The AI bridge could not answer a call: {exception.Message}");
+            _log(BuildRedaction.RedactBridgeTokens($"The AI bridge could not answer a call: {exception.Message}"));
             try
             {
                 await Write(context, 500, Error(exception.Message));
@@ -193,21 +220,16 @@ public sealed class StudioAiBridge : IAsyncDisposable
         }
     }
 
-    async Task Complete(HttpListenerContext context, JsonObject request, bool anthropic)
+    async Task Complete(HttpListenerContext context, JsonObject request, ActiveBuild active, bool anthropic)
     {
-        if (_active is not { } active)
-        {
-            await Write(context, 409, Error("No slice is being built, so there is no lease to make the call under."));
-            return;
-        }
-
         var model = (request["model"] as JsonValue)?.TryGetValue<string>(out var asked) == true ? asked : "studio";
         var gateway = anthropic ? StudioAiTranslation.FromAnthropic(request, active.OrderId) : StudioAiTranslation.FromOpenAi(request, active.OrderId);
-        var (status, answer) = await _client.Chat(active.SliceId, gateway, _stop.Token);
+        var (status, answer) = await Forward(active, gateway);
+        active.Cancellation.ThrowIfCancellationRequested();
         if (status != HttpStatusCode.OK)
         {
             var reason = answer["reason"]?.GetValue<string>() ?? $"Studio answered {(int)status}.";
-            _log($"Studio's AI gateway refused a call: {reason}");
+            _log(BuildRedaction.RedactBridgeTokens($"Studio's AI gateway refused a call: {reason}"));
             await Write(context, (int)status, Error(reason));
             return;
         }
@@ -227,11 +249,28 @@ public sealed class StudioAiBridge : IAsyncDisposable
         }
     }
 
-    bool Authorized(HttpListenerRequest request)
+    Task<(HttpStatusCode Status, JsonObject Answer)> Forward(ActiveBuild active, JsonObject gateway)
     {
-        var presented = request.Headers["x-api-key"] ?? request.Headers["Authorization"]?.Replace("Bearer ", string.Empty, StringComparison.OrdinalIgnoreCase);
-        return presented is not null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(presented.Trim()), Encoding.UTF8.GetBytes(_token));
+        lock (_binding)
+        {
+            if (!ReferenceEquals(active, _active)) throw new OperationCanceledException(active.Cancellation);
+            active.Cancellation.ThrowIfCancellationRequested();
+            return _client.Chat(active.SliceId, gateway, active.Cancellation);
+        }
     }
 
-    sealed record ActiveBuild(string SliceId, string OrderId);
+    ActiveBuild? Authenticate(HttpListenerRequest request)
+    {
+        var active = _active;
+        var presented = request.Headers["x-api-key"] ?? request.Headers["Authorization"]?.Replace("Bearer ", string.Empty, StringComparison.OrdinalIgnoreCase);
+        return active is { Cancellation.IsCancellationRequested: false } && presented is not null &&
+            CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(presented.Trim()), Encoding.UTF8.GetBytes(active.Credential))
+            ? active
+            : null;
+    }
+
+    sealed record ActiveBuild(string SliceId, string OrderId, string Credential, CancellationTokenSource Scope)
+    {
+        public CancellationToken Cancellation { get; } = Scope.Token;
+    }
 }
