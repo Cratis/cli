@@ -52,6 +52,9 @@ function requireComplete(requested, succeeded) {
     assert.deepEqual([...succeeded].sort(), [...requested].sort(), 'Not all requested cases passed exactly once');
 }
 
+// Denylist: every change to a project the CLI compiles in (Cli.csproj and its
+// project references) or to shared build inputs needs the leg. Only prose and
+// test-only projects may skip it.
 function isRelevantPath(path) {
     if (/\.md$/i.test(path) || /^Source\/[^/]+\.(?:Specs|Conformance)\//.test(path)) return false;
     return [
@@ -61,10 +64,7 @@ function isRelevantPath(path) {
         /^[^/]+\.(?:props|targets)$/,
         /^Source\/.*\.(?:props|targets)$/,
         /^Source\/(?:[^/]+\/)*(?:global\.json|nuget\.config)$/i,
-        /^Source\/(?:Templating|Cli\.Generators)\//,
-        /^Source\/Cli\/[^/]+\.(?:cs|csproj)$/,
-        /^Source\/Cli\/(?:Commands\/Extension|Extensions|Registration|Templates|Templating)\//,
-        /^Source\/Cli\/Commands\/Screenplay\/(?:ValidateScreenplay|ScreenplayValidation|PlayFileTargetResolver)[^/]*\.cs$/,
+        /^Source\/(?:Cli|Cli\.Generators|Templating|Environments|Affected)\//,
     ].some(pattern => pattern.test(path));
 }
 
@@ -344,16 +344,24 @@ function selfTest() {
         'Source/Cli/Templating/TemplatePackageSource.cs', 'Source/Cli/Registration/ExtensionBranch.cs',
         'Source/Cli/Program.cs', 'Source/Cli/Cli.csproj', 'Source/Cli.Generators/Generator.cs',
         'Source/Templating/Packages/TemplatePackageStore.cs', 'Source/Cli/Commands/Screenplay/ValidateScreenplayCommand.cs',
+        'Source/Cli/Commands/Render/WorkspaceFile.cs', 'Source/Cli/Commands/Render/CratisRenderAdmission.cs',
+        'Source/Cli/Commands/Screenplay/ScreenplayMcpRoot.cs', 'Source/Cli/Commands/Arc/ArcCommand.cs',
+        'Source/Cli/Commands/Environments/EnvironmentsCommand.cs', 'Source/Environments/EnvironmentStore.cs',
+        'Source/Affected/AffectedProjects.cs', 'Source/Cli/Extensions/Verification/Frontend/Harness/package.json',
     ];
     const irrelevant = [
         'Documentation/reference/extension-verify.md', 'Source/Cli/Extensions/README.md',
         'Source/Cli.Specs/Extensions/Spec.cs', 'Source/Templating.Specs/Fixture/Directory.Build.props',
-        'Source/Cli/Commands/Arc/ArcCommand.cs', 'Source/Cli/Commands/Screenplay/RenderScreenplayCommand.cs',
-        'Integration/Chronicle/Chronicle.csproj', 'Documentation/notes\nSource/Cli/Program.cs',
+        'Source/Environments.Specs/Store/Spec.cs', 'Source/Affected.Specs/Spec.cs',
+        'Source/Templating.Conformance/Case.cs', 'Integration/Chronicle/Chronicle.csproj', 'Documentation/notes\nSource/Cli/Program.cs',
     ];
     const diff = (...paths) => Buffer.from(`${paths.join('\0')}\0`);
     assert.equal(extensionsRequired(diff(...irrelevant)), false);
-    for (const path of relevant) assert.equal(extensionsRequired(diff(irrelevant[0], path)), true, path);
+    for (const path of relevant) {
+        assert.equal(extensionsRequired(diff(path)), true, path);
+        assert.equal(extensionsRequired(diff(irrelevant[0], path)), true, path);
+    }
+    for (const path of irrelevant) assert.equal(extensionsRequired(diff(path)), false, path);
     for (const input of [undefined, Buffer.alloc(0), diff(''), Buffer.from(irrelevant[0]), Buffer.from([0xff, 0])]) {
         assert.equal(extensionsRequired(input), true);
     }
