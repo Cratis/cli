@@ -20,6 +20,8 @@ public record NuGetFeed(string Name, string Url, string? Username = null, string
 /// </summary>
 public static partial class NuGetConfig
 {
+    static int _credentialWarningEmitted;
+
     [System.Text.RegularExpressions.GeneratedRegex("%(?<name>[^%]+)%", System.Text.RegularExpressions.RegexOptions.None, 2000)]
     private static partial System.Text.RegularExpressions.Regex PlaceholderRegex { get; }
 
@@ -41,29 +43,25 @@ public static partial class NuGetConfig
     /// <param name="path">The configuration file path.</param>
     /// <returns>The configured feeds that are not disabled.</returns>
     public static IReadOnlyList<NuGetFeed> ParseFeeds(string path) =>
-        EffectiveFeeds([new(path, Trusted: false)], useDefault: false, canAuthenticate: false);
+        EffectiveFeeds(new([new(path, NuGetConfigPaths.ConfigLevel.Repository)], NuGetConfigPaths.CredentialBlock.None), useDefault: false);
 
-    internal static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory, string userConfig, string? machineConfig = null, string? shellWorkingDirectory = null)
+    internal static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory, string userConfig, string? machineConfig = null, string? shellWorkingDirectory = null) =>
+        EffectiveFeeds(NuGetConfigPaths.Discover(workingDirectory, userConfig, machineConfig, shellWorkingDirectory), useDefault: true);
+
+    static IReadOnlyList<NuGetFeed> EffectiveFeeds(NuGetConfigPaths.Discovery discovery, bool useDefault)
     {
-        var (files, canAuthenticate) = NuGetConfigPaths.Discover(workingDirectory, userConfig, machineConfig, shellWorkingDirectory);
-        if (!canAuthenticate)
-        {
-            Console.Error.WriteLine("Warning: Template feed credentials are disabled because a repository NuGet config was found or the config search path could not be verified. In CI, remove the repository NuGet config and define feeds and %TOKEN% credentials in the user-level NuGet config.");
-        }
-
-        return EffectiveFeeds(files, useDefault: true, canAuthenticate);
-    }
-
-    static IReadOnlyList<NuGetFeed> EffectiveFeeds(IEnumerable<NuGetConfigPaths.Candidate> files, bool useDefault, bool canAuthenticate)
-    {
-        var layers = files.Reverse().Select(file => (File: file, Configuration: NuGetConfigFile.Read(file.Path, file.ReadCredentials))).ToArray();
-        var bindCredentials = canAuthenticate && layers.All(layer => layer.Configuration is not null);
+        var layers = discovery.Files.Reverse().Select(file => new Layer(file, NuGetConfigFile.Read(file.Path))).ToArray();
         var state = new NuGetConfigState();
         for (var priority = 0; priority < layers.Length; priority++)
         {
             var (file, configuration) = layers[priority];
-            state.Apply(file, configuration, priority);
+            if (configuration is not null)
+            {
+                state.ApplyFeeds(file, configuration, priority);
+            }
         }
+
+        var bindCredentials = TryApplyCredentials(state, layers, discovery.Block);
 
         if (useDefault && state.UseDefaultSource)
         {
@@ -75,11 +73,47 @@ public static partial class NuGetConfig
             .Select(source => bindCredentials ? ForSource(source, state.Credentials.GetValueOrDefault(source.Feed.Name)) : source.Feed)];
     }
 
+    static bool TryApplyCredentials(NuGetConfigState state, Layer[] layers, NuGetConfigPaths.CredentialBlock block)
+    {
+        var trustedLayers = layers.Where(layer => layer.File.Level == NuGetConfigPaths.ConfigLevel.UserOrMachine).ToArray();
+        if (block == NuGetConfigPaths.CredentialBlock.None)
+        {
+            foreach (var (file, configuration) in trustedLayers)
+            {
+                if (configuration?.ReadVerifiedCredentials() is not { } credentials)
+                {
+                    block = NuGetConfigPaths.CredentialBlock.Unverifiable;
+                    break;
+                }
+                state.ApplyCredentials(credentials, file);
+            }
+        }
+
+        if (block != NuGetConfigPaths.CredentialBlock.None && trustedLayers.Any(layer => layer.Configuration?.HasCredentialSection == true))
+        {
+            WarnCredentialsDropped(block);
+        }
+        return block == NuGetConfigPaths.CredentialBlock.None;
+    }
+
+    static void WarnCredentialsDropped(NuGetConfigPaths.CredentialBlock block)
+    {
+        if (Interlocked.Exchange(ref _credentialWarningEmitted, 1) != 0)
+        {
+            return;
+        }
+
+        var reason = block == NuGetConfigPaths.CredentialBlock.RepositoryConfig
+            ? "a repository NuGet config was found. Remove it in CI."
+            : "the NuGet config or its search path could not be verified.";
+        Console.Error.WriteLine($"Warning: Template feed credentials were ignored because {reason} In CI, define feeds and %TOKEN% credentials in the user-level NuGet config.");
+    }
+
     static string SourceKey(NuGetFeed feed) =>
         !NuGetClient.IsLocalFolder(feed) && Uri.TryCreate(feed.Url, UriKind.Absolute, out var source) ? source.GetLeftPart(UriPartial.Query) : feed.Url;
 
     static NuGetFeed ForSource(NuGetConfigState.Source source, NuGetConfigState.Credential? credential) =>
-        source.File.Trusted && credential?.File == source.File ? BindCredentials(source.Feed, credential.Values) : source.Feed;
+        credential?.File == source.File ? BindCredentials(source.Feed, credential.Values) : source.Feed;
 
     static NuGetFeed BindCredentials(NuGetFeed feed, NuGetConfigFile.CredentialValues credential)
     {
@@ -121,4 +155,6 @@ public static partial class NuGetConfig
     static string? ExpandEnvironment(string? value) =>
         value is null ? null : PlaceholderRegex.Replace(value, match =>
             Environment.GetEnvironmentVariable(match.Groups["name"].Value) ?? match.Value);
+
+    sealed record Layer(NuGetConfigPaths.Candidate File, NuGetConfigFile? Configuration);
 }

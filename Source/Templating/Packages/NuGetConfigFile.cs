@@ -6,20 +6,23 @@ using System.Xml;
 namespace Cratis.Templating.Packages;
 
 /// <summary>
-/// Validates the supported NuGet XML shape and projects it into settings that no longer depend on XML name resolution.
+/// Reads feed settings and separately checks whether the same document is safe to use for credentials.
 /// </summary>
-/// <param name="Sources">The source settings from this file.</param>
-/// <param name="Disabled">The disabled source settings from this file.</param>
-/// <param name="Credentials">The unexpanded credentials from this file.</param>
-sealed record NuGetConfigFile(
-    NuGetConfigFile.Section<string> Sources,
-    NuGetConfigFile.Section<string> Disabled,
-    NuGetConfigFile.Section<NuGetConfigFile.CredentialValues> Credentials)
+/// <param name="document">The parsed configuration document.</param>
+sealed class NuGetConfigFile(XmlDocument document)
 {
-    static readonly string[] _sourceAttributes = ["protocolVersion", "allowInsecureConnections", "disableTLSCertificateValidation"];
+    const string Sources = "packageSources";
+    const string Disabled = "disabledPackageSources";
+    const string Credentials = "packageSourceCredentials";
+    static readonly string[] _modeledSections = [Sources, Disabled, Credentials];
     static readonly string[] _credentialKeys = ["Username", "Password", "ClearTextPassword", "ValidAuthenticationTypes"];
 
-    internal static NuGetConfigFile? Read(string path, bool readCredentials)
+    internal bool HasCredentialSection => CredentialSections.Any();
+
+    IEnumerable<XmlElement> CredentialSections => document.GetElementsByTagName("*").OfType<XmlElement>()
+        .Where(element => string.Equals(element.LocalName, Credentials, StringComparison.OrdinalIgnoreCase));
+
+    internal static NuGetConfigFile? Read(string path)
     {
         try
         {
@@ -27,42 +30,64 @@ sealed record NuGetConfigFile(
             using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             var document = new XmlDocument { XmlResolver = null };
             document.Load(reader);
-            return ReadConfiguration(document.DocumentElement ?? throw Noncanonical(), readCredentials);
+            return new(document);
         }
         catch (Exception error) when (error is XmlException or IOException or UnauthorizedAccessException)
         {
-            var safePath = string.Concat(path.Select(character => char.IsControl(character) ? '?' : character));
-            Console.Error.WriteLine($"Warning: NuGet config '{safePath}' could not be read as canonical settings. Template feeds will not use credentials.");
             return null;
         }
     }
 
-    static NuGetConfigFile ReadConfiguration(XmlElement root, bool readCredentials)
+    internal Section<string> ReadSources() => ReadFeedSection(Sources, needsValue: true);
+
+    internal Section<string> ReadDisabled() => ReadFeedSection(Disabled, needsValue: false);
+
+    internal Section<CredentialValues>? ReadVerifiedCredentials()
+    {
+        try
+        {
+            var root = document.DocumentElement ?? throw Noncanonical();
+            var sections = GetCanonicalSections(root);
+            ValidateFeedSection(root, sections.GetValueOrDefault(Sources), Sources, ReadSource);
+            ValidateFeedSection(root, sections.GetValueOrDefault(Disabled), Disabled, ReadDisabledEntry);
+            var credentialSection = sections.GetValueOrDefault(Credentials);
+            if (CredentialSections.Any(section => section != credentialSection && section.ParentNode != credentialSection))
+            {
+                throw Noncanonical();
+            }
+
+            return ReadSection(credentialSection, Credentials, ReadCredential);
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
+    }
+
+    static KeyValuePair<string, string>? ReadFeedEntry(XmlElement element, bool needsValue)
+    {
+        var key = element.GetAttributeNode("key")?.Value;
+        var value = element.GetAttributeNode("value")?.Value;
+        return key is not null && (!needsValue || value is not null) ? new(key, value ?? string.Empty) : null;
+    }
+
+    static Dictionary<string, XmlElement> GetCanonicalSections(XmlElement root)
     {
         if (CanonicalName(root) != "configuration" || root.HasAttributes)
         {
             throw Noncanonical();
         }
 
-        // Unrelated sections are not consumed; modeled sections must have one exact spelling and occurrence.
         Dictionary<string, XmlElement> sections = [with(StringComparer.OrdinalIgnoreCase)];
-        foreach (var (name, element) in Children(root))
+        foreach (var element in root.ChildNodes.OfType<XmlElement>())
         {
-            if (!readCredentials && string.Equals(name, "packageSourceCredentials", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!sections.TryAdd(name, element))
+            if (_modeledSections.Contains(element.LocalName, StringComparer.OrdinalIgnoreCase) &&
+                !sections.TryAdd(CanonicalName(element), element))
             {
                 throw Noncanonical();
             }
         }
-
-        return new(
-            ReadSection(sections.GetValueOrDefault("packageSources"), "packageSources", ReadSource),
-            ReadSection(sections.GetValueOrDefault("disabledPackageSources"), "disabledPackageSources", ReadDisabled),
-            ReadSection(sections.GetValueOrDefault("packageSourceCredentials"), "packageSourceCredentials", ReadCredentials));
+        return sections;
     }
 
     static Section<T> ReadSection<T>(XmlElement? section, string name, Func<string, XmlElement, KeyValuePair<string, T>> readEntry)
@@ -114,13 +139,13 @@ sealed record NuGetConfigFile(
 
     static KeyValuePair<string, string> ReadSource(string tag, XmlElement element)
     {
-        var entry = ReadAdd(tag, element, needsValue: true, _sourceAttributes);
+        var entry = ReadAdd(tag, element, needsValue: true, allowSourceMetadata: true);
         return !string.IsNullOrWhiteSpace(entry.Value) ? entry : throw Noncanonical();
     }
 
-    static KeyValuePair<string, string> ReadDisabled(string tag, XmlElement element) => ReadAdd(tag, element, needsValue: false);
+    static KeyValuePair<string, string> ReadDisabledEntry(string tag, XmlElement element) => ReadAdd(tag, element, needsValue: false);
 
-    static KeyValuePair<string, CredentialValues> ReadCredentials(string tag, XmlElement element)
+    static KeyValuePair<string, CredentialValues> ReadCredential(string tag, XmlElement element)
     {
         if (element.HasAttributes)
         {
@@ -159,23 +184,28 @@ sealed record NuGetConfigFile(
         return new(values.GetValueOrDefault("Username"), clearText, encoded);
     }
 
-    static KeyValuePair<string, string> ReadAdd(string tag, XmlElement element, bool needsValue, string[]? extraAttributes = null)
+    static KeyValuePair<string, string> ReadAdd(string tag, XmlElement element, bool needsValue, bool allowSourceMetadata = false)
     {
         if (tag != "add" || Children(element).Any())
         {
             throw Noncanonical();
         }
 
-        var (key, value) = ReadAddAttributes(element, extraAttributes);
+        var (key, value) = ReadAddAttributes(element, allowSourceMetadata);
         return !needsValue || value is not null ? new(key, value ?? string.Empty) : throw Noncanonical();
     }
 
-    static (string Key, string? Value) ReadAddAttributes(XmlElement element, string[]? extraAttributes)
+    static (string Key, string? Value) ReadAddAttributes(XmlElement element, bool allowSourceMetadata)
     {
         string? key = null;
         string? value = null;
         foreach (XmlAttribute attribute in element.Attributes)
         {
+            if (allowSourceMetadata && IsSourceMetadata(attribute))
+            {
+                continue;
+            }
+
             switch (CanonicalName(attribute))
             {
                 case "key":
@@ -184,15 +214,17 @@ sealed record NuGetConfigFile(
                 case "value":
                     value = attribute.Value;
                     break;
-                case var name when extraAttributes?.Contains(name, StringComparer.Ordinal) == true:
-                    // Accept NuGet source metadata without changing the CLI's transport policy.
-                    break;
                 default:
                     throw Noncanonical();
             }
         }
         return !string.IsNullOrWhiteSpace(key) ? (key, value) : throw Noncanonical();
     }
+
+    static bool IsSourceMetadata(XmlAttribute attribute) =>
+        attribute.Prefix == "xmlns" ||
+        (!string.Equals(attribute.LocalName, "key", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(attribute.LocalName, "value", StringComparison.OrdinalIgnoreCase));
 
     static IEnumerable<(string Name, XmlElement Element)> Children(XmlElement container)
     {
@@ -213,6 +245,38 @@ sealed record NuGetConfigFile(
         node.NamespaceURI.Length == 0 && node.Prefix.Length == 0 ? node.LocalName : throw Noncanonical();
 
     static XmlException Noncanonical() => new("Unsupported NuGet configuration shape.");
+
+    Section<string> ReadFeedSection(string name, bool needsValue)
+    {
+        List<KeyValuePair<string, string>> entries = [];
+        var clearsInherited = false;
+        foreach (var child in FeedSections(name).SelectMany(section => section.ChildNodes.OfType<XmlElement>()).Where(child => child.NamespaceURI.Length == 0))
+        {
+            if (child.Name == "clear")
+            {
+                clearsInherited = true;
+                entries.Clear();
+            }
+            else if (child.Name == "add" && ReadFeedEntry(child, needsValue) is { } entry)
+            {
+                entries.Add(entry);
+            }
+        }
+        return new(clearsInherited, entries);
+    }
+
+    IEnumerable<XmlElement> FeedSections(string name) => document.GetElementsByTagName(name, string.Empty).OfType<XmlElement>();
+
+    void ValidateFeedSection(XmlElement root, XmlElement? section, string name, Func<string, XmlElement, KeyValuePair<string, string>> readEntry)
+    {
+        // Lenient discovery can also see nested sections. They must not change the sources used with credentials.
+        if (FeedSections(name).Any(element => element.ParentNode != root))
+        {
+            throw Noncanonical();
+        }
+
+        _ = ReadSection(section, name, readEntry);
+    }
 
     internal sealed record Section<T>(bool ClearsInherited, IReadOnlyList<KeyValuePair<string, T>> Entries);
 

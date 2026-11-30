@@ -25,6 +25,7 @@ public class when_the_source_and_credential_share_a_trusted_config : a_feed
         Environment.SetEnvironmentVariable(_variable, fixture.Password);
         var source = Entry(fixture.Name, fixture.Url);
         source.SetAttributeValue("protocolVersion", "3");
+        source.SetAttributeValue("minPublishAgeHours", "12");
         source.SetAttributeValue("allowInsecureConnections", "false");
         source.SetAttributeValue("disableTLSCertificateValidation", "false");
         new XElement("configuration",
@@ -54,6 +55,23 @@ public class when_the_source_and_credential_share_a_trusted_config : a_feed
         version.ShouldEqual(Version);
         RequestsAt(FeedOrigin, "/index.json").ShouldContainOnly(Authentication.Feed);
         RequestsAt(ResourceOrigin, VersionPath).ShouldContainOnly(sameOrigin ? Authentication.Feed : Authentication.None);
+        RequestCount.ShouldEqual(2);
+    }
+
+    [Fact]
+    async Task should_use_the_feed_without_authentication_when_the_credential_shape_is_unsupported()
+    {
+        var path = Path.Combine(Path.GetDirectoryName(_config)!, "unsupported.config");
+        var config = XElement.Load(_config);
+        config.Element("packageSourceCredentials")!.Elements().Single().Add(Entry("UnsupportedCredentialSetting", "example"));
+        config.Save(path);
+
+        var feed = NuGetConfig.DiscoverFeeds(_checkout, path).Single();
+        var version = await LatestVersionFrom(feed);
+
+        version.ShouldEqual(Version);
+        RequestsAt(FeedOrigin, "/index.json").ShouldContainOnly(Authentication.None);
+        RequestsAt(FeedOrigin, VersionPath).ShouldContainOnly(Authentication.None);
         RequestCount.ShouldEqual(2);
     }
 

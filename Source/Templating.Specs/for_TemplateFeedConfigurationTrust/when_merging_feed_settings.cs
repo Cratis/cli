@@ -32,8 +32,6 @@ public class when_merging_feed_settings : Specification
     [InlineData("add and disable then clear the source section")]
     [InlineData("repository false entry leaves an inherited source disabled")]
     [InlineData("last disable wins across multiple sections")]
-    [InlineData("malformed repository configuration")]
-    [InlineData("repository override has no source URL")]
     void should_not_offer_an_inherited_source_when_the_effective_configuration_excludes_it(string scenario)
     {
         var path = Path.Combine(_checkout, "NuGet.Config");
@@ -52,15 +50,30 @@ public class when_merging_feed_settings : Specification
             case "last disable wins across multiple sections":
                 WriteConfig(path, Disabled(Add(Private, "false")), Disabled(new XElement("clear"), Add(Private, "TRUE")));
                 break;
-            case "repository override has no source URL":
-                WriteConfig(path, Sources(new XElement("add", new XAttribute("key", Private))));
-                break;
-            case "malformed repository configuration":
-                File.WriteAllText(path, "<configuration><packageSources><clear/>");
-                break;
         }
 
         NuGetConfig.DiscoverFeeds(_checkout, _userConfig).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("<configuration><packageSources><clear/>")]
+    [InlineData("<configuration><packageSources><add key='private'/></packageSources></configuration>")]
+    void should_keep_inherited_sources_when_a_repository_config_has_no_readable_source_settings(string document)
+    {
+        File.WriteAllText(Path.Combine(_checkout, "NuGet.Config"), document);
+
+        var feed = NuGetConfig.DiscoverFeeds(_checkout, _userConfig).Single();
+
+        feed.Url.ShouldEqual(TrustedUrl);
+        feed.Password.ShouldBeNull();
+    }
+
+    [Fact]
+    void should_fall_back_to_nuget_org_when_the_only_config_is_malformed()
+    {
+        File.WriteAllText(_userConfig, "<configuration><packageSources><clear/>");
+
+        NuGetConfig.DiscoverFeeds(_checkout, _userConfig).Single().Url.ShouldEqual("https://api.nuget.org/v3/index.json");
     }
 
     [Theory]
@@ -80,14 +93,10 @@ public class when_merging_feed_settings : Specification
         NuGetConfig.DiscoverFeeds(_checkout, _userConfig).ShouldBeEmpty();
     }
 
-    [Theory]
-    [InlineData("packageSources", RepositoryUrl)]
-    [InlineData("disabledPackageSources", "false")]
-    void should_not_offer_feeds_when_a_source_entry_is_between_duplicate_clears(string section, string value)
+    [Fact]
+    void should_not_offer_feeds_when_the_source_section_ends_with_a_clear()
     {
-        var entry = Add(Private, value);
-        WriteConfig(Path.Combine(_checkout, "NuGet.Config"),
-            new XElement(section, new XElement("clear"), entry, new XElement("clear")));
+        WriteConfig(Path.Combine(_checkout, "NuGet.Config"), Sources(new XElement("clear"), Add(Private, RepositoryUrl), new XElement("clear")));
 
         NuGetConfig.DiscoverFeeds(_checkout, _userConfig).ShouldBeEmpty();
     }

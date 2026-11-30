@@ -168,6 +168,34 @@ public class when_resolving_repository_feeds : Specification
         feed.Password.ShouldBeNull();
     }
 
+    [Fact]
+    async Task should_not_authenticate_when_a_user_config_is_inside_the_resolved_checkout_root()
+    {
+        Directory.CreateDirectory(Path.Combine(_checkout, ".git"));
+        var alias = Path.Combine(_root, "checkout-link");
+        var work = Path.Combine(_checkout, "work");
+        var outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
+        CreateLink(() => Directory.CreateSymbolicLink(alias, _checkout));
+        CreateLink(() => Directory.CreateSymbolicLink(work, outside));
+        var userConfig = Path.Combine(_checkout, ".nuget", ConfigName);
+        WriteConfig(userConfig, TrustedUrl, credential: true);
+
+        var feed = NuGetConfig.DiscoverFeeds(Path.Combine(alias, "work"), userConfig).Single();
+
+        await AssertAnonymousRequests(feed, TrustedUrl);
+    }
+
+    [Fact]
+    async Task should_not_authenticate_when_the_machine_config_path_is_not_a_file()
+    {
+        Directory.CreateDirectory(_machineConfig);
+        WriteConfig(_userConfig, TrustedUrl, credential: true);
+
+        var feed = NuGetConfig.DiscoverFeeds(_checkout, _userConfig, _machineConfig).Single();
+
+        await AssertAnonymousRequests(feed, TrustedUrl);
+    }
+
     [Theory]
     [InlineData(".git")]
     [InlineData(".hg")]

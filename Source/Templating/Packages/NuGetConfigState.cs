@@ -4,7 +4,7 @@
 namespace Cratis.Templating.Packages;
 
 /// <summary>
-/// Applies validated configuration files from lowest to highest precedence, retaining the file of each definition.
+/// Applies feed settings and verified credentials from lowest to highest precedence, retaining each definition's file.
 /// </summary>
 sealed class NuGetConfigState
 {
@@ -21,21 +21,22 @@ sealed class NuGetConfigState
         .OrderByDescending(source => source.Priority)
         .ThenBy(source => source.Position);
 
-    internal void Apply(NuGetConfigPaths.Candidate file, NuGetConfigFile? configuration, int priority)
+    internal void ApplyFeeds(NuGetConfigPaths.Candidate file, NuGetConfigFile configuration, int priority)
     {
-        if (configuration is null)
-        {
-            // Rejected settings may have changed any inherited source. Keep only sources explicitly added above this layer.
-            _sources.Clear();
-            _disabled.Clear();
-            Credentials.Clear();
-            _sourcesConfigured = true;
-            return;
-        }
+        ApplySources(configuration.ReadSources(), file, priority);
+        ApplyDisabled(configuration.ReadDisabled());
+    }
 
-        ApplySources(configuration.Sources, file, priority);
-        ApplyDisabled(configuration.Disabled);
-        ApplyCredentials(configuration.Credentials, file);
+    internal void ApplyCredentials(NuGetConfigFile.Section<NuGetConfigFile.CredentialValues> section, NuGetConfigPaths.Candidate file)
+    {
+        if (section.ClearsInherited)
+        {
+            Credentials.Clear();
+        }
+        foreach (var (name, values) in section.Entries)
+        {
+            Credentials[name] = new(file, values);
+        }
     }
 
     void ApplySources(NuGetConfigFile.Section<string> section, NuGetConfigPaths.Candidate file, int priority)
@@ -60,22 +61,6 @@ sealed class NuGetConfigState
             _disabled.Clear();
         }
         _disabled.UnionWith(section.Entries.Select(entry => entry.Key));
-    }
-
-    void ApplyCredentials(NuGetConfigFile.Section<NuGetConfigFile.CredentialValues> section, NuGetConfigPaths.Candidate file)
-    {
-        if (section.ClearsInherited)
-        {
-            Credentials.Clear();
-        }
-        foreach (var (name, values) in section.Entries)
-        {
-            Credentials[name] = new(file, values);
-        }
-        if (file.InsideCheckout && section.Entries.Count > 0)
-        {
-            Console.Error.WriteLine("Warning: NuGet user or machine config credentials were ignored because the config path crosses the source tree.");
-        }
     }
 
     internal sealed record Source(NuGetFeed Feed, NuGetConfigPaths.Candidate File, int Priority, int Position);

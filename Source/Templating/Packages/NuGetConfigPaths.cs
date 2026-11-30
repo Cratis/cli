@@ -12,6 +12,19 @@ static class NuGetConfigPaths
 {
     static readonly string[] _repositoryMarkers = [".git", ".hg", ".jj", ".svn"];
 
+    internal enum ConfigLevel
+    {
+        Repository,
+        UserOrMachine
+    }
+
+    internal enum CredentialBlock
+    {
+        None,
+        RepositoryConfig,
+        Unverifiable
+    }
+
     internal static Discovery Discover(string workingDirectory, string userConfig, string? machineConfig, string? shellWorkingDirectory)
     {
         var logical = GetLogicalPath(workingDirectory);
@@ -19,14 +32,22 @@ static class NuGetConfigPaths
         var shellPath = GetShellPath(shellWorkingDirectory, physical);
         var invocationPaths = new[] { shellPath, logical, physical }.OfType<string>().Distinct().ToArray();
         var scans = invocationPaths.SelectMany(Ancestors).Distinct().Select(ScanDirectory).ToArray();
-        var roots = invocationPaths.Concat(scans.Where(scan => scan.HasRepositoryMarker).Select(scan => scan.Directory)).Distinct().ToArray();
-        var repositoryFiles = scans.Select(scan => scan.Config).OfType<string>().Select(path => new Candidate(path, Trusted: false, ReadCredentials: false));
-        var userAndMachineFiles = new[] { userConfig, machineConfig }.OfType<string>()
-            .Where(path => Path.IsPathFullyQualified(path) && File.Exists(path))
-            .Select(path => Classify(path, roots));
+        var markedRoots = scans.Where(scan => scan.HasRepositoryMarker).Select(scan => scan.Directory).ToArray();
+        var resolvedRoots = markedRoots.Select(root => ResolvePhysicalPath(root)).ToArray();
+        var roots = invocationPaths.Concat(markedRoots).Concat(resolvedRoots.OfType<string>()).Distinct().ToArray();
+        var repositoryFiles = scans.Select(scan => scan.Config).OfType<string>().Select(path => new Candidate(path, ConfigLevel.Repository));
+        var trustedFiles = new[] { userConfig, machineConfig }.OfType<string>().Select(path => InspectTrustedPath(path, roots)).ToArray();
+        var block = scans.Any(scan => scan.HasConfig) ? CredentialBlock.RepositoryConfig : CredentialBlock.None;
+        if (block == CredentialBlock.None && !IsVerified(physical, scans, resolvedRoots, trustedFiles))
+        {
+            block = CredentialBlock.Unverifiable;
+        }
 
-        return new([.. repositoryFiles, .. userAndMachineFiles], physical is not null && scans.All(scan => scan.AllowsCredentials));
+        return new([.. repositoryFiles, .. trustedFiles.Select(file => file.Config).OfType<Candidate>()], block);
     }
+
+    static bool IsVerified(string? physical, DirectoryScan[] scans, string?[] resolvedRoots, TrustedInspection[] trustedFiles) =>
+        physical is not null && scans.All(scan => scan.Verified) && resolvedRoots.All(root => root is not null) && trustedFiles.All(file => file.Verified);
 
     static string? GetShellPath(string? shellWorkingDirectory, string? physical)
     {
@@ -63,11 +84,11 @@ static class NuGetConfigPaths
             // Preserve the existing source precedence. A match that cannot supply sources still blocks credentials.
             var config = matches.OrderBy(ConfigNamePriority).ThenBy(path => path, StringComparer.Ordinal).FirstOrDefault(HasConfigFileTarget);
             var hasRepositoryMarker = entries.Any(path => _repositoryMarkers.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase));
-            return new(directory, config, hasRepositoryMarker, AllowsCredentials: matches.Length == 0);
+            return new(directory, config, hasRepositoryMarker, HasConfig: matches.Length > 0, Verified: true);
         }
         catch (Exception error) when (IsPathFailure(error))
         {
-            return new(directory, null, HasRepositoryMarker: false, AllowsCredentials: false);
+            return new(directory, null, HasRepositoryMarker: false, HasConfig: false, Verified: false);
         }
     }
 
@@ -81,11 +102,26 @@ static class NuGetConfigPaths
         _ => 3
     };
 
-    static Candidate Classify(string path, string[] roots)
+    static TrustedInspection InspectTrustedPath(string path, string[] roots)
     {
-        var boundary = new RepositoryBoundary(roots);
-        var resolved = ResolvePhysicalPath(path, boundary.ContainsComponent);
-        return new(resolved ?? path, Trusted: resolved is not null, boundary.Crossed);
+        try
+        {
+            if (!Path.IsPathFullyQualified(path) || File.GetAttributes(path).HasFlag(FileAttributes.Directory))
+            {
+                return new(null, Verified: false);
+            }
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new(null, Verified: true);
+        }
+        catch (Exception error) when (IsPathFailure(error))
+        {
+            return new(null, Verified: false);
+        }
+
+        var resolved = ResolvePhysicalPath(path, component => roots.Any(root => Contains(root, component)));
+        return new(new Candidate(resolved ?? path, ConfigLevel.UserOrMachine), Verified: resolved is not null);
     }
 
     static IEnumerable<string> Ancestors(string path)
@@ -164,16 +200,11 @@ static class NuGetConfigPaths
             : null;
     }
 
-    internal readonly record struct Discovery(IReadOnlyList<Candidate> Files, bool CanAuthenticate);
+    internal readonly record struct Discovery(IReadOnlyList<Candidate> Files, CredentialBlock Block);
 
-    internal readonly record struct Candidate(string Path, bool Trusted, bool InsideCheckout = false, bool ReadCredentials = true);
+    readonly record struct DirectoryScan(string Directory, string? Config, bool HasRepositoryMarker, bool HasConfig, bool Verified);
 
-    readonly record struct DirectoryScan(string Directory, string? Config, bool HasRepositoryMarker, bool AllowsCredentials);
+    readonly record struct TrustedInspection(Candidate? Config, bool Verified);
 
-    sealed class RepositoryBoundary(string[] roots)
-    {
-        internal bool Crossed { get; private set; }
-
-        internal bool ContainsComponent(string component) => Crossed = roots.Any(root => Contains(root, component));
-    }
+    internal sealed record Candidate(string Path, ConfigLevel Level);
 }
