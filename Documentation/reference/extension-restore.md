@@ -16,10 +16,12 @@ cratis extension restore [--locked] [--root <PATH>] [--source <FOLDER|oci://HOST
 
 For every `extension` line in the model's systems:
 
-1. **The lock pins it for the same range.** The cache is checked by the pinned digest and contract hash. A hit is reported as
-   `cached`. A miss fetches exactly the pinned release: first from the `extensions` folder beside the lock, then from
-   `--source`, then from the registry. The package must still have the pinned digest and contract hash, and must pass the
-   [trust checks](extension.md#trust). It is then stored in the cache and reported as `restored`. A range is never looked at.
+1. **The lock pins it for the same range.** Restore verifies the exact pinned release. It checks the `extensions` folder
+   beside the lock first. With `--source`, it then checks only the selected folder or mirror: a miss fails without falling
+   back to the original registry or to cached package evidence. Without `--source`, it checks cached package evidence before
+   fetching from the origin. The package must still have the pinned digest and contract hash and pass the
+   [trust checks](extension.md#trust). A verified cached contract is reported as `cached`; when the cache needs filling, the
+   package is reported as `restored`. The version is never re-resolved.
 2. **The lock does not pin it, or pins it for another range.** The reference is resolved to the newest release in its range
    (the newest release when the line names no version), checked, stored, and a lock entry is written with the version, digest,
    contract hash and publisher. It is reported as `pinned`.
@@ -44,7 +46,12 @@ The cache is still filled for pinned references, so the compiler step that follo
 | --- | --- |
 | `--locked` | Fail instead of resolving a reference the lock does not pin; never write the lock. |
 | `--root <PATH>` | The model root. See [shared options](extension.md#options-every-extension-command-shares). |
-| `--source <FOLDER\|oci://HOST/PREFIX>` | Fetch from a [vendored](extension-vendor.md) folder or a private mirror. |
+| `--source <FOLDER\|oci://HOST/PREFIX>` | Fetch from a [vendored](extension-vendor.md) folder or private mirror instead of the origin. No origin fallback. |
+
+An explicit source supports offline restore of signed OCI packages with the publisher and key fingerprint already allowed in
+`.cratis/extensions.json`. npm packages cannot be verified offline: a copied package cannot vouch for its own registry key.
+With `--source`, even a signed npm folder copy fails verification without looking up the key at the origin. Without
+`--source`, verifying npm signatures still requires the configured npm registry.
 
 ## Example
 
@@ -71,3 +78,5 @@ are shared by every extension command.
 - [`cratis extension update`](extension-update.md) moves a pin to a newer release.
 - [`cratis extension vendor`](extension-vendor.md) copies the locked packages for offline restores.
 - [Extension contracts](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/extension-contracts.md) and the [Screenplay tool's restore](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/tool.md#restore-extensions).
+- [Stage extension packages](https://github.com/Cratis/Stage/blob/main/Documentation/extensions/packages.md) explains deployment package formats.
+- [Building an extension](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/building-an-extension.md) shows how to author one.

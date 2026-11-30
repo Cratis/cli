@@ -149,6 +149,7 @@ public class when_a_registry_supplies_another_authority
             Intercept = request =>
             {
                 if (request.Headers.Authorization is null) return Challenge("Basic realm=\"packages\"");
+                if (request.Method == HttpMethod.Get) return null;
                 return new(HttpStatusCode.Accepted) { Headers = { Location = new("https://uploads.example.invalid/upload") } };
             }
         };
@@ -160,7 +161,8 @@ public class when_a_registry_supplies_another_authority
         var failure = (ExtensionFailure)await Catch.Exception(() => registry.Push(package, CancellationToken.None));
 
         failure.Kind.ShouldEqual(ExtensionFailureKind.Mismatched);
-        server.Requests.Count.ShouldEqual(2);
+        server.Requests.TrueForAll(path => path.StartsWith("/v2/", StringComparison.Ordinal)).ShouldBeTrue();
+        server.Served($"/v2/{OciArtifact.Repository}/blobs/uploads/").ShouldBeTrue();
         server.Authorizations[^1].ShouldNotBeNull();
         credentials.Asked.ShouldEqual(1);
     }

@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.Json.Nodes;
+
 namespace Cratis.Cli.Extensions.for_ExtensionService;
 
 public class when_using_local_package_evidence
@@ -45,23 +47,16 @@ public class when_using_local_package_evidence
     [InlineData("anchor", ExtensionFailureKind.SignatureInvalid)]
     [InlineData("publisher", ExtensionFailureKind.SignatureInvalid)]
     [InlineData("resolved", ExtensionFailureKind.Mismatched)]
+    [InlineData("unsigned", ExtensionFailureKind.NotSigned)]
     public async Task should_check_vendored_bytes_and_signed_evidence(string change, ExtensionFailureKind expected)
     {
         using var project = new ExtensionProject();
         project.AllowPublisher();
         var pinned = ExtensionPackageFactory.Signed("2.3.1", ExtensionContracts.Stripe2);
         project.Lock("2", pinned);
-        var signature = pinned.Signature!;
-        var copy = change switch
-        {
-            "part" => pinned with { Parts = [.. pinned.Parts.SkipLast(1), pinned.Parts[^1] with { Content = [1, 2, 3] }] },
-            "sidecar" => pinned with { Contract = [1, 2, 3] },
-            "anchor" => pinned with { Signature = signature with { Anchor = SignatureAnchor.Registry } },
-            "publisher" => pinned with { Signature = signature with { Publisher = "https://github.com/other" } },
-            _ => pinned with { Resolved = "ghcr.io/other/stripe" }
-        };
         var store = new VendoredExtensionStore(project.Workspace().VendorFolder);
-        await store.Push(copy, CancellationToken.None);
+        await store.Push(pinned, CancellationToken.None);
+        TamperWithCopy(store.FolderOf(pinned.Digest), pinned, change);
         var before = project.LockText;
         var report = await project.Service().Restore(project.Workspace(), true, CancellationToken.None);
 
@@ -107,5 +102,27 @@ public class when_using_local_package_evidence
 
         report.Outcomes.Single().Failure.ShouldEqual(ExtensionFailureKind.Unreachable);
         report.LockChanged.ShouldBeFalse();
+    }
+
+    static void TamperWithCopy(string folder, RegistryPackage package, string change)
+    {
+        if (change == "part" || change == "sidecar")
+        {
+            var path = change == "part" ? Path.Combine("parts", package.Parts[^1].Name) : "contract.extension";
+            File.WriteAllBytes(Path.Combine(folder, path), [1, 2, 3]);
+            return;
+        }
+
+        var descriptorPath = Path.Combine(folder, "package.json");
+        var descriptor = JsonNode.Parse(File.ReadAllText(descriptorPath))!;
+        switch (change)
+        {
+            case "anchor": descriptor["signature"]!["anchor"] = (int)SignatureAnchor.Registry; break;
+            case "publisher": descriptor["signature"]!["publisher"] = "https://github.com/other"; break;
+            case "resolved": descriptor["resolved"] = "ghcr.io/other/stripe"; break;
+            case "unsigned": descriptor["signature"] = null; break;
+        }
+
+        File.WriteAllText(descriptorPath, descriptor.ToJsonString());
     }
 }
