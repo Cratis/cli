@@ -197,7 +197,10 @@ Repository-level `NuGet.Config` can add or override feeds, but those feeds are u
 credentials. For an authenticated feed in CI, define both the HTTPS source and its
 `packageSourceCredentials` entry with a `%TOKEN%` password in the same user config
 (`~/.nuget/NuGet/NuGet.Config`, outside the checkout). Set `TOKEN` from your CI secret store
-and do not override that feed in repository config.
+and do not override that feed in repository config. The user or machine config must not be
+inside the invocation directory or source tree, even through a symlink. The CLI looks for
+`.git`, `.hg`, `.jj`, or `.svn` in ancestor directories to identify the source tree and warns
+when it ignores user or machine config credentials for this reason.
 
 Authenticated feeds must use HTTPS. The CLI sends credentials only to the configured source's
 scheme, host, and port, and does not follow redirects on authenticated requests. Package resources on a different origin are requested without the

@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text;
+
 namespace Cratis.Templating.Packages;
 
 /// <summary>
@@ -8,6 +10,9 @@ namespace Cratis.Templating.Packages;
 /// </summary>
 static class NuGetConfigPaths
 {
+    static readonly string[] _configNames = ["nuget.config", "NuGet.config", "NuGet.Config"];
+    static readonly string[] _repositoryMarkers = [".git", ".hg", ".jj", ".svn"];
+
     internal static IEnumerable<Candidate> Discover(string workingDirectory, string userConfig, string? machineConfig)
     {
         var logical = Path.GetFullPath(workingDirectory);
@@ -15,23 +20,27 @@ static class NuGetConfigPaths
         var invocationPaths = new[] { logical, physical }.OfType<string>().Distinct().ToArray();
         foreach (var directory in invocationPaths.SelectMany(Ancestors).Distinct())
         {
-            foreach (var name in new[] { "nuget.config", "NuGet.Config" })
+            var path = _configNames
+                .Select(name => Path.Combine(directory, name))
+                .FirstOrDefault(File.Exists);
+            if (path is not null)
             {
-                var path = Path.Combine(directory, name);
-                if (File.Exists(path))
-                {
-                    yield return new(path, Trusted: false);
-                }
+                yield return new(path, Trusted: false);
             }
         }
 
-        var roots = invocationPaths.Concat(invocationPaths.SelectMany(Ancestors).Where(HasGitMarker)).Distinct().ToArray();
-        bool IsRepositoryPath(string path) => roots.Any(root => Contains(root, path));
-        foreach (var path in new[] { userConfig, machineConfig }.OfType<string>().Where(File.Exists))
+        var roots = invocationPaths.Concat(invocationPaths.SelectMany(Ancestors).Where(HasRepositoryMarker)).Distinct().ToArray();
+        foreach (var path in new[] { userConfig, machineConfig }.OfType<string>().Where(path => Path.IsPathFullyQualified(path) && File.Exists(path)))
         {
-            var resolved = physical is not null && Path.IsPathFullyQualified(path) ? ResolvePhysicalPath(path, IsRepositoryPath) : null;
-            yield return new(resolved ?? path, Trusted: resolved is not null);
+            yield return Classify(path, physical is not null, roots);
         }
+    }
+
+    static Candidate Classify(string path, bool invocationResolved, string[] roots)
+    {
+        var boundary = new RepositoryBoundary(roots);
+        var resolved = ResolvePhysicalPath(path, boundary.ContainsComponent);
+        return new(resolved ?? path, Trusted: invocationResolved && resolved is not null, boundary.Crossed);
     }
 
     static IEnumerable<string> Ancestors(string path)
@@ -42,16 +51,18 @@ static class NuGetConfigPaths
         }
     }
 
-    static bool HasGitMarker(string directory)
-    {
-        var marker = Path.Combine(directory, ".git");
-        return Directory.Exists(marker) || File.Exists(marker);
-    }
+    static bool HasRepositoryMarker(string directory) => _repositoryMarkers
+        .Select(marker => Path.Combine(directory, marker))
+        .Any(marker => Directory.Exists(marker) || File.Exists(marker));
 
     static bool Contains(string root, string path)
     {
-        var relative = Path.GetRelativePath(root, path);
-        return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
+        // Filesystems may fold case (including mounted volumes) and Unicode normalization independently of the OS.
+        // Treat an ambiguous match as inside the repository, even on filesystems that distinguish these spellings.
+        var directory = Path.TrimEndingDirectorySeparator(root.Normalize(NormalizationForm.FormC));
+        var candidate = Path.TrimEndingDirectorySeparator(path.Normalize(NormalizationForm.FormC));
+        return string.Equals(candidate, directory, StringComparison.OrdinalIgnoreCase) ||
+            candidate.StartsWith(Path.EndsInDirectorySeparator(directory) ? directory : directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     static string? ResolvePhysicalPath(string path, Func<string, bool>? isRepositoryPath = null)
@@ -112,5 +123,12 @@ static class NuGetConfigPaths
     static bool IsUnresolvedReparsePoint(FileInfo entry) =>
         (entry.Exists || Directory.Exists(entry.FullName)) && entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
 
-    internal readonly record struct Candidate(string Path, bool Trusted);
+    internal readonly record struct Candidate(string Path, bool Trusted, bool InsideCheckout = false);
+
+    sealed class RepositoryBoundary(string[] roots)
+    {
+        internal bool Crossed { get; private set; }
+
+        internal bool ContainsComponent(string component) => Crossed = roots.Any(root => Contains(root, component));
+    }
 }

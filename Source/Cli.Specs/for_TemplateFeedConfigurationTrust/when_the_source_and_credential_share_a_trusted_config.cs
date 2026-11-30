@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Xml;
 using System.Xml.Linq;
 using Cratis.Cli.for_TemplateFeedAuthority.given;
 using Cratis.Templating.Packages;
@@ -20,22 +21,26 @@ public class when_the_source_and_credential_share_a_trusted_config : a_feed
         _checkout = Directory.CreateDirectory(Path.Combine(_root, "checkout")).FullName;
         var user = Directory.CreateDirectory(Path.Combine(_root, "checkout-user")).FullName;
         _config = Path.Combine(user, "NuGet.Config");
-        var fixture = FeedAt(FeedOrigin);
+        var fixture = FeedAt(FeedOrigin) with { Name = "private feed" };
         Environment.SetEnvironmentVariable(_variable, fixture.Password);
         new XElement("configuration",
             new XElement("packageSources", Entry(fixture.Name, fixture.Url)),
             new XElement("packageSourceCredentials",
-                new XElement(fixture.Name, Entry("Username", fixture.Username!), Entry("ClearTextPassword", $"%{_variable}%"))))
+                new XElement(XmlConvert.EncodeLocalName(fixture.Name), Entry("Username", fixture.Username!), Entry("ClearTextPassword", $"%{_variable}%"))))
             .Save(_config);
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    async Task should_authenticate_only_requests_to_the_configured_https_origin(bool sameOrigin)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    async Task should_authenticate_only_requests_to_the_configured_https_origin(bool sameOrigin, bool machineConfig)
     {
         ResourceOrigin = sameOrigin ? FeedOrigin : OtherOrigin;
-        var feed = NuGetConfig.DiscoverFeeds(_checkout, _config).Single();
+        var missingUserConfig = Path.Combine(_root, "missing", "NuGet.Config");
+        var feed = (machineConfig
+            ? NuGetConfig.DiscoverFeeds(_checkout, missingUserConfig, _config)
+            : NuGetConfig.DiscoverFeeds(_checkout, _config)).Single();
 
         var version = await LatestVersionFrom(feed);
 

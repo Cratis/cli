@@ -26,7 +26,7 @@ public static partial class NuGetConfig
 
     /// <summary>
     /// Discovers the effective feeds for a working directory: repository config walking up from it,
-    /// then the user config, then machine config; nuget.org when nothing is configured.
+    /// then the user config, then machine config; nuget.org when no sources are configured or cleared.
     /// </summary>
     /// <param name="workingDirectory">The directory to resolve configuration for.</param>
     /// <returns>The effective feed list, in configuration order.</returns>
@@ -40,93 +40,36 @@ public static partial class NuGetConfig
     /// </summary>
     /// <param name="path">The configuration file path.</param>
     /// <returns>The configured feeds that are not disabled.</returns>
-    public static IReadOnlyList<NuGetFeed> ParseFeeds(string path)
-    {
-        var configuration = ReadConfiguration(path);
-        return [.. configuration.Feeds.Where(feed => !configuration.Disabled.Contains(feed.Name))];
-    }
+    public static IReadOnlyList<NuGetFeed> ParseFeeds(string path) =>
+        EffectiveFeeds([new(path, Trusted: false)], useDefault: false);
 
     internal static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory, string userConfig, string? machineConfig = null) =>
-        [.. EffectiveFeeds(NuGetConfigPaths.Discover(workingDirectory, userConfig, machineConfig))
-            .DefaultIfEmpty(new NuGetFeed("nuget.org", "https://api.nuget.org/v3/index.json"))];
+        EffectiveFeeds(NuGetConfigPaths.Discover(workingDirectory, userConfig, machineConfig), useDefault: true);
 
-    static IEnumerable<NuGetFeed> EffectiveFeeds(IEnumerable<NuGetConfigPaths.Candidate> files)
+    static IReadOnlyList<NuGetFeed> EffectiveFeeds(IEnumerable<NuGetConfigPaths.Candidate> files, bool useDefault)
     {
-        HashSet<string> names = [with(StringComparer.OrdinalIgnoreCase)];
-        HashSet<string> urls = [with(StringComparer.OrdinalIgnoreCase)];
-        var credentials = new Dictionary<string, Credential>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var file in files)
+        var state = new NuGetConfigState();
+        var priority = 0;
+        foreach (var file in files.Reverse())
         {
-            var configuration = ReadConfiguration(file.Path);
-            foreach (var (name, node) in configuration.Credentials)
-            {
-                credentials.TryAdd(name, new(file, node));
-            }
-
-            foreach (var feed in configuration.Feeds.Where(feed => IsFirstSource(feed) && !configuration.Disabled.Contains(feed.Name)))
-            {
-                yield return ForSource(feed, file, credentials.GetValueOrDefault(feed.Name));
-            }
+            state.Apply(file, priority++);
         }
 
-        bool IsFirstSource(NuGetFeed feed)
+        if (useDefault && state.UseDefaultSource)
         {
-            // Reserve both identifiers so a higher-priority override cannot leave an authenticated fallback.
-            var newName = names.Add(feed.Name);
-            var newUrl = urls.Add(SourceKey(feed));
-            return newName && newUrl;
-        }
-    }
-
-    static Configuration ReadConfiguration(string path)
-    {
-        var document = new XmlDocument();
-        try
-        {
-            document.Load(path);
-        }
-        catch (XmlException)
-        {
-            return new([], [], []);
+            return [new NuGetFeed("nuget.org", "https://api.nuget.org/v3/index.json")];
         }
 
-        var disabled = SelectNodes(document, "//disabledPackageSources/add")
-            .Where(node => string.Equals(node.Attributes?["value"]?.Value, "true", StringComparison.Ordinal))
-            .Select(node => node.Attributes?["key"]?.Value)
-            .OfType<string>()
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new(ReadSources(document), ReadCredentials(document), disabled);
-    }
-
-    static Dictionary<string, XmlNode> ReadCredentials(XmlDocument document)
-    {
-        var credentials = new Dictionary<string, XmlNode>(StringComparer.OrdinalIgnoreCase);
-        foreach (var node in SelectNodes(document, "//packageSourceCredentials/*"))
-        {
-            credentials[node.Name] = node;
-        }
-        return credentials;
-    }
-
-    static IEnumerable<NuGetFeed> ReadSources(XmlDocument document)
-    {
-        foreach (var node in SelectNodes(document, "//packageSources/add"))
-        {
-            var name = node.Attributes?["key"]?.Value;
-            var url = node.Attributes?["value"]?.Value;
-            if (name is not null && url is not null)
-            {
-                yield return new NuGetFeed(name, url);
-            }
-        }
+        return [.. state.EnabledSources
+            .DistinctBy(source => SourceKey(source.Feed), StringComparer.OrdinalIgnoreCase)
+            .Select(source => ForSource(source, state.Credentials.GetValueOrDefault(source.Feed.Name)))];
     }
 
     static string SourceKey(NuGetFeed feed) =>
-        !NuGetClient.IsLocalFolder(feed) && Uri.TryCreate(feed.Url, UriKind.Absolute, out var source) ? source.AbsoluteUri : feed.Url;
+        !NuGetClient.IsLocalFolder(feed) && Uri.TryCreate(feed.Url, UriKind.Absolute, out var source) ? source.GetLeftPart(UriPartial.Query) : feed.Url;
 
-    static NuGetFeed ForSource(NuGetFeed feed, NuGetConfigPaths.Candidate file, Credential? credential) =>
-        file.Trusted && credential?.File == file ? BindCredentials(feed, credential.Node) : feed;
+    static NuGetFeed ForSource(NuGetConfigState.Source source, NuGetConfigState.Credential? credential) =>
+        source.File.Trusted && credential?.File == source.File ? BindCredentials(source.Feed, credential.Node) : source.Feed;
 
     static NuGetFeed BindCredentials(NuGetFeed feed, XmlNode credential)
     {
@@ -148,9 +91,6 @@ public static partial class NuGetConfig
 
     static bool IsHttpsSource(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var source) && source.Scheme == Uri.UriSchemeHttps && source.UserInfo.Length == 0;
-
-    static XmlNode[] SelectNodes(XmlDocument document, string xpath) =>
-        document.SelectNodes(xpath) is { } nodes ? [.. nodes.Cast<XmlNode>()] : [];
 
     static string? ReadTextCredential(XmlNode source, string name) =>
         source.SelectSingleNode($"add[@key='{name}']")?.Attributes?["value"]?.Value;
@@ -176,8 +116,4 @@ public static partial class NuGetConfig
     static string? ExpandEnvironment(string? value) =>
         value is null ? null : PlaceholderRegex.Replace(value, match =>
             Environment.GetEnvironmentVariable(match.Groups["name"].Value) ?? match.Value);
-
-    sealed record Credential(NuGetConfigPaths.Candidate File, XmlNode Node);
-
-    sealed record Configuration(IEnumerable<NuGetFeed> Feeds, Dictionary<string, XmlNode> Credentials, HashSet<string> Disabled);
 }

@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Xml;
 using System.Xml.Linq;
 using Cratis.Templating.Packages;
 
@@ -32,7 +33,9 @@ public class when_resolving_repository_feeds : Specification
     [InlineData("repository defines source and credentials", RepositoryUrl)]
     [InlineData("repository overrides the source key", RepositoryUrl)]
     [InlineData("repository overrides the source URL under another key", "https://trusted.example:443/v3/index.json")]
+    [InlineData("repository overrides the URL with a fragment", "https://TRUSTED.example/v3/index.json#fragment")]
     [InlineData("repository overrides only the credential", TrustedUrl)]
+    [InlineData("repository overrides an encoded credential name", TrustedUrl)]
     [InlineData("user and machine configuration split source and credentials", TrustedUrl)]
     [InlineData("user configuration is inside the invocation tree", RepositoryUrl)]
     async Task should_resolve_the_effective_feed_anonymously(string scenario, string expectedUrl)
@@ -49,12 +52,17 @@ public class when_resolving_repository_feeds : Specification
                 WriteConfig(_userConfig, TrustedUrl, credential: true);
                 break;
             case "repository overrides the source URL under another key":
+            case "repository overrides the URL with a fragment":
                 WriteConfig(repositoryConfig, expectedUrl, name: "mirror");
                 WriteConfig(_userConfig, TrustedUrl, credential: true);
                 break;
             case "repository overrides only the credential":
                 WriteConfig(repositoryConfig, credential: true);
                 WriteConfig(_userConfig, TrustedUrl, credential: true);
+                break;
+            case "repository overrides an encoded credential name":
+                WriteConfig(repositoryConfig, credential: true, name: "private feed");
+                WriteConfig(_userConfig, TrustedUrl, credential: true, name: "private feed");
                 break;
             case "user and machine configuration split source and credentials":
                 WriteConfig(_userConfig, credential: true);
@@ -106,13 +114,60 @@ public class when_resolving_repository_feeds : Specification
         feed.Password.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(".git")]
+    [InlineData(".hg")]
+    [InlineData(".jj")]
+    [InlineData(".svn")]
+    void should_ignore_credentials_for_a_case_variant_of_the_checkout(string marker)
+    {
+        var caseVariant = Path.Combine(_root, "CHECKOUT");
+        Assert.SkipUnless(Directory.Exists(caseVariant), "This scenario requires a case-insensitive filesystem.");
+        Directory.CreateDirectory(Path.Combine(_checkout, marker));
+        var invocation = Directory.CreateDirectory(Path.Combine(_checkout, "src")).FullName;
+        var userConfig = Path.Combine(caseVariant, ".nuget", ConfigName);
+        WriteConfig(userConfig, RepositoryUrl, credential: true);
+
+        var feed = NuGetConfig.DiscoverFeeds(invocation, userConfig).Single();
+
+        feed.Url.ShouldEqual(RepositoryUrl);
+        feed.Username.ShouldBeNull();
+        feed.Password.ShouldBeNull();
+    }
+
+    [Fact]
+    void should_not_use_a_relative_user_config_path()
+    {
+        WriteConfig(_userConfig, TrustedUrl, credential: true);
+        var relativeUserConfig = Path.GetRelativePath(Environment.CurrentDirectory, _userConfig);
+        var defaultFeeds = NuGetConfig.DiscoverFeeds(_checkout, _machineConfig);
+
+        NuGetConfig.DiscoverFeeds(_checkout, relativeUserConfig).SequenceEqual(defaultFeeds).ShouldBeTrue();
+    }
+
+    [Fact]
+    async Task should_refuse_credentials_for_http_without_expanding_the_token()
+    {
+        WriteConfig(_userConfig, "http://trusted.example/v3/index.json", credential: true);
+        using var handler = new FakeHttpHandler();
+        using var transport = new HttpClient(handler);
+
+        var feed = NuGetConfig.DiscoverFeeds(_checkout, _userConfig).Single();
+        var error = await Catch.Exception(() => new NuGetClient(transport).GetLatestVersion(feed, "Test.Pkg")
+            .WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
+
+        feed.Password.ShouldEqual($"%{_variable}%");
+        error.ShouldBeOfExactType<TemplateFeedRefusedError>();
+        handler.Requests.ShouldBeEmpty();
+    }
+
     void WriteConfig(string path, string? url = null, bool credential = false, string name = "private")
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         new XElement("configuration",
             url is not null ? new XElement("packageSources", Entry(name, url)) : null,
             credential ? new XElement("packageSourceCredentials",
-                new XElement(name, Entry("Username", "sample-user"), Entry("ClearTextPassword", $"%{_variable}%"))) : null).Save(path);
+                new XElement(XmlConvert.EncodeLocalName(name), Entry("Username", "sample-user"), Entry("ClearTextPassword", $"%{_variable}%"))) : null).Save(path);
     }
 
     static XElement Entry(string key, string value) => new("add", new XAttribute("key", key), new XAttribute("value", value));
