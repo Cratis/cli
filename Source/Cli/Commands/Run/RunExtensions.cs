@@ -68,6 +68,8 @@ public static class RunExtensions
         if (workspace.References.Count == 0) return RunExtensionAdmitted.None;
         if (!folderTarget)
         {
+            var invalid = workspace.References.Select(RunExtensionAdmission.InvalidReference).OfType<RunExtensionRefusal>().ToArray();
+            if (invalid.Length > 0) return Refused(format, invalid, ExitCodes.ValidationError);
             return Refused(format, [.. workspace.References.DistinctBy(reference => reference.Reference).Select(reference => new RunExtensionRefusal(reference.Reference, ExtensionFailureKind.NotLocked, $"A single file cannot carry {ExtensionLock.FileName}, which the Stage reads the package from. Run the folder that holds the model and the lock."))], ExitCodes.ValidationError);
         }
 
@@ -76,8 +78,7 @@ public static class RunExtensions
             var refusals = RunExtensionAdmission.Check(workspace.References, workspace.Lock, ExtensionAllowList.Load(workspace.ProjectRoot));
             if (refusals.Count > 0) return Refused(format, refusals, ExitCodes.ValidationError);
 
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("cratis-cli");
+            using var http = RegistryHttp.CreateClient();
             var extensionSettings = new ExtensionSettings { Root = workspace.Root, EnvironmentShort = settings.EnvironmentShort, SelectedEnvironmentName = settings.SelectedEnvironmentName };
             var (packages, _) = await ExtensionCommandSupport.OpenPackages(extensionSettings, workspace.Root, http, cancellationToken);
             var service = new ExtensionService(packages, ExtensionCache.Default);

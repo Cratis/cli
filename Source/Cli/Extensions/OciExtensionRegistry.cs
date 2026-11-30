@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Cratis.Screenplay.Extensions;
 
 namespace Cratis.Cli.Extensions;
 
@@ -22,6 +23,8 @@ namespace Cratis.Cli.Extensions;
 /// <param name="hostOverride">The registry host when it mirrors packages from other registries; <see langword="null"/> to use the reference's own host.</param>
 public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "", string? hostOverride = null) : IExtensionRegistry, IExtensionDestination
 {
+    internal const string ManifestMediaType = "application/vnd.oci.image.manifest.v1+json";
+
     const string ManifestAccept = "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
     const string SignatureMediaType = "application/vnd.dev.cosign.simplesigning.v1+json";
     const string SignatureAnnotation = "dev.cosignproject.cosign/signature";
@@ -45,8 +48,8 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
         {
             using var response = await http.Send(host, resolved, () => new(HttpMethod.Get, Uri(host, next)), cancellationToken);
             if (response.StatusCode == HttpStatusCode.NotFound) return [];
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+            RegistryHttp.RequireSuccess(response, resolved);
+            using var document = JsonDocument.Parse(await RegistryHttp.ReadBytes(response, resolved, cancellationToken));
             if (document.RootElement.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Array)
             {
                 versions.AddRange(tags.EnumerateArray().Select(tag => tag.GetString()).OfType<string>().Where(tag => VersionTag.IsMatch(tag)));
@@ -61,23 +64,22 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
     /// <inheritdoc/>
     public async Task<RegistryPackage?> Pull(string resolved, string version, CancellationToken cancellationToken)
     {
+        if (!ExtensionAddresses.IsVersion(version)) throw new ExtensionFailure(ExtensionFailureKind.Mismatched, ExtensionAddresses.InvalidReference, "An extension package has an invalid release version.");
         var (host, repository) = Locate(resolved);
         var manifest = await Get(host, resolved, $"/v2/{repository}/manifests/{version}", ManifestAccept, cancellationToken);
         if (manifest is null) return null;
         var digest = Digest(manifest);
         using var document = JsonDocument.Parse(manifest);
-        var parts = new List<ArtifactPart> { new("manifest.json", "application/vnd.oci.image.manifest.v1+json", manifest) };
-        byte[]? contract = null;
-        foreach (var descriptor in Descriptors(document.RootElement))
+        var parts = new List<ArtifactPart> { new("manifest.json", ManifestMediaType, manifest) };
+        foreach (var descriptor in Descriptors(document.RootElement).DistinctBy(item => item.Digest))
         {
             var blob = await Get(host, resolved, $"/v2/{repository}/blobs/{descriptor.Digest}", "*/*", cancellationToken)
                 ?? throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, resolved, $"{host} does not hold the blob {descriptor.Digest} of '{resolved}' {version}.");
             if (Digest(blob) != descriptor.Digest) throw new ExtensionFailure(ExtensionFailureKind.Mismatched, resolved, $"{host} served bytes for {descriptor.Digest} that do not match it.");
-            parts.Add(new($"blob-{descriptor.Digest.Replace("sha256:", string.Empty)}", descriptor.MediaType, blob));
-            if (descriptor.IsLayer) contract ??= ContractIn(blob, descriptor);
+            parts.Add(new(BlobName(descriptor.Digest), descriptor.MediaType, blob));
         }
 
-        if (contract is null) throw new ExtensionFailure(ExtensionFailureKind.Mismatched, resolved, $"'{resolved}' {version} holds no extension/contract.play.");
+        var contract = VerifiedContract(digest, parts) ?? throw new ExtensionFailure(ExtensionFailureKind.Mismatched, resolved, $"'{resolved}' {version} holds no extension/contract.play.");
         return new(ExtensionPackageKind.Oci, resolved, version, digest, contract, parts, await Signature(host, resolved, repository, digest, cancellationToken));
     }
 
@@ -112,6 +114,24 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
         await PutManifest(host, package.Resolved, repository, SignatureTag(package.Digest), "application/vnd.oci.image.manifest.v1+json", signature, cancellationToken);
     }
 
+    internal static byte[]? VerifiedContract(string digest, IReadOnlyList<ArtifactPart> parts)
+    {
+        var byName = parts.ToDictionary(part => part.Name, StringComparer.Ordinal);
+        if (!byName.Remove("manifest.json", out var manifest) || !Matches(manifest, ManifestMediaType, digest)) return null;
+
+        using var document = JsonDocument.Parse(manifest.Content);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        byte[]? contract = null;
+        foreach (var descriptor in Descriptors(document.RootElement))
+        {
+            if (!byName.TryGetValue(BlobName(descriptor.Digest), out var blob)) return null;
+            if (seen.Add(descriptor.Digest) && !Matches(blob, descriptor.MediaType, descriptor.Digest)) return null;
+            contract ??= FindContract(blob, descriptor);
+        }
+
+        return seen.Count == byName.Count ? contract : null;
+    }
+
     static HttpRequestMessage Accepting(HttpRequestMessage request, string accept)
     {
         request.Headers.TryAddWithoutValidation("Accept", accept);
@@ -125,13 +145,21 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
         return match.Success ? match.Groups["url"].Value : null;
     }
 
+    static bool HasDigest([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] byte[]? content, string digest) => content is not null && Digest(content) == digest;
+
+    static bool Matches(ArtifactPart part, string mediaType, string digest) => part.MediaType == mediaType && Digest(part.Content) == digest;
+
+    static byte[]? FindContract(ArtifactPart part, Descriptor descriptor) => descriptor.IsLayer ? ContractIn(part.Content, descriptor) : null;
+
+    static string BlobName(string digest) => $"blob-{digest.Replace("sha256:", string.Empty)}";
+
     static string Digest(byte[] bytes) => "sha256:" + Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
     static string SignatureTag(string digest) => digest.Replace(':', '-') + ".sig";
 
     static string Uri(string host, string path) => $"{(IsLocal(host) ? "http" : "https")}://{host}{path}";
 
-    static bool IsLocal(string host) => host.StartsWith("localhost", StringComparison.OrdinalIgnoreCase) || host.StartsWith("127.0.0.1", StringComparison.Ordinal);
+    static bool IsLocal(string host) => System.Uri.TryCreate($"https://{host}/", UriKind.Absolute, out var uri) && ExtensionAddresses.IsLoopback(uri.Host);
 
     static IEnumerable<Descriptor> Descriptors(JsonElement manifest)
     {
@@ -143,7 +171,9 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
     static Descriptor Describe(JsonElement element, bool isLayer)
     {
         var title = element.TryGetProperty("annotations", out var annotations) && annotations.TryGetProperty("org.opencontainers.image.title", out var value) ? value.GetString() : null;
-        return new(element.GetProperty("digest").GetString()!, element.GetProperty("mediaType").GetString() ?? "application/octet-stream", title, isLayer);
+        var digest = element.GetProperty("digest").GetString();
+        if (digest is null || !ExtensionHashes.IsWellFormed(digest)) throw new JsonException();
+        return new(digest, element.GetProperty("mediaType").GetString() ?? "application/octet-stream", title, isLayer);
     }
 
     static byte[]? ContractIn(byte[] blob, Descriptor descriptor)
@@ -174,7 +204,9 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
 
     (string Host, string Repository) Locate(string resolved)
     {
+        ExtensionAddresses.RequireReference(resolved);
         var slash = resolved.IndexOf('/');
+        if (slash <= 0 || resolved.StartsWith("npm:", StringComparison.Ordinal)) throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, resolved, "The reference does not name an OCI package.");
         var host = resolved[..slash];
         var repository = resolved[(slash + 1)..];
         return (hostOverride ?? host, prefix.Length == 0 ? repository : $"{prefix.Trim('/')}/{repository}");
@@ -184,8 +216,9 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
     {
         using var response = await http.Send(host, reference, () => Accepting(new(HttpMethod.Get, Uri(host, path)), accept), cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        if (path.Contains("/blobs/", StringComparison.Ordinal)) return await http.ReadDownload(response, reference, cancellationToken);
+        RegistryHttp.RequireSuccess(response, reference);
+        return await RegistryHttp.ReadBytes(response, reference, cancellationToken);
     }
 
     async Task<SignatureEvidence?> Signature(string host, string reference, string repository, string digest, CancellationToken cancellationToken)
@@ -195,8 +228,10 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
         using var document = JsonDocument.Parse(manifest);
         var layer = document.RootElement.GetProperty("layers").EnumerateArray().FirstOrDefault();
         if (layer.ValueKind != JsonValueKind.Object || !layer.TryGetProperty("annotations", out var annotations) || !annotations.TryGetProperty(SignatureAnnotation, out var encoded)) return null;
-        var payload = await Get(host, reference, $"/v2/{repository}/blobs/{layer.GetProperty("digest").GetString()}", "*/*", cancellationToken);
-        if (payload is null) return null;
+        var digestOfPayload = layer.GetProperty("digest").GetString();
+        if (digestOfPayload is null || !ExtensionHashes.IsWellFormed(digestOfPayload)) return null;
+        var payload = await Get(host, reference, $"/v2/{repository}/blobs/{digestOfPayload}", "*/*", cancellationToken);
+        if (!HasDigest(payload, digestOfPayload)) return null;
         try
         {
             using var simple = JsonDocument.Parse(payload);
@@ -213,17 +248,29 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
     {
         var digest = Digest(content);
         using var start = await http.Send(host, reference, () => new(HttpMethod.Post, Uri(host, $"/v2/{repository}/blobs/uploads/")), cancellationToken);
-        start.EnsureSuccessStatusCode();
-        var location = start.Headers.Location!.IsAbsoluteUri ? start.Headers.Location.ToString() : Uri(host, start.Headers.Location.ToString());
-        var target = location + (location.Contains('?') ? "&" : "?") + "digest=" + System.Uri.EscapeDataString(digest);
+        RegistryHttp.RequireSuccess(start, reference);
+        var initial = new Uri(Uri(host, $"/v2/{repository}/blobs/uploads/"));
+        var location = start.Headers.Location;
+        if (location is null || !System.Uri.TryCreate(initial, location, out var upload))
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.Mismatched, reference, "The registry supplied an invalid upload location.");
+        }
+
+        if (!ExtensionAddresses.IsRegistryUri(upload) || !RegistryHttp.SameAuthority(initial, upload))
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.Mismatched, reference, "The registry upload location does not target its configured authority.");
+        }
+
+        var address = upload.AbsoluteUri;
+        var target = address + (address.Contains('?') ? "&" : "?") + "digest=" + System.Uri.EscapeDataString(digest);
         using var done = await http.Send(host, reference, () => new(HttpMethod.Put, target) { Content = new ByteArrayContent(content) { Headers = { ContentType = new("application/octet-stream") } } }, cancellationToken);
-        done.EnsureSuccessStatusCode();
+        RegistryHttp.RequireSuccess(done, reference);
     }
 
     async Task PutManifest(string host, string reference, string repository, string tag, string mediaType, byte[] manifest, CancellationToken cancellationToken)
     {
         using var response = await http.Send(host, reference, () => new(HttpMethod.Put, Uri(host, $"/v2/{repository}/manifests/{tag}")) { Content = new ByteArrayContent(manifest) { Headers = { ContentType = new(mediaType) } } }, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        RegistryHttp.RequireSuccess(response, reference);
     }
 
     sealed record Descriptor(string Digest, string MediaType, string? Title, bool IsLayer);

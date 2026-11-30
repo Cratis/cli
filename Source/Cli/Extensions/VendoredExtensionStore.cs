@@ -44,23 +44,80 @@ public class VendoredExtensionStore(string root) : IExtensionRegistry, IExtensio
     /// </summary>
     /// <param name="digest">The package digest.</param>
     /// <returns>The package, or <see langword="null"/> when the folder does not hold it.</returns>
+    /// <exception cref="ExtensionFailure">The copy has incomplete or invalid evidence.</exception>
     public RegistryPackage? Read(string digest)
     {
+        if (!ExtensionHashes.IsWellFormed(digest)) return null;
         var folder = FolderOf(digest);
         var path = Path.Combine(folder, DescriptorFile);
-        if (!ExtensionHashes.IsWellFormed(digest) || !File.Exists(path)) return null;
-        var descriptor = JsonSerializer.Deserialize<VendoredDescriptor>(File.ReadAllText(path), _options)!;
-        var contract = File.ReadAllBytes(Path.Combine(folder, ContractFile));
-        var parts = descriptor.Parts.Select(part => new ArtifactPart(part.Name, part.MediaType, File.ReadAllBytes(Path.Combine(folder, "parts", Path.GetFileName(part.Name))))).ToArray();
-        var signature = descriptor.Signature is null ? null : new SignatureEvidence(descriptor.Signature.Publisher, descriptor.Signature.Anchor, descriptor.Signature.PublicKey, descriptor.Signature.Payload, descriptor.Signature.Signature);
-        return new(descriptor.Kind, descriptor.Resolved, descriptor.Version, descriptor.Digest, contract, parts, signature);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var descriptor = JsonSerializer.Deserialize<VendoredDescriptor>(File.ReadAllText(path), _options);
+            if (descriptor?.Digest != digest || descriptor.Parts is null) throw InvalidCopy();
+            var contract = File.ReadAllBytes(Path.Combine(folder, ContractFile));
+            var parts = descriptor.Parts.Select(part => ReadPart(folder, part)).ToArray();
+            var signature = descriptor.Signature is null ? null : new SignatureEvidence(descriptor.Signature.Publisher, descriptor.Signature.Anchor, descriptor.Signature.PublicKey, descriptor.Signature.Payload, descriptor.Signature.Signature);
+            return new(descriptor.Kind, descriptor.Resolved, descriptor.Version, digest, contract, parts, signature);
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            throw InvalidCopy();
+        }
     }
 
     /// <inheritdoc/>
-    public async Task Push(RegistryPackage package, CancellationToken cancellationToken)
+    public Task Push(RegistryPackage package, CancellationToken cancellationToken)
     {
         var folder = FolderOf(package.Digest);
         if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        return Write(folder, package, cancellationToken);
+    }
+
+    internal bool ContainsEvidence(string digest) => File.Exists(Path.Combine(FolderOf(digest), DescriptorFile));
+
+    internal async Task StoreEvidence(RegistryPackage package, CancellationToken cancellationToken)
+    {
+        var target = FolderOf(package.Digest);
+        if (ContainsEvidence(package.Digest)) return;
+        Directory.CreateDirectory(root);
+        var staging = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        try
+        {
+            await Write(staging, package, cancellationToken);
+            Directory.Move(staging, target);
+        }
+        catch (IOException) when (ContainsEvidence(package.Digest))
+        {
+            // Another restore populated this digest while the evidence was being written.
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+        }
+    }
+
+    internal bool ContractMatches(string digest, byte[] contract)
+    {
+        var path = Path.Combine(FolderOf(digest), ContractFile);
+        return !File.Exists(path) || File.ReadAllBytes(path).AsSpan().SequenceEqual(contract);
+    }
+
+    static ArtifactPart ReadPart(string folder, VendoredPart part)
+    {
+        if (part is null || string.IsNullOrEmpty(part.Name)) throw InvalidCopy();
+        if (!IsFileName(part.Name)) throw InvalidCopy();
+        return new(part.Name, part.MediaType, File.ReadAllBytes(Path.Combine(folder, "parts", part.Name)));
+    }
+
+    static bool IsFileName(string name) => Path.GetFileName(name) == name && !name.Contains('\\') && !IsRelativeDirectory(name);
+
+    static bool IsRelativeDirectory(string name) => name == "." || name == "..";
+
+    static ExtensionFailure InvalidCopy() => new(ExtensionFailureKind.Mismatched, "extension artifact", "The stored extension artifact has invalid or incomplete evidence.");
+
+    static async Task Write(string folder, RegistryPackage package, CancellationToken cancellationToken)
+    {
         Directory.CreateDirectory(Path.Combine(folder, "parts"));
         await File.WriteAllBytesAsync(Path.Combine(folder, ContractFile), package.Contract, cancellationToken);
         foreach (var part in package.Parts) await File.WriteAllBytesAsync(Path.Combine(folder, "parts", Path.GetFileName(part.Name)), part.Content, cancellationToken);

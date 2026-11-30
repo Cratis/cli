@@ -62,14 +62,20 @@ cratis config set extensions.registry.registry.internal.password --secret   # pr
 The key is `extensions.registry.<host>.<field>`, where `<host>` is the registry host with its port when it is not the
 default, and the field is `token`, or `username` with `password`. A registry is asked anonymously first; the credential is
 read, and a passphrase asked for, only when the registry challenges. An npm registry other than `registry.npmjs.org` is set
-with `extensions.npm.registry`. Error messages never contain a credential value.
+with `extensions.npm.registry`. Credentials are sent only to the configured HTTPS authority (scheme, host and port).
+OCI token and upload endpoints must stay on that authority. OCI blob and npm tarball HTTPS redirects are followed without credentials.
+A different HTTPS npm tarball host is also fetched anonymously.
+Use registry references and source URLs without embedded credentials or URL options; configure credentials separately.
 
 See [Secrets](../environments/secrets.md) for secrets providers and how CI supplies the passphrase.
 
 ## Trust
 
 Naming a package in a model is not trusting it. Before a package is pinned, restored or vendored, the CLI checks that it
-is signed, that the signature is valid for exactly that package digest, and that the project allows its publisher.
+is signed, that the signature is valid for exactly that package digest, and that the current project allows its publisher.
+Cached and vendored OCI artifacts are checked again on use and can be used offline when the signed evidence is present.
+A cache containing only a contract must fetch the evidence once. npm requires access to its original registry to authenticate
+its signing key even when the tarball is already available locally.
 
 **Signatures.** An OCI package carries a cosign-layout signature artifact tagged `sha256-<manifest digest>.sig`. Its payload
 names the manifest digest, the `publisher` identity and the public key; the signature is ECDSA P-256 over SHA-256. An npm

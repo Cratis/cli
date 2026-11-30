@@ -69,22 +69,41 @@ public record SignatureEvidence(string Publisher, SignatureAnchor Anchor, byte[]
     /// </summary>
     /// <param name="package">The package.</param>
     /// <returns><see langword="true"/> when the payload names this package.</returns>
-    public bool BindsTo(RegistryPackage package)
-    {
-        if (package.Kind == ExtensionPackageKind.Npm)
-        {
-            var tarball = package.Parts.FirstOrDefault(part => part.Name == NpmExtensionRegistry.TarballPart);
-            if (tarball is null) return false;
-            var integrity = "sha512-" + Convert.ToBase64String(SHA512.HashData(tarball.Content));
-            return Encoding.UTF8.GetString(Payload) == $"{NpmExtensionRegistry.PackageName(package.Resolved)}@{package.Version}:{integrity}";
-        }
+    public bool BindsTo(RegistryPackage package) => package.Kind == ExtensionPackageKind.Npm ? BindsToNpm(package) : BindsToOci(package);
 
+    static bool BindsToOciIdentity(JsonElement critical, RegistryPackage package)
+    {
+        // The digest/publisher/key payload predates optional cosign repository identity.
+        if (!critical.TryGetProperty("identity", out var identity) || !identity.TryGetProperty("docker-reference", out var reference)) return true;
+        var name = reference.GetString();
+        return string.IsNullOrEmpty(name) || name == package.Resolved ||
+            name == $"{package.Resolved}:{package.Version}" || name == $"{package.Resolved}@{package.Digest}";
+    }
+
+    bool BindsToNpm(RegistryPackage package)
+    {
+        var tarball = package.Parts.FirstOrDefault(part => part.Name == NpmExtensionRegistry.TarballPart);
+        if (tarball is null) return false;
+        var integrity = "sha512-" + Convert.ToBase64String(SHA512.HashData(tarball.Content));
+        var name = NpmExtensionRegistry.PackageName(package.Resolved);
+        return Anchor == SignatureAnchor.Registry && Publisher == NpmExtensionRegistry.PublisherOf(name) &&
+            Encoding.UTF8.GetString(Payload) == $"{name}@{package.Version}:{integrity}";
+    }
+
+    bool BindsToOci(RegistryPackage package)
+    {
         try
         {
             using var document = JsonDocument.Parse(Payload);
-            return document.RootElement.GetProperty("critical").GetProperty("image").GetProperty("docker-manifest-digest").GetString() == package.Digest;
+            var critical = document.RootElement.GetProperty("critical");
+            var signed = document.RootElement.GetProperty("optional");
+            return Anchor == SignatureAnchor.Embedded && !string.IsNullOrWhiteSpace(Publisher) &&
+                signed.GetProperty("publisher").GetString() == Publisher &&
+                Convert.FromBase64String(signed.GetProperty("key").GetString()!).AsSpan().SequenceEqual(PublicKey) &&
+                critical.GetProperty("image").GetProperty("docker-manifest-digest").GetString() == package.Digest &&
+                BindsToOciIdentity(critical, package);
         }
-        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
+        catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
         {
             return false;
         }

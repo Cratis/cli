@@ -13,7 +13,7 @@ namespace Cratis.Cli.Extensions;
 public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
 {
     /// <summary>
-    /// The name of the file, beside a cached contract, that holds the signing key of its package.
+    /// The legacy name of the signing-key sidecar. New restores do not read or write it.
     /// </summary>
     public const string KeyFileName = "publisher.key";
 
@@ -32,20 +32,20 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
         {
             try
             {
+                ValidateReference(workspace, reference);
                 var entry = current.Find(reference.Reference);
-                if (entry is null || entry.Range != reference.Range)
-                {
-                    if (locked) throw new ExtensionFailure(ExtensionFailureKind.NotLocked, reference.Reference, $"'{reference.Reference}' is not pinned for version '{reference.Range}' in {ExtensionLock.FileName}; run 'cratis extension restore' and commit the lock.");
-                    var package = await packages.Resolve(reference, null, cancellationToken);
-                    cache.Store(package.Digest, package.Contract);
-                    entry = ExtensionPackages.EntryFor(reference, package);
-                    current = current.With(entry);
-                    outcomes.Add(Outcome(entry, "pinned"));
-                }
-                else
+                if (entry is not null && entry.Range == reference.Range)
                 {
                     outcomes.Add(Outcome(entry, await Fill(entry, cancellationToken) ? "restored" : "cached"));
+                    continue;
                 }
+
+                if (locked) throw new ExtensionFailure(ExtensionFailureKind.NotLocked, reference.Reference, $"'{reference.Reference}' is not pinned for version '{reference.Range}' in {ExtensionLock.FileName}; run 'cratis extension restore' and commit the lock.");
+                var package = await packages.Resolve(reference, null, cancellationToken);
+                await Store(package, cancellationToken);
+                entry = ExtensionPackages.EntryFor(reference, package);
+                current = current.With(entry);
+                outcomes.Add(Outcome(entry, "pinned"));
             }
             catch (ExtensionFailure failure)
             {
@@ -78,6 +78,8 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
             var old = workspace.Lock.Find(reference.Reference);
             try
             {
+                ValidateReference(workspace, reference);
+                ValidatePreviousPin(old);
                 var package = await packages.Resolve(reference, old?.Publisher, cancellationToken);
                 var entry = ExtensionPackages.EntryFor(reference, package);
                 if (old is not null && old.Digest == entry.Digest)
@@ -94,7 +96,8 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
                     continue;
                 }
 
-                cache.Store(package.Digest, package.Contract);
+                if (dryRun) cache.Store(package.Digest, package.Contract);
+                else await Store(package, cancellationToken);
                 current = current.With(entry);
                 outcomes.Add(Outcome(entry, dryRun ? "would-update" : "updated"));
             }
@@ -117,16 +120,29 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
     public async Task<ExtensionReport> Vendor(ExtensionWorkspace workspace, IExtensionDestination destination, CancellationToken cancellationToken)
     {
         var outcomes = new List<ExtensionOutcome>();
-        foreach (var reference in workspace.References.DistinctBy(item => item.Reference).Where(item => workspace.Lock.Find(item.Reference)?.Range != item.Range))
-        {
-            outcomes.Add(Failed(new ExtensionFailure(ExtensionFailureKind.NotLocked, reference.Reference, $"'{reference.Reference}' is not pinned for version '{reference.Range}' in {ExtensionLock.FileName}; restore first.")));
-        }
-
-        foreach (var entry in workspace.Lock.Entries)
+        var refused = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reference in workspace.References.DistinctBy(item => item.Reference))
         {
             try
             {
-                var package = await packages.Fetch(entry, cancellationToken);
+                ValidateReference(workspace, reference);
+                if (workspace.Lock.Find(reference.Reference)?.Range != reference.Range)
+                {
+                    throw new ExtensionFailure(ExtensionFailureKind.NotLocked, reference.Reference, $"'{reference.Reference}' is not pinned for version '{reference.Range}' in {ExtensionLock.FileName}; restore first.");
+                }
+            }
+            catch (ExtensionFailure failure)
+            {
+                outcomes.Add(Failed(failure));
+                refused.Add(reference.Reference);
+            }
+        }
+
+        foreach (var entry in workspace.Lock.Entries.Where(entry => !refused.Contains(entry.Reference)))
+        {
+            try
+            {
+                var package = await Fetch(entry, cancellationToken);
                 await destination.Push(package, cancellationToken);
                 outcomes.Add(Outcome(entry, "vendored"));
             }
@@ -140,8 +156,8 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
     }
 
     /// <summary>
-    /// Reads the signing key of each locked package, so Stage can verify the package it fetches itself. A key is kept beside the package's contract in the
-    /// digest-keyed cache, so a package is fetched for its key at most once. A package whose key the registry vouches for (npm) has none.
+    /// Verifies each locked package and returns its signing key so Stage can verify the package it fetches itself.
+    /// A package whose key the registry vouches for (npm) has none.
     /// </summary>
     /// <param name="workspace">The model root.</param>
     /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
@@ -151,26 +167,29 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
         var keys = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var entry in workspace.Lock.Entries.Where(entry => workspace.References.Any(reference => reference.Reference == entry.Reference)))
         {
-            var path = Path.Combine(Path.GetDirectoryName(cache.PathOf(entry.Digest))!, KeyFileName);
-            string key;
-            if (File.Exists(path))
-            {
-                key = (await File.ReadAllTextAsync(path, cancellationToken)).Trim();
-            }
-            else
-            {
-                var package = await packages.Fetch(entry, cancellationToken);
-                key = package.Signature is { Anchor: SignatureAnchor.Embedded } evidence ? Convert.ToBase64String(evidence.PublicKey) : string.Empty;
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                await File.WriteAllTextAsync(path, key, cancellationToken);
-            }
-
-            if (key.Length == 0) continue;
-            if (!keys.TryGetValue(entry.Publisher, out var existing)) keys[entry.Publisher] = existing = [];
+            var package = await Fetch(entry, cancellationToken);
+            if (package.Signature is not { Anchor: SignatureAnchor.Embedded } signature) continue;
+            var key = Convert.ToBase64String(signature.PublicKey);
+            if (!keys.TryGetValue(signature.Publisher, out var existing)) keys[signature.Publisher] = existing = [];
             if (!existing.Contains(key, StringComparer.Ordinal)) existing.Add(key);
         }
 
         return keys.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value, StringComparer.Ordinal);
+    }
+
+    internal static ExtensionFailure? RangeConflict(ExtensionReference reference, IEnumerable<ExtensionReference> references) =>
+        references.Any(other => other.Reference == reference.Reference && other.Range != reference.Range)
+            ? new(ExtensionFailureKind.Mismatched, reference.Reference, $"'{reference.Reference}' is requested with conflicting version ranges.") : null;
+
+    static void ValidateReference(ExtensionWorkspace workspace, ExtensionReference reference)
+    {
+        ExtensionAddresses.RequireReference(reference.Reference);
+        if (RangeConflict(reference, workspace.References) is { } conflict) throw conflict;
+    }
+
+    static void ValidatePreviousPin(ExtensionLockEntry? entry)
+    {
+        if (entry is not null) ExtensionPackages.ValidatePin(entry);
     }
 
     static ExtensionOutcome Outcome(ExtensionLockEntry entry, string status) => new(entry.Reference, status, entry.Version, entry.Digest, entry.Publisher);
@@ -179,9 +198,28 @@ public class ExtensionService(ExtensionPackages packages, ExtensionCache cache)
 
     async Task<bool> Fill(ExtensionLockEntry entry, CancellationToken cancellationToken)
     {
-        if (cache.TryRead(entry.Digest) is { } cached && ExtensionHashes.Of(cached) == entry.ContractHash) return false;
-        var package = await packages.Fetch(entry, cancellationToken);
-        cache.Store(entry.Digest, package.Contract);
-        return true;
+        var package = await Fetch(entry, cancellationToken);
+        var cached = cache.TryRead(entry.Digest) is { } bytes && bytes.AsSpan().SequenceEqual(package.Contract);
+        var hasEvidence = Evidence(entry.Digest, entry.Resolved, entry.Version).ContainsEvidence(entry.Digest);
+        if (!cached || !hasEvidence) await Store(package, cancellationToken);
+        return !cached || !hasEvidence;
+    }
+
+    Task<RegistryPackage> Fetch(ExtensionLockEntry entry, CancellationToken cancellationToken)
+    {
+        ExtensionPackages.ValidatePin(entry);
+        return packages.Fetch(entry, Evidence(entry.Digest, entry.Resolved, entry.Version), cancellationToken);
+    }
+
+    async Task Store(RegistryPackage package, CancellationToken cancellationToken)
+    {
+        await Evidence(package.Digest, package.Resolved, package.Version).StoreEvidence(package, cancellationToken);
+        cache.Store(package.Digest, package.Contract);
+    }
+
+    VendoredExtensionStore Evidence(string digest, string resolved, string version)
+    {
+        var release = ExtensionHashes.Of(System.Text.Encoding.UTF8.GetBytes($"{resolved}\n{version}"))[7..];
+        return new(Path.Combine(Path.GetDirectoryName(cache.PathOf(digest))!, "evidence", release));
     }
 }
