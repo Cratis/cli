@@ -4,28 +4,30 @@
 
 # Decides whether the Build workflow passes from the results of the jobs it depends on.
 #
-# Usage: build-results-pass.sh <render-legs-required> <render-job-id>...
+# Usage: build-results-pass.sh <render-legs-required> <extensions-required> <render-job-id>...
 # Stdin: the JSON of `toJSON(needs)`.
 #
-# Every job must have succeeded. The render jobs may instead be skipped, but only when
-# <render-legs-required> is exactly `false`; any other value counts as required. Fails closed on
-# unparsable input, missing jobs and unknown results.
+# Every job must have succeeded. A render job or generated-extensions may instead be skipped
+# only when its own required flag is exactly `false`. Fails closed on unparsable input,
+# missing jobs and unknown results.
 
 set -euo pipefail
 
 core_jobs=(build-pack specs)
+extensions_job=generated-extensions
 
-if [[ $# -lt 1 ]]; then
-    echo "Usage: build-results-pass.sh <render-legs-required> <render-job-id>..." >&2
+if [[ $# -lt 2 ]]; then
+    echo "Usage: build-results-pass.sh <render-legs-required> <extensions-required> <render-job-id>..." >&2
     exit 2
 fi
 
 required=$1
-shift
+extensions_required=$2
+shift 2
 render_jobs=("$@")
 
 input=$(cat)
-if ! results=$(printf '%s' "$input" | jq -r 'if type == "object" then to_entries[] | "\(.key)\t\(.value.result // "")" else error("needs is not an object") end' 2>/dev/null); then
+if ! results=$(printf '%s' "$input" | jq -r 'if type == "object" then to_entries[] | [.key, (.value.result // "")] | @tsv else error("needs is not an object") end' 2>/dev/null); then
     echo "::error::The needs results are not a valid JSON object" >&2
     exit 1
 fi
@@ -57,7 +59,7 @@ is_render_job() {
 
 failed=0
 
-for job in "${core_jobs[@]}" "${render_jobs[@]}"; do
+for job in "${core_jobs[@]}" "$extensions_job" "${render_jobs[@]}"; do
     if ! has_job "$job"; then
         echo "::error::The job '$job' is missing from the needs results" >&2
         failed=1
@@ -70,8 +72,12 @@ for index in "${!jobs[@]}"; do
     if [[ "$result" == "success" ]]; then
         continue
     fi
-    if [[ "$result" == "skipped" && "$required" == "false" ]] && is_render_job "$job"; then
-        continue
+    if [[ "$result" == "skipped" ]]; then
+        if [[ "$job" == "$extensions_job" ]]; then
+            [[ "$extensions_required" == "false" ]] && continue
+        elif [[ "$required" == "false" ]] && is_render_job "$job"; then
+            continue
+        fi
     fi
     echo "::error::The job '$job' did not pass (result: ${result:-none})" >&2
     failed=1
