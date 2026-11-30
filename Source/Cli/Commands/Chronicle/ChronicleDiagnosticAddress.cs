@@ -12,6 +12,20 @@ namespace Cratis.Cli.Commands.Chronicle;
 /// </summary>
 internal static class ChronicleDiagnosticAddress
 {
+    const string DirectScheme = "chronicle";
+    const string SrvScheme = "chronicle+srv";
+
+    static readonly HashSet<string> _authorityKeys =
+    [
+        with(StringComparer.OrdinalIgnoreCase),
+        nameof(ChronicleConnectionStringBuilder.Host),
+        nameof(ChronicleConnectionStringBuilder.Port),
+        "Servers",
+        nameof(ChronicleConnectionStringBuilder.Scheme),
+        nameof(ChronicleConnectionStringBuilder.Username),
+        nameof(ChronicleConnectionStringBuilder.Password)
+    ];
+
     /// <summary>
     /// Displays the configured endpoints and TLS state without user information or other options.
     /// </summary>
@@ -19,8 +33,8 @@ internal static class ChronicleDiagnosticAddress
     /// <returns>The diagnostic address, or an opaque placeholder when it cannot be determined.</returns>
     internal static string Format(string connectionString)
     {
-        var address = FormatAddress(connectionString);
-        if (address is null)
+        var authority = ParseAuthority(connectionString);
+        if (authority is null)
         {
             return ChronicleConnectionString.HiddenConnectionString;
         }
@@ -28,12 +42,7 @@ internal static class ChronicleDiagnosticAddress
         try
         {
             var parsed = new ChronicleConnectionString(connectionString);
-            if (parsed.DisableTls)
-            {
-                return $"{address}?disableTls=true";
-            }
-
-            return parsed.SkipTlsValidation ? address : $"{address}?skipTlsValidation=false";
+            return FormatAddress(parsed, authority) ?? ChronicleConnectionString.HiddenConnectionString;
         }
         catch (Exception ex) when (ex is InvalidServerAddress or MissingServerAddress or InvalidUserInfo or ArgumentException or FormatException or OverflowException)
         {
@@ -41,60 +50,112 @@ internal static class ChronicleDiagnosticAddress
         }
     }
 
-    static string? FormatAddress(string connectionString)
+    static Authority? ParseAuthority(string connectionString)
     {
         var schemeEnd = connectionString.IndexOf("://", StringComparison.Ordinal);
-        if (schemeEnd < 0 || connectionString.IndexOfAny(['#', '\\']) >= 0 || connectionString.Any(char.IsControl))
+        if (schemeEnd < 0 || HasUnsafeCharacters(connectionString))
         {
             return null;
         }
 
         var scheme = connectionString[..schemeEnd].ToLowerInvariant();
-        if (scheme is not ("chronicle" or "chronicle+srv"))
+        if (scheme is not (DirectScheme or SrvScheme))
         {
             return null;
         }
 
-        var authority = GetAuthority(connectionString[(schemeEnd + 3)..]);
-        if (authority is null)
-        {
-            return null;
-        }
-
-        var endpoints = new List<string>();
-        foreach (var target in authority.Split(',', StringSplitOptions.TrimEntries))
-        {
-            if (!TryGetEndpoint(scheme, target, out var endpoint))
-            {
-                return null;
-            }
-
-            var port = endpoint.Port < 0 ? ChronicleConnectionString.Default.ServerAddress.Port : endpoint.Port;
-            endpoints.Add(string.Create(CultureInfo.InvariantCulture, $"{endpoint.Host}:{port}"));
-        }
-
-        return $"{scheme}://{string.Join(',', endpoints)}";
-    }
-
-    static string? GetAuthority(string rest)
-    {
+        var rest = connectionString[(schemeEnd + 3)..];
         var suffixStart = rest.AsSpan().IndexOfAny('/', '?');
-        var authority = suffixStart < 0 ? rest : rest[..suffixStart];
-        var suffix = suffixStart < 0 ? string.Empty : rest[suffixStart..];
-        if (suffix.Contains('@') || HasNonRootPath(suffix))
+        if (suffixStart >= 0 && !IsSafeSuffix(rest[suffixStart..]))
         {
             return null;
         }
 
-        // Only the authority can supply endpoints. The SDK also accepts settings from the query.
-        return authority[(authority.LastIndexOf('@') + 1)..];
+        var authority = suffixStart < 0 ? rest : rest[..suffixStart];
+        var targets = authority[(authority.LastIndexOf('@') + 1)..].Split(',', StringSplitOptions.TrimEntries);
+        return new Authority(scheme, targets);
     }
+
+    static string? FormatAddress(ChronicleConnectionString parsed, Authority authority)
+    {
+        var scheme = parsed.IsSrv ? SrvScheme : DirectScheme;
+        var servers = parsed.ServerAddresses;
+        if (scheme != authority.Scheme || authority.Targets.Length != servers.Count)
+        {
+            return null;
+        }
+
+        var endpoints = authority.Targets.Zip(servers, FormatEndpoint).ToArray();
+        if (endpoints.Any(endpoint => endpoint is null))
+        {
+            return null;
+        }
+
+        return $"{scheme}://{string.Join(',', endpoints)}{FormatTlsOptions(parsed)}";
+    }
+
+    static string? FormatEndpoint(string target, ChronicleServerAddress server)
+    {
+        if (!TryGetEndpoint(target, out var endpoint))
+        {
+            return null;
+        }
+
+        var port = endpoint.Port < 0 ? ChronicleConnectionString.Default.ServerAddress.Port : endpoint.Port;
+
+        // Compare the IPv6 literal before URI canonicalization.
+        var isIpv6 = endpoint.HostNameType == UriHostNameType.IPv6;
+        var authorityHost = isIpv6 ? target.Split(']', 2)[0].TrimStart('[') : endpoint.Host;
+        var host = server.Host.Trim('[', ']');
+        if (port != server.Port || !string.Equals(host, authorityHost, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var displayHost = isIpv6 ? endpoint.Host : host.ToLowerInvariant();
+        return string.Create(CultureInfo.InvariantCulture, $"{displayHost}:{server.Port}");
+    }
+
+    static string FormatTlsOptions(ChronicleConnectionString parsed)
+    {
+        // The CLI reads both settings, but certificate validation does not apply without TLS.
+        var skipTlsValidation = parsed.SkipTlsValidation;
+        if (parsed.DisableTls)
+        {
+            return "?disableTls=true";
+        }
+
+        return skipTlsValidation ? string.Empty : "?skipTlsValidation=false";
+    }
+
+    static bool HasUnsafeCharacters(string connectionString) =>
+        connectionString.IndexOfAny(['#', '\\']) >= 0 || connectionString.Any(char.IsControl);
+
+    static bool IsSafeSuffix(string suffix) =>
+        !suffix.Contains('@') && !HasNonRootPath(suffix) && !HasAuthorityOption(suffix);
 
     static bool HasNonRootPath(string suffix) => suffix.StartsWith('/') && suffix.Length > 1 && suffix[1] != '?';
 
-    static bool TryGetEndpoint(string scheme, string target, [NotNullWhen(true)] out Uri? endpoint) =>
-        Uri.TryCreate($"{scheme}://{target}", UriKind.Absolute, out endpoint) &&
+    static bool HasAuthorityOption(string suffix)
+    {
+        // The SDK applies query options after the authority. Do not display values that could come from either source.
+        var queryStart = suffix.IndexOf('?');
+        return queryStart >= 0 && suffix[(queryStart + 1)..].Split('&').Any(IsAuthorityOption);
+    }
+
+    static bool IsAuthorityOption(string option)
+    {
+        var keyEnd = option.IndexOf('=');
+        var key = keyEnd < 0 ? option : option[..keyEnd];
+        return _authorityKeys.Contains(Uri.UnescapeDataString(key));
+    }
+
+    static bool TryGetEndpoint(string target, [NotNullWhen(true)] out Uri? endpoint) =>
+        Uri.TryCreate($"{DirectScheme}://{target}", UriKind.Absolute, out endpoint) &&
         endpoint.HostNameType is not (UriHostNameType.Unknown or UriHostNameType.Basic) &&
         endpoint.Port != 0 &&
-        !target.EndsWith(':');
+        !target.EndsWith(':') &&
+        !target.Contains('%');
+
+    sealed record Authority(string Scheme, string[] Targets);
 }

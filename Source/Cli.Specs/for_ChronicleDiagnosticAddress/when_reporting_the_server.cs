@@ -12,9 +12,11 @@ namespace Cratis.Cli.for_ChronicleDiagnosticAddress;
 public class when_reporting_the_server : a_temp_config_directory
 {
     [Theory]
-    [InlineData("debug")]
-    [InlineData("diagnose")]
-    public async Task should_omit_user_information_and_option_values(string surface)
+    [InlineData("debug", "", "chronicle://reports.example.test:35010")]
+    [InlineData("diagnose", "", "chronicle://reports.example.test:35010")]
+    [InlineData("debug", "&h%6Fst=fixture-override.test", ChronicleConnectionString.HiddenConnectionString)]
+    [InlineData("diagnose", "&h%6Fst=fixture-override.test", ChronicleConnectionString.HiddenConnectionString)]
+    public async Task should_omit_user_information_and_option_values(string surface, string options, string expected)
     {
         const string user = "fixture-user";
         const string password = "fixture-pass";
@@ -22,12 +24,34 @@ public class when_reporting_the_server : a_temp_config_directory
         const string secondOption = "fixture-second";
         const string otherOption = "fixture-path";
         const string hostOption = "fixture-override.test";
-        var server = $"chronicle://{user}:{password}@reports.example.test:35010/?%61piKey={firstOption}&api%4Bey={secondOption}&certificatePath={otherOption}&h%6Fst={hostOption}";
+        var server = $"chronicle://{user}:{password}@reports.example.test:35010/?%61piKey={firstOption}&api%4Bey={secondOption}&certificatePath={otherOption}{options}";
 
-        var (output, _) = await Capture(surface, server);
+        var (output, address) = await Capture(surface, server);
 
+        address.ShouldEqual(expected);
         new[] { user, password, firstOption, secondOption, otherOption, hostOption }
             .Any(value => output.Contains(value, StringComparison.Ordinal)).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("debug", "reports.example.test:35010/?h%6Fst=fixture-override.test&port=1")]
+    [InlineData("diagnose", "reports.example.test:35010/?h%6Fst=fixture-override.test&port=1")]
+    [InlineData("debug", "reports.example.test:35010/?pOrT=35010")]
+    [InlineData("diagnose", "reports.example.test:35010/?pOrT=35010")]
+    [InlineData("debug", "reports.example.test:35010,backup.example.test:35011/?servers=fixture-override.test:9")]
+    [InlineData("diagnose", "reports.example.test:35010,backup.example.test:35011/?servers=fixture-override.test:9")]
+    [InlineData("debug", "reports.example.test:35010/?scheme=chronicle%2Bsrv")]
+    [InlineData("diagnose", "reports.example.test:35010/?scheme=chronicle%2Bsrv")]
+    [InlineData("debug", "reports.example.test:35010/?%55sername=fixture-user")]
+    [InlineData("diagnose", "reports.example.test:35010/?%55sername=fixture-user")]
+    [InlineData("debug", "reports.example.test:35010/?Password=fixture-password")]
+    [InlineData("diagnose", "reports.example.test:35010/?Password=fixture-password")]
+    public async Task should_hide_addresses_with_authority_options(string surface, string server)
+    {
+        var (output, address) = await Capture(surface, $"chronicle://{server}");
+
+        address.ShouldEqual(ChronicleConnectionString.HiddenConnectionString);
+        output.ShouldNotContain("fixture-");
     }
 
     [Theory]
@@ -37,6 +61,8 @@ public class when_reporting_the_server : a_temp_config_directory
     [InlineData("diagnose", "chronicle://fixture-ambiguous/?apiKey=fixture-option@reports.example.test")]
     [InlineData("debug", "chronicle://fixture-unencoded/fixture-password@reports.example.test")]
     [InlineData("diagnose", "chronicle://fixture-unencoded/fixture-password@reports.example.test")]
+    [InlineData("debug", "chronicle://reports.example.test:35010/?disableTls=true&skipTlsValidation=fixture-invalid")]
+    [InlineData("diagnose", "chronicle://reports.example.test:35010/?disableTls=true&skipTlsValidation=fixture-invalid")]
     public async Task should_hide_an_invalid_or_ambiguous_endpoint(string surface, string server)
     {
         var (output, address) = await Capture(surface, server);
@@ -46,10 +72,14 @@ public class when_reporting_the_server : a_temp_config_directory
     }
 
     [Theory]
-    [InlineData("debug", "chronicle://reports.example.test:35010,backup.example.test:35011/?disableTls=true", "chronicle://reports.example.test:35010,backup.example.test:35011?disableTls=true")]
-    [InlineData("diagnose", "chronicle://reports.example.test:35010,backup.example.test:35011/?disableTls=true", "chronicle://reports.example.test:35010,backup.example.test:35011?disableTls=true")]
+    [InlineData("debug", "chronicle://reports.example.test:35010,backup.example.test:35011/?disableTls=true&skipTlsValidation=false", "chronicle://reports.example.test:35010,backup.example.test:35011?disableTls=true")]
+    [InlineData("diagnose", "chronicle://reports.example.test:35010,backup.example.test:35011/?disableTls=true&skipTlsValidation=false", "chronicle://reports.example.test:35010,backup.example.test:35011?disableTls=true")]
     [InlineData("debug", "chronicle+srv://reports.example.test:35010/?auth=none", "chronicle+srv://reports.example.test:35010")]
     [InlineData("diagnose", "chronicle+srv://reports.example.test:35010/?auth=none", "chronicle+srv://reports.example.test:35010")]
+    [InlineData("debug", "Chronicle://Reports.Example.Test/?disableTls=false&skipTlsValidation=false", "chronicle://reports.example.test:35000?skipTlsValidation=false")]
+    [InlineData("diagnose", "Chronicle://Reports.Example.Test/?disableTls=false&skipTlsValidation=false", "chronicle://reports.example.test:35000?skipTlsValidation=false")]
+    [InlineData("debug", "chronicle://[2001:0db8::1]:35010", "chronicle://[2001:db8::1]:35010")]
+    [InlineData("diagnose", "chronicle://[2001:0db8::1]:35010", "chronicle://[2001:db8::1]:35010")]
     public async Task should_identify_the_configured_endpoints(string surface, string server, string expected)
     {
         var (_, address) = await Capture(surface, server);
