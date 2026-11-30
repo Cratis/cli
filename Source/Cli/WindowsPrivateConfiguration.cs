@@ -4,6 +4,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
+using System.Security.Claims;
 using System.Security.Principal;
 
 namespace Cratis.Cli;
@@ -28,7 +29,7 @@ internal static partial class WindowsPrivateConfiguration
         var backedUp = false;
         try
         {
-            var replacing = CheckDestination(path, user);
+            var replacing = CheckDestination(path, identity, user);
             const FileSystemRights StagingRights = FileSystemRights.Write | FileSystemRights.ReadPermissions | FileSystemRights.Synchronize;
             using (var stream = new FileInfo(temporary).Create(FileMode.CreateNew, StagingRights, FileShare.None, 4096, FileOptions.None, PrivateAccess(user)))
             {
@@ -40,7 +41,7 @@ internal static partial class WindowsPrivateConfiguration
 
             if (replacing)
             {
-                RetainOriginal(path, backup, user);
+                RetainOriginal(path, backup, identity, user);
                 backedUp = true;
             }
 
@@ -79,7 +80,7 @@ internal static partial class WindowsPrivateConfiguration
         return security;
     }
 
-    static bool CheckDestination(string path, SecurityIdentifier user)
+    static bool CheckDestination(string path, WindowsIdentity identity, SecurityIdentifier user)
     {
         RawSecurityDescriptor descriptor;
         try
@@ -96,49 +97,65 @@ internal static partial class WindowsPrivateConfiguration
             return false;
         }
 
-        VerifyDestinationPolicy(descriptor, user);
+        VerifyDestinationPolicy(descriptor, identity, user);
         return true;
     }
 
-    static void RetainOriginal(string path, string backup, SecurityIdentifier user)
+    static void RetainOriginal(string path, string backup, WindowsIdentity identity, SecurityIdentifier user)
     {
         // Check delete sharing before making a second link; a reader that blocks deletion
         // could otherwise prevent cleanup of the link as well as block replacement.
         const FileSystemRights Rights = FileSystemRights.Delete | FileSystemRights.ReadPermissions | FileSystemRights.Synchronize;
         using var original = new FileInfo(path).Create(FileMode.Open, Rights, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None, fileSecurity: null);
-        VerifyDestinationPolicy(ReadDescriptor(original.GetAccessControl()), user);
+        VerifyDestinationPolicy(ReadDescriptor(original.GetAccessControl()), identity, user);
 
         // Keep the old file and its DACL available without making a second copy of its contents.
         if (!CreateHardLink(backup, path, 0)) throw NativeFailure("retain the original CLI configuration");
     }
 
-    static void VerifyDestinationPolicy(RawSecurityDescriptor descriptor, SecurityIdentifier user)
+    static void VerifyDestinationPolicy(RawSecurityDescriptor descriptor, WindowsIdentity identity, SecurityIdentifier user)
     {
-        if (!IsOwnedBy(descriptor, user) || (!IsPrivateDacl(descriptor, user) && !IsOrdinaryInheritedAccess(descriptor, user)))
-        {
-            throw new IOException("Cannot replace the CLI configuration without changing its Windows access policy.");
-        }
+        if (IsPrivate(descriptor, user)) return;
+        if (IsOrdinaryInheritedAccess(descriptor, user) && HasLegacyOwner(descriptor, identity, user)) return;
+
+        throw new IOException("Cannot replace the CLI configuration without changing its Windows access policy. Review the existing file's ownership and custom permissions, or delete it and log in again.");
+    }
+
+    static bool HasLegacyOwner(RawSecurityDescriptor descriptor, WindowsIdentity identity, SecurityIdentifier user) =>
+        IsOwnedBy(descriptor, user) || IsOwnedByAdministratorsGroup(descriptor, identity);
+
+    static bool IsOwnedByAdministratorsGroup(RawSecurityDescriptor descriptor, WindowsIdentity identity)
+    {
+        if (descriptor.Owner is not { } owner || !owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid)) return false;
+
+        // A UAC-filtered token lists Administrators as deny-only. That still establishes group
+        // membership for migration; Windows still enforces the token's actual permissions.
+        return identity.UserClaims.Any(claim => IsTokenGroupClaim(claim) && string.Equals(claim.Value, owner.Value, StringComparison.Ordinal));
+    }
+
+    static bool IsTokenGroupClaim(Claim claim)
+    {
+        // WindowsIdentity adds the subauthority to group SID claims, not to named token user attributes.
+        if (!claim.Properties.ContainsKey(ClaimTypes.WindowsSubAuthority)) return false;
+        return string.Equals(claim.Type, ClaimTypes.GroupSid, StringComparison.Ordinal) ||
+               string.Equals(claim.Type, ClaimTypes.DenyOnlySid, StringComparison.Ordinal);
     }
 
     static bool IsOrdinaryInheritedAccess(RawSecurityDescriptor descriptor, SecurityIdentifier user)
     {
-        // Legacy files may inherit broad grants. Tighten those, but do not discard explicit policy
-        // or grant the current user more rights than the old file did.
+        // A replacement removes inherited entries, but must not override an explicit policy for another principal.
         if (IsProtected(descriptor) || descriptor.DiscretionaryAcl is not { } acl) return false;
-        var userHasFullControl = false;
         foreach (var entry in acl)
         {
-            if (entry is not CommonAce { AceType: AceType.AccessAllowed } allow) return false;
-            if (!IsInheritedOrForUser(allow, user)) return false;
-            userHasFullControl |= GrantsFullControl(allow, user);
+            if (entry.IsInherited) continue;
+            if (entry is not KnownAce rule || !user.Equals(rule.SecurityIdentifier)) return false;
         }
-        return userHasFullControl;
+        return true;
     }
 
     static void VerifyPrivate(FileSecurity security, SecurityIdentifier user)
     {
-        var descriptor = ReadDescriptor(security);
-        if (!IsOwnedBy(descriptor, user) || !IsPrivateDacl(descriptor, user))
+        if (!IsPrivate(ReadDescriptor(security), user))
         {
             throw new IOException("Cannot verify current-user-only access to the Windows CLI configuration.");
         }
@@ -146,11 +163,11 @@ internal static partial class WindowsPrivateConfiguration
 
     static RawSecurityDescriptor ReadDescriptor(FileSecurity security) => new(security.GetSecurityDescriptorBinaryForm(), 0);
 
+    static bool IsPrivate(RawSecurityDescriptor descriptor, SecurityIdentifier user) => IsOwnedBy(descriptor, user) && IsPrivateDacl(descriptor, user);
+
     static bool IsPrivateDacl(RawSecurityDescriptor descriptor, SecurityIdentifier user) =>
         IsProtected(descriptor) && descriptor.DiscretionaryAcl is { Count: 1 } acl &&
         acl[0] is CommonAce { AceType: AceType.AccessAllowed, AceFlags: AceFlags.None } allow && GrantsFullControl(allow, user);
-
-    static bool IsInheritedOrForUser(CommonAce allow, SecurityIdentifier user) => allow.IsInherited || user.Equals(allow.SecurityIdentifier);
 
     static bool IsOwnedBy(RawSecurityDescriptor descriptor, SecurityIdentifier user) => descriptor.Owner is { } owner && owner.Equals(user);
 
