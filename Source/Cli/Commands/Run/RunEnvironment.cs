@@ -54,6 +54,8 @@ public sealed record RunEnvironment(string Name, bool Exists, IReadOnlyDictionar
         }
 
         var environment = ProjectEnvironment.Open(project, selected, passphrase);
+        ValidateMailNames(environment);
+
         var mailServer = environment.GetEntry(MailHost) is not null;
         var missing = WithoutMail(required, mailServer).Where(key => environment.GetEntry(key) is null).ToArray();
         if (missing.Length > 0)
@@ -79,6 +81,25 @@ public sealed record RunEnvironment(string Name, bool Exists, IReadOnlyDictionar
     /// <returns>The keys the environment has to supply.</returns>
     public static IEnumerable<string> WithoutMail(IEnumerable<string> keys, bool mailServer) =>
         mailServer ? keys : keys.Where(key => !key.StartsWith(MailPrefix, StringComparison.Ordinal));
+
+    internal static void ValidateMailNames(ProjectEnvironment environment)
+    {
+        foreach (var key in environment.Keys)
+        {
+            _ = MailFileName(key);
+        }
+    }
+
+    internal static string? MailFileName(string key) => key switch
+    {
+        MailPrefix + "sender" => "onboarding.email.sender",
+        MailHost => "onboarding.email.server.host",
+        MailPrefix + "server.port" => "onboarding.email.server.port",
+        MailPrefix + "server.username" => "onboarding.email.server.username",
+        MailPrefix + "server.password" => "onboarding.email.server.password",
+        _ when key.StartsWith(MailPrefix, StringComparison.OrdinalIgnoreCase) => throw new EnvironmentException("The environment contains an unsupported onboarding email setting name."),
+        _ => null
+    };
 
     static bool IsNeeded(string key, string[] required, bool mailServer, HashSet<string> identities) =>
         key.StartsWith(MailPrefix, StringComparison.Ordinal)

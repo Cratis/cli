@@ -60,4 +60,6 @@ public sealed record RunStackPlan(
     /// Gets the arguments that remove the network.
     /// </summary>
     public IReadOnlyList<string> RemoveNetworkArguments => ["network", "rm", Network];
+
+    internal IReadOnlyList<LegalDocument> LegalDocuments { get; init; } = [];
 }

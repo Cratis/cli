@@ -80,6 +80,7 @@ public static partial class RunStackPlanner
         };
         files.AddRange(StageSecrets(input));
 
+        var legalDocuments = new List<LegalDocument>();
         var containers = new List<PlannedContainer>();
         var services = new List<RunService>();
         var entry = $"http://localhost:{input.Settings.AuthPort}";
@@ -93,12 +94,12 @@ public static partial class RunStackPlanner
         services.Add(new("Application (AuthProxy)", entry));
         if (onboarding is not null)
         {
-            containers.Add(PlanAnte(input, id, onboarding, directories, files));
+            containers.Add(PlanAnte(input, id, onboarding, directories, files, legalDocuments));
             services.Add(new("Onboarding lobby", LobbyAddress(input.Settings.LobbyPort)));
         }
 
         var mailFolder = onboarding is not null && !input.Environment.HasMailServer ? input.MailFolder : null;
-        return new(network, stage, directories, files, containers, services, entry, mailFolder);
+        return new(network, stage, directories, files, containers, services, entry, mailFolder) { LegalDocuments = legalDocuments };
     }
 
     /// <summary>
@@ -130,10 +131,16 @@ public static partial class RunStackPlanner
         return new(network, StageAlias, "127.0.0.1", environment, mounts);
     }
 
-    static IEnumerable<PlannedFile> StageSecrets(RunStackInput input) =>
-        input.Environment.Values
-            .Where(pair => pair.Key.StartsWith(RunEnvironment.MailPrefix, StringComparison.Ordinal))
-            .Select(pair => new PlannedFile($"stage/secrets/{pair.Key}", pair.Value));
+    static IEnumerable<PlannedFile> StageSecrets(RunStackInput input)
+    {
+        foreach (var (key, value) in input.Environment.Values)
+        {
+            if (RunEnvironment.MailFileName(key) is { } name)
+            {
+                yield return new($"stage/secrets/{name}", value);
+            }
+        }
+    }
 
     static PlannedContainer PlanMongo(string id, string network)
     {

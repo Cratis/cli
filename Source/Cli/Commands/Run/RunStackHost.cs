@@ -49,10 +49,8 @@ public sealed class RunStackHost
     /// <returns>The host, or no host and the reason when the network could not be created.</returns>
     public static async Task<(RunStackHost? Host, string? Error)> Prepare(RunStackPlan plan, string runDirectory, CancellationToken cancellationToken)
     {
-        var host = new RunStackHost(plan, runDirectory);
         await RunStackFiles.Write(runDirectory, plan, cancellationToken);
-        var (exitCode, error) = await DockerCli.Execute(plan.CreateNetworkArguments, cancellationToken);
-        return exitCode == 0 ? (host, null) : (null, $"Failed to create the Docker network '{plan.Network}': {error}");
+        return await CreateNetwork(plan, runDirectory, cancellationToken);
     }
 
     /// <summary>
@@ -173,6 +171,13 @@ public sealed class RunStackHost
         }
 
         RunStackFiles.Delete(_runDirectory);
+    }
+
+    internal static async Task<(RunStackHost? Host, string? Error)> CreateNetwork(RunStackPlan plan, string runDirectory, CancellationToken cancellationToken)
+    {
+        var host = new RunStackHost(plan, runDirectory);
+        var (exitCode, error) = await DockerCli.Execute(plan.CreateNetworkArguments, cancellationToken);
+        return exitCode == 0 ? (host, null) : (null, $"Failed to create the Docker network '{plan.Network}': {error}");
     }
 
     static async Task<bool> Answers(HttpClient client, string url, CancellationToken cancellationToken)

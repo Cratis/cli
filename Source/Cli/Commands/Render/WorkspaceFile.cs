@@ -17,6 +17,7 @@ internal static partial class WorkspaceFile
     const int Interrupted = 4;
     const uint StatxType = 1;
     const int AtEmptyPath = 0x1000;
+    const uint StatxLinkCount = 4;
     const uint RegularVnode = 1;
     static readonly HashSet<string> _deviceNames =
     [
@@ -66,6 +67,18 @@ with(StringComparer.OrdinalIgnoreCase),         "CON", "PRN", "AUX", "NUL", "CON
         cancellationToken.ThrowIfCancellationRequested();
     }
 
+    internal static bool HasSingleLink(SafeFileHandle handle, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (OperatingSystem.IsWindows()) return GetWindowsFileInformation(handle, out var windows) != 0 && windows.LinkCount == 1;
+        if (OperatingSystem.IsMacOS()) return HasSingleMacLink(handle);
+        if (!OperatingSystem.IsLinux()) return false;
+
+        // Like fstat, AT_EMPTY_PATH reads metadata from the held descriptor; statx has a fixed ABI across Linux architectures.
+        var linux = ReadLinuxStatus(handle, StatxLinkCount, cancellationToken);
+        return (linux.Mask & StatxLinkCount) != 0 && linux.LinkCount == 1;
+    }
+
     internal static void ValidateWindowsPath(string path)
     {
         var normalized = path.Replace('/', '\\');
@@ -93,6 +106,13 @@ with(StringComparer.OrdinalIgnoreCase),         "CON", "PRN", "AUX", "NUL", "CON
             }
         }
     }
+
+    static bool HasSingleMacLink(SafeFileHandle handle) => RuntimeInformation.ProcessArchitecture switch
+    {
+        Architecture.Arm64 => MacStat(handle, out var status) == 0 && status.LinkCount == 1,
+        Architecture.X64 => MacStatInode64(handle, out var status) == 0 && status.LinkCount == 1,
+        _ => false
+    };
 
     static bool IsDeviceNamespace(string path) =>
         path.StartsWith(@"\\?\", StringComparison.Ordinal) ||
@@ -165,19 +185,19 @@ with(StringComparer.OrdinalIgnoreCase),         "CON", "PRN", "AUX", "NUL", "CON
 
     static void ValidateLinuxHandle(SafeFileHandle handle, CancellationToken cancellationToken)
     {
-        var status = ReadLinuxStatus(handle, cancellationToken);
+        var status = ReadLinuxStatus(handle, StatxType, cancellationToken);
         if ((status.Mask & StatxType) == 0 || (status.Mode & 0xf000) != 0x8000)
         {
             throw new UnsafeWorkspaceInput("Workspace input must be a regular file (statx type).");
         }
     }
 
-    static LinuxStatus ReadLinuxStatus(SafeFileHandle handle, CancellationToken cancellationToken)
+    static LinuxStatus ReadLinuxStatus(SafeFileHandle handle, uint mask, CancellationToken cancellationToken)
     {
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var result = Statx(handle, string.Empty, AtEmptyPath, StatxType, out var status);
+            var result = Statx(handle, string.Empty, AtEmptyPath, mask, out var status);
             var error = Marshal.GetLastPInvokeError();
             if (result == 0) return status;
             if (error != Interrupted) throw InspectionFailure("statx", error);
@@ -235,6 +255,18 @@ with(StringComparer.OrdinalIgnoreCase),         "CON", "PRN", "AUX", "NUL", "CON
         new($"Cannot verify a regular workspace file: {operation} failed (errno {error}); no pathname fallback is permitted.", new Win32Exception(error));
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [LibraryImport("libc", EntryPoint = "fstat")]
+    private static partial int MacStat(SafeFileHandle handle, out MacFileStatus status);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [LibraryImport("libc", EntryPoint = "fstat$INODE64")]
+    private static partial int MacStatInode64(SafeFileHandle handle, out MacFileStatus status);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandle")]
+    private static partial int GetWindowsFileInformation(SafeFileHandle handle, out WindowsFileStatus status);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int OpenUnix(string path, int flags);
 
@@ -261,6 +293,20 @@ with(StringComparer.OrdinalIgnoreCase),         "CON", "PRN", "AUX", "NUL", "CON
 
     // Native output fields are populated by the kernel, not managed assignments.
 #pragma warning disable CS0649
+    [StructLayout(LayoutKind.Explicit, Size = 144)] // Darwin's 64-bit struct stat.
+    struct MacFileStatus
+    {
+        [FieldOffset(6)]
+        public ushort LinkCount;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 52)] // BY_HANDLE_FILE_INFORMATION.
+    struct WindowsFileStatus
+    {
+        [FieldOffset(40)]
+        public uint LinkCount;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     struct AttributeList
     {
