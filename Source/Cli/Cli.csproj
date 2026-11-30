@@ -76,6 +76,7 @@
         <PackageReference Include="Cratis.Stage.Rendering.Axon" />
         <PackageReference Include="Cratis.Stage.Rendering.Cratis" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="NuGet.Versioning" />
         <PackageReference Include="Spectre.Console" />
         <PackageReference Include="Tomlyn" />
         <PackageReference Include="Spectre.Console.Cli" />
