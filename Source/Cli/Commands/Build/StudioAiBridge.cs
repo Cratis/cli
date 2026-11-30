@@ -136,19 +136,34 @@ public sealed class StudioAiBridge : IAsyncDisposable
         await context.Response.OutputStream.WriteAsync(bytes);
     }
 
-    static async Task Stream(HttpListenerContext context, IEnumerable<(string? Event, string Data)> events)
+    static Task WriteEarly(HttpListenerContext context, int status, JsonObject body)
     {
-        context.Response.StatusCode = 200;
-        context.Response.ContentType = "text/event-stream";
-        context.Response.SendChunked = true;
-        context.Response.Headers["Cache-Control"] = "no-cache";
-        await using var writer = new StreamWriter(context.Response.OutputStream, new UTF8Encoding(false)) { NewLine = "\n" };
-        foreach (var (name, data) in events)
+        if (context.Request.HasEntityBody) context.Response.KeepAlive = false;
+        return Write(context, status, body);
+    }
+
+    static async Task Stream(HttpListenerContext context, IEnumerable<(string? Event, string Data)> events, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var response = context.Response;
+        response.StatusCode = 200;
+        response.ContentType = "text/event-stream";
+        response.SendChunked = true;
+        response.Headers["Cache-Control"] = "no-cache";
+        try
         {
-            if (name is not null) await writer.WriteLineAsync($"event: {name}");
-            await writer.WriteLineAsync($"data: {data}");
-            await writer.WriteLineAsync();
-            await writer.FlushAsync();
+            foreach (var (name, data) in events)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var frame = name is null ? $"data: {data}\n\n" : $"event: {name}\ndata: {data}\n\n";
+                var bytes = Encoding.UTF8.GetBytes(frame);
+                await response.OutputStream.WriteAsync(bytes.AsMemory(), cancellationToken).AsTask().WaitAsync(cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The headers may already be on the wire; end the stream rather than sending another status.
+            response.Abort();
         }
     }
 
@@ -166,7 +181,7 @@ public sealed class StudioAiBridge : IAsyncDisposable
                 return;
             }
 
-            _ = Answer(context);
+            _ = Task.Run(() => Answer(context));
         }
     }
 
@@ -178,20 +193,20 @@ public sealed class StudioAiBridge : IAsyncDisposable
             active = Authenticate(context.Request);
             if (active is null)
             {
-                await Write(context, 401, Error("The request carries no valid token."));
+                await WriteEarly(context, 401, Error("The request carries no valid token."));
                 return;
             }
 
             var path = context.Request.Url?.AbsolutePath.TrimEnd('/') ?? string.Empty;
             if (context.Request.HttpMethod == "GET" && path == "/v1/models")
             {
-                await Write(context, 200, new JsonObject { ["object"] = "list", ["data"] = new JsonArray(new JsonObject { ["id"] = "studio", ["object"] = "model", ["owned_by"] = "studio" }) });
+                await WriteEarly(context, 200, new JsonObject { ["object"] = "list", ["data"] = new JsonArray(new JsonObject { ["id"] = "studio", ["object"] = "model", ["owned_by"] = "studio" }) });
                 return;
             }
 
             if (context.Request.HttpMethod != "POST" || path is not ("/v1/chat/completions" or "/v1/messages"))
             {
-                await Write(context, 404, Error("Studio's AI bridge answers /v1/chat/completions and /v1/messages."));
+                await WriteEarly(context, 404, Error("Studio's AI bridge answers /v1/chat/completions and /v1/messages."));
                 return;
             }
 
@@ -206,7 +221,7 @@ public sealed class StudioAiBridge : IAsyncDisposable
             _log(BuildRedaction.RedactBridgeTokens($"The AI bridge could not answer a call: {exception.Message}"));
             try
             {
-                await Write(context, 500, Error(exception.Message));
+                await WriteEarly(context, 500, Error(exception.Message));
             }
             catch (Exception inner) when (inner is HttpListenerException or ObjectDisposedException or InvalidOperationException)
             {
@@ -253,13 +268,13 @@ public sealed class StudioAiBridge : IAsyncDisposable
         if (anthropic)
         {
             var message = StudioAiTranslation.ToAnthropic(answer, model);
-            if (wantsStream) await Stream(context, [.. StudioAiTranslation.AnthropicStream(message).Select(entry => ((string?)entry.Event, entry.Data))]);
+            if (wantsStream) await Stream(context, StudioAiTranslation.AnthropicStream(message).Select(entry => ((string?)entry.Event, entry.Data)), active.Cancellation);
             else await Write(context, 200, message);
         }
         else
         {
             var completion = StudioAiTranslation.ToOpenAi(answer, model);
-            if (wantsStream) await Stream(context, [.. StudioAiTranslation.OpenAiStream(completion).Select(data => ((string?)null, data))]);
+            if (wantsStream) await Stream(context, StudioAiTranslation.OpenAiStream(completion).Select(data => ((string?)null, data)), active.Cancellation);
             else await Write(context, 200, completion);
         }
     }

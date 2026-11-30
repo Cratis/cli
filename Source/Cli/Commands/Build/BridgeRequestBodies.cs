@@ -45,7 +45,6 @@ internal sealed class BridgeRequestBodies(
 
         try
         {
-            await Task.Yield();
             var (status, body) = await Read(context.Request, cancellationToken);
             if (body is null)
             {

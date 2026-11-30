@@ -151,7 +151,7 @@ public sealed class McpHttpBridge : IAsyncDisposable
                 return;
             }
 
-            _ = Answer(context);
+            _ = Task.Run(() => Answer(context));
         }
     }
 
@@ -162,12 +162,13 @@ public sealed class McpHttpBridge : IAsyncDisposable
         {
             if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(context.Request.Headers["Authorization"] ?? string.Empty), Encoding.UTF8.GetBytes($"Bearer {_token}")))
             {
-                response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                BridgeRequestBodies.Refuse(response, HttpStatusCode.Unauthorized);
                 return;
             }
 
             if (context.Request.HttpMethod == "DELETE")
             {
+                if (context.Request.HasEntityBody) response.KeepAlive = false;
                 response.StatusCode = (int)HttpStatusCode.OK;
                 return;
             }
@@ -175,7 +176,7 @@ public sealed class McpHttpBridge : IAsyncDisposable
             if (context.Request.HttpMethod != "POST")
             {
                 // No stream of messages from the server: every answer comes with its request.
-                response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+                BridgeRequestBodies.Refuse(response, HttpStatusCode.MethodNotAllowed);
                 return;
             }
 
@@ -183,7 +184,7 @@ public sealed class McpHttpBridge : IAsyncDisposable
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Text.Json.JsonException or HttpListenerException)
         {
-            response.StatusCode = (int)HttpStatusCode.BadGateway;
+            BridgeRequestBodies.Refuse(response, HttpStatusCode.BadGateway);
         }
         finally
         {
