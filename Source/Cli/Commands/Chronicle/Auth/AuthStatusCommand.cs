@@ -23,7 +23,7 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
         var contextName = config.ActiveContextName;
         var ctx = config.GetCurrentContext();
 
-        bool? loginMatchesServer = string.IsNullOrWhiteSpace(ctx.LoggedInUser) ? null : LoginMatches(settings.ResolveServer(), ctx.TokenServer);
+        bool? loginMatchesServer = ChronicleSettings.HasSavedLogin(ctx) ? ChronicleSettings.LoginMatches(settings.ResolveServer(), ctx) : null;
 
         var status = new AuthStatusInfo
         {
@@ -49,7 +49,10 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
                 AnsiConsole.MarkupLine($"  Bound to: {(s.TokenServer ?? "(not set)").EscapeMarkup()}");
                 if (s.LoginMatchesServer is false)
                 {
-                    AnsiConsole.MarkupLine("[dim]  The stored login does not match the selected server; commands connect without it.[/]");
+                    var warning = ChronicleDestination.HasLoginBinding(ctx)
+                        ? "The stored login cannot be used for the selected connection."
+                        : ChronicleSettings.LoginRefreshHint;
+                    AnsiConsole.MarkupLine($"[dim]  {warning}[/]");
                 }
             }
             else if (!string.IsNullOrWhiteSpace(s.ClientId))
@@ -65,26 +68,6 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
         });
 
         return Task.FromResult(ExitCodes.Success);
-    }
-
-    static bool LoginMatches(string selectedServer, string? tokenServer)
-    {
-        if (string.IsNullOrWhiteSpace(tokenServer))
-        {
-            return false;
-        }
-
-        try
-        {
-            var connectionString = new ChronicleConnectionString(selectedServer);
-            return !connectionString.IsSrv && connectionString.ServerAddresses.Count == 1 &&
-                string.Equals(TokenServer.Normalize(connectionString.ServerAddress), tokenServer, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidServerAddress or MissingServerAddress)
-        {
-            // A server no command can connect to cannot use the stored login either.
-            return false;
-        }
     }
 
     sealed record AuthStatusInfo

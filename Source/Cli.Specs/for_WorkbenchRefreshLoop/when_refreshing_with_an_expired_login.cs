@@ -28,7 +28,7 @@ public class when_refreshing_with_an_expired_login : a_temp_config_directory
         {
             Contexts = new Dictionary<string, CliContext>
             {
-                ["default"] = new() { LoggedInUser = "admin", TokenServer = "localhost:35000", AccessToken = "expired-token", TokenExpiry = DateTimeOffset.UtcNow.AddHours(-1).ToString("O") }
+                ["default"] = new() { LoggedInUser = "admin", TokenBindingVersion = 1, TokenServer = "localhost:35000", AccessToken = "expired-token", TokenExpiry = DateTimeOffset.UtcNow.AddHours(-1).ToString("O") }
             }
         }.Save();
         var settings = new WorkbenchSettings { Server = "chronicle://localhost:35000" };

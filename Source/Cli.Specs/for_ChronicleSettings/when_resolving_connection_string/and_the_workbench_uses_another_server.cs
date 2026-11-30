@@ -27,6 +27,7 @@ public class and_the_workbench_uses_another_server : a_temp_config_directory
                     LoggedInUser = "admin",
                     AccessToken = "private-token",
                     TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
+                    TokenBindingVersion = 1,
                     TokenServer = "production:35000"
                 }
             }

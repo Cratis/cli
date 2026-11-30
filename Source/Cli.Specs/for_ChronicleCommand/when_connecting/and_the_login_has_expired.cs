@@ -24,6 +24,7 @@ public class and_the_login_has_expired : a_temp_config_directory
                     LoggedInUser = "admin",
                     AccessToken = "expired-token",
                     TokenExpiry = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O"),
+                    TokenBindingVersion = 1,
                     TokenServer = "override:35001"
                 }
             }

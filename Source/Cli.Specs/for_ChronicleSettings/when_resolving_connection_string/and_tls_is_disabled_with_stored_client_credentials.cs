@@ -12,7 +12,7 @@ public class and_tls_is_disabled_with_stored_client_credentials : given.a_temp_c
 
     void Establish() => new CliConfiguration
     {
-        Contexts = new Dictionary<string, CliContext> { ["default"] = new() { ClientId = "service", ClientSecret = "secret" } }
+        Contexts = new Dictionary<string, CliContext> { ["default"] = new() { Server = "chronicle://localhost:35001/?disableTls=true", ClientId = "service", ClientSecret = "secret" } }
     }.Save();
 
     void Because() => _result = new ChronicleSettings { Server = "chronicle://localhost:35001/?disableTls=true" }.ResolveConnectionString();

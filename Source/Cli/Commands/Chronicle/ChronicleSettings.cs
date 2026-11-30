@@ -11,6 +11,8 @@ namespace Cratis.Cli.Commands.Chronicle;
 /// </summary>
 public class ChronicleSettings : GlobalSettings
 {
+    internal const string LoginRefreshHint = "The stored login needs to be refreshed; run 'cratis chronicle login' again.";
+
     static int _legacyWarningReported;
     static int _tokenMismatchReported;
 
@@ -38,7 +40,7 @@ public class ChronicleSettings : GlobalSettings
 
     /// <summary>
     /// Resolves the effective connection string by checking flag, environment variable, current context, then default.
-    /// When the resolved connection string has no embedded credentials, client credentials from the context are composed in.
+    /// Stored credentials are composed in only when they match the selected destination.
     /// </summary>
     /// <returns>The resolved connection string.</returns>
     public string ResolveConnectionString() => ComposeCredentials(ResolveServer());
@@ -52,56 +54,6 @@ public class ChronicleSettings : GlobalSettings
         TokenServer.Normalize(connectionString.ServerAddress);
 
     /// <summary>
-    /// Returns true when the connection string asks to connect without authentication (auth=none), which
-    /// must never have credentials composed into it.
-    /// </summary>
-    /// <param name="connectionString">The Chronicle connection string to inspect.</param>
-    /// <returns>True if no authentication is requested.</returns>
-    internal static bool RequestsNoAuthentication(string connectionString) => HasQueryValue(connectionString, "auth", "none");
-
-    /// <summary>
-    /// Returns true when the connection string's query carries the given parameter with the given value, ignoring case.
-    /// </summary>
-    /// <param name="connectionString">The Chronicle connection string to inspect.</param>
-    /// <param name="key">The query parameter.</param>
-    /// <param name="value">The value to look for.</param>
-    /// <returns>True if the parameter has the value.</returns>
-    internal static bool HasQueryValue(string connectionString, string key, string value)
-    {
-        var queryStart = connectionString.IndexOf('?');
-        if (queryStart < 0)
-        {
-            return false;
-        }
-
-        return connectionString[(queryStart + 1)..]
-            .Split('&', StringSplitOptions.RemoveEmptyEntries)
-            .Select(pair => pair.Split('=', 2))
-            .Any(pair => pair.Length == 2 &&
-                string.Equals(Uri.UnescapeDataString(pair[0]), key, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(Uri.UnescapeDataString(pair[1]), value, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>
-    /// Returns true when the connection string already contains authentication — either
-    /// embedded credentials (chronicle://user:pass@host) or an API key query parameter.
-    /// </summary>
-    /// <param name="connectionString">The Chronicle connection string to inspect.</param>
-    internal static bool HasEmbeddedAuth(string connectionString)
-    {
-        const string scheme = "chronicle://";
-        if (!connectionString.StartsWith(scheme, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var afterScheme = connectionString[scheme.Length..];
-        var queryStart = afterScheme.IndexOf('?');
-        var hostPart = queryStart >= 0 ? afterScheme[..queryStart] : afterScheme;
-        return hostPart.Contains('@') || connectionString.Contains("apiKey=", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
     /// Resets process-wide warning flags for isolated specifications.
     /// </summary>
     internal static void ResetWarningsForSpecs()
@@ -109,6 +61,13 @@ public class ChronicleSettings : GlobalSettings
         Interlocked.Exchange(ref _legacyWarningReported, 0);
         Interlocked.Exchange(ref _tokenMismatchReported, 0);
     }
+
+    internal static bool HasSavedLogin(CliContext context) =>
+        !string.IsNullOrWhiteSpace(context.LoggedInUser) || !string.IsNullOrWhiteSpace(context.AccessToken);
+
+    internal static bool LoginMatches(string server, CliContext context) =>
+        ChronicleDestination.Parse(server) is { } parsed && !RequestsNoAuthentication(server) && !HasExplicitCredentials(parsed) &&
+        ChronicleDestination.Resolve(server, parsed)?.MatchesLogin(context) == true && HasUsableToken(context);
 
     /// <summary>
     /// Resolves the selected server without composing context credentials (used by login).
@@ -132,41 +91,47 @@ public class ChronicleSettings : GlobalSettings
             else
             {
                 var config = CliConfiguration.Load();
-                var ctx = config.GetCurrentContext();
-                connectionString = !string.IsNullOrWhiteSpace(ctx.Server)
-                    ? ctx.Server
-                    : "chronicle://localhost:35000";
+                connectionString = ChronicleDestination.ContextServer(config.GetCurrentContext());
             }
         }
 
         return connectionString;
     }
 
-    static bool IsTokenValid(string? tokenExpiry)
+    static bool HasUsableToken(CliContext context) =>
+        !string.IsNullOrWhiteSpace(context.AccessToken) &&
+        DateTimeOffset.TryParse(context.TokenExpiry, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var expiry) &&
+        expiry > DateTimeOffset.UtcNow.AddMinutes(1);
+
+    static bool HasExplicitCredentials(ChronicleConnectionString parsed) =>
+        parsed.ApiKey is not null || parsed.Username is not null || parsed.Password is not null;
+
+    static bool RequestsNoAuthentication(string connectionString)
     {
-        if (string.IsNullOrWhiteSpace(tokenExpiry))
+        var queryStart = connectionString.IndexOf('?');
+        if (queryStart < 0)
         {
             return false;
         }
 
-        return DateTimeOffset.TryParse(tokenExpiry, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var expiry) &&
-               expiry > DateTimeOffset.UtcNow.AddMinutes(1);
+        var auth = connectionString[(queryStart + 1)..].Split('&')
+            .Select(pair => pair.Split('='))
+            .LastOrDefault(pair => pair.Length == 2 && string.Equals(Uri.UnescapeDataString(pair[0]), "auth", StringComparison.OrdinalIgnoreCase));
+        return auth is not null && string.Equals(Uri.UnescapeDataString(auth[1]), "none", StringComparison.OrdinalIgnoreCase);
     }
 
-    static string AppendApiKey(string connectionString, string apiKey)
-    {
-        var separator = connectionString.Contains('?') ? "&" : "?";
-        return $"{connectionString}{separator}apiKey={Uri.EscapeDataString(apiKey)}";
-    }
+    static string AppendAuthOption(string connectionString, string option) =>
+        $"{connectionString}{(connectionString.Contains('?') ? "&" : "?")}{option}";
+
+    static string WithoutAuthentication(string connectionString) =>
+        connectionString.StartsWith("chronicle://", StringComparison.OrdinalIgnoreCase) ||
+        connectionString.StartsWith("chronicle+srv://", StringComparison.OrdinalIgnoreCase)
+            ? AppendAuthOption(connectionString, "auth=none")
+            : $"{connectionString};auth=none";
 
     static string InsertCredentials(string connectionString, string clientId, string clientSecret)
     {
         const string scheme = "chronicle://";
-        if (!connectionString.StartsWith(scheme, StringComparison.OrdinalIgnoreCase))
-        {
-            return connectionString;
-        }
-
         var encodedId = Uri.EscapeDataString(clientId);
         var encodedSecret = Uri.EscapeDataString(clientSecret);
         return $"{scheme}{encodedId}:{encodedSecret}@{connectionString[scheme.Length..]}";
@@ -174,80 +139,94 @@ public class ChronicleSettings : GlobalSettings
 
     string ComposeCredentials(string connectionString)
     {
-        // Embedded credentials on the selected server take precedence over context credentials.
-        var config = CliConfiguration.Load();
-        var ctx = config.GetCurrentContext();
-
-        // Never send a login token to another host, including failover hosts.
-        var serverMatchesToken = string.IsNullOrWhiteSpace(ctx.TokenServer);
-        if (!serverMatchesToken)
-        {
-            var selectedServer = new ChronicleConnectionString(connectionString);
-            serverMatchesToken = !selectedServer.IsSrv && selectedServer.ServerAddresses.Count == 1 &&
-                string.Equals(GetTokenServer(selectedServer), ctx.TokenServer, StringComparison.OrdinalIgnoreCase);
-
-            if (!serverMatchesToken && !string.IsNullOrWhiteSpace(ctx.LoggedInUser) &&
-                this is not WorkbenchSettings && Interlocked.Exchange(ref _tokenMismatchReported, 1) == 0)
-            {
-                var selected = string.Join(',', selectedServer.ServerAddresses.Select(TokenServer.Normalize));
-                if (selectedServer.IsSrv)
-                {
-                    selected = $"chronicle+srv://{selected}";
-                }
-
-                Console.Error.WriteLine($"Note: the stored login for {ctx.LoggedInUser} belongs to {ctx.TokenServer}; this command connects to {selected} without it. Run 'cratis chronicle login {ctx.LoggedInUser}' to log in to this server.");
-            }
-        }
-
-        if (HasEmbeddedAuth(connectionString) || RequestsNoAuthentication(connectionString))
+        // Leave invalid inputs and explicit authentication to the normal connection parser.
+        if (ChronicleDestination.Parse(connectionString) is not { } parsed || RequestsNoAuthentication(connectionString))
         {
             return connectionString;
         }
 
-        var hasClientCredentials = !string.IsNullOrWhiteSpace(ctx.ClientId) && !string.IsNullOrWhiteSpace(ctx.ClientSecret);
-
-        // 1. Cached login token (from 'cratis chronicle login').
-        if (!string.IsNullOrWhiteSpace(ctx.TokenServer))
+        if (HasExplicitCredentials(parsed))
         {
-            if (serverMatchesToken && !string.IsNullOrWhiteSpace(ctx.AccessToken) && IsTokenValid(ctx.TokenExpiry))
-            {
-                return AppendApiKey(connectionString, ctx.AccessToken);
-            }
-
-            if (serverMatchesToken && !string.IsNullOrWhiteSpace(ctx.LoggedInUser) && !hasClientCredentials)
-            {
-                throw new LoginSessionExpired(ctx.LoggedInUser);
-            }
-        }
-        else if (!string.IsNullOrWhiteSpace(ctx.LoggedInUser))
-        {
-            if (ctx.AccessToken is null && ctx.TokenExpiry is null)
-            {
-                LegacyLoginNeedsRefresh = true;
-                if (this is not WorkbenchSettings && Interlocked.Exchange(ref _legacyWarningReported, 1) == 0)
-                {
-                    Console.Error.WriteLine("Warning: legacy login has no saved token; run 'cratis chronicle login' again.");
-                }
-            }
-            else if (!hasClientCredentials)
-            {
-                throw new LoginSessionExpired(ctx.LoggedInUser);
-            }
+            // Empty credential fields are not permission to enter the SDK's default token exchange.
+            return string.IsNullOrEmpty(parsed.ApiKey) && string.IsNullOrEmpty(parsed.Username) && string.IsNullOrEmpty(parsed.Password)
+                ? WithoutAuthentication(connectionString)
+                : connectionString;
         }
 
-        // 2. Service account credentials stored in context.
+        var ctx = CliConfiguration.Load().GetCurrentContext();
+        var destination = ChronicleDestination.Resolve(connectionString, parsed);
+        var matchesContext = destination is not null && destination == ChronicleDestination.Resolve(ChronicleDestination.ContextServer(ctx));
+        var hasClientCredentials = matchesContext && !string.IsNullOrWhiteSpace(ctx.ClientId) && !string.IsNullOrWhiteSpace(ctx.ClientSecret);
+
+        if (HasSavedLogin(ctx) && ComposeSavedLogin(connectionString, ctx, destination, hasClientCredentials) is { } login)
+        {
+            return login;
+        }
+
+        // Do not enter the token exchange (including the disk cache) for an unbound destination.
+        if (!matchesContext)
+        {
+            return WithoutAuthentication(connectionString);
+        }
+
         if (hasClientCredentials)
         {
             return InsertCredentials(connectionString, ctx.ClientId!, ctx.ClientSecret!);
         }
 
-        // 3. Fall back to built-in development credentials (local Chronicle servers). Not without TLS: Chronicle only
-        //    serves its token endpoint over TLS, so such a connection authenticates with nothing instead.
-        if (HasQueryValue(connectionString, "disableTls", "true"))
+        // Chronicle only serves its token endpoint over TLS.
+        return destination!.DisableTls
+            ? connectionString
+            : InsertCredentials(connectionString, ChronicleConnectionString.DevelopmentClient, ChronicleConnectionString.DevelopmentClientSecret);
+    }
+
+    string? ComposeSavedLogin(string server, CliContext context, ChronicleDestination? destination, bool hasClientCredentials)
+    {
+        if (!ChronicleDestination.HasLoginBinding(context))
         {
-            return connectionString;
+            LegacyLoginNeedsRefresh = true;
+            if (this is not WorkbenchSettings && Interlocked.Exchange(ref _legacyWarningReported, 1) == 0)
+            {
+                Console.Error.WriteLine($"Warning: {LoginRefreshHint}");
+            }
+
+            return WithoutAuthentication(server);
         }
 
-        return InsertCredentials(connectionString, ChronicleConnectionString.DevelopmentClient, ChronicleConnectionString.DevelopmentClientSecret);
+        if (destination?.MatchesLogin(context) != true)
+        {
+            ReportLoginMismatch(context, destination);
+            return WithoutAuthentication(server);
+        }
+
+        if (HasUsableToken(context))
+        {
+            return AppendAuthOption(server, $"apiKey={Uri.EscapeDataString(context.AccessToken!)}");
+        }
+
+        if (!hasClientCredentials && !string.IsNullOrWhiteSpace(context.LoggedInUser))
+        {
+            throw new LoginSessionExpired(context.LoggedInUser);
+        }
+
+        return null;
+    }
+
+    void ReportLoginMismatch(CliContext ctx, ChronicleDestination? destination)
+    {
+        if (string.IsNullOrWhiteSpace(ctx.LoggedInUser) || this is WorkbenchSettings ||
+            Interlocked.Exchange(ref _tokenMismatchReported, 1) != 0)
+        {
+            return;
+        }
+
+        var selected = destination switch
+        {
+            { DisableTls: true } => destination.Origin,
+            { } => destination.Authority,
+            _ => "the selected server"
+        };
+
+        Console.Error.WriteLine($"Note: the stored login for {ctx.LoggedInUser} belongs to {ctx.TokenServer}; this command connects to {selected} without it. Run 'cratis chronicle login {ctx.LoggedInUser}' to log in to this server.");
     }
 }

@@ -25,6 +25,7 @@ public class when_the_login_has_expired : given.a_temp_config_directory
                     LoggedInUser = "admin",
                     AccessToken = "expired",
                     TokenExpiry = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O"),
+                    TokenBindingVersion = 1,
                     TokenServer = "production:35000"
                 }
             }

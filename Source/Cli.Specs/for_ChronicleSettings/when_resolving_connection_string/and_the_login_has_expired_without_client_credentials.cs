@@ -20,6 +20,7 @@ public class and_the_login_has_expired_without_client_credentials : given.a_temp
                     Server = "chronicle://production:35000",
                     AccessToken = "expired-token",
                     TokenExpiry = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O"),
+                    TokenBindingVersion = 1,
                     TokenServer = "production:35000",
                     LoggedInUser = "admin"
                 }
