@@ -13,33 +13,58 @@ namespace Cratis.Environments.for_VaultDestination;
 public class when_vault_redirects_a_request : Specification
 {
     [Theory]
-    [InlineData("token", Surface.Provider, "GET /v1/secret/data/fixture", typeof(SecretNotAvailableException))]
-    [InlineData("approle", Surface.Provider, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
-    [InlineData("kubernetes", Surface.Provider, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException))]
-    [InlineData("approle", Surface.Address, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
-    [InlineData("kubernetes", Surface.Address, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException))]
-    [InlineData("approle", Surface.HttpClient, "POST /v1/auth/approle/login", typeof(EnvironmentException))]
-    public async Task should_fail_after_one_request_without_contacting_the_redirect_target(string mode, Surface surface, string requestLine, Type failure)
+    [InlineData("token", Surface.Provider, "GET /v1/secret/data/fixture", typeof(SecretNotAvailableException), null)]
+    [InlineData("approle", Surface.Provider, "POST /v1/auth/approle/login", typeof(EnvironmentException), null)]
+    [InlineData("kubernetes", Surface.Provider, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException), null)]
+    [InlineData("approle", Surface.Address, "POST /v1/auth/approle/login", typeof(EnvironmentException), null)]
+    [InlineData("kubernetes", Surface.Address, "POST /v1/auth/kubernetes/login", typeof(EnvironmentException), null)]
+    [InlineData("approle", Surface.HttpClient, "POST /v1/auth/approle/login", typeof(EnvironmentException), null)]
+    [InlineData("approle", Surface.HttpClient, "POST /v1/auth/approle/login", typeof(EnvironmentException), "explicit/team/")]
+    public async Task should_fail_after_one_request_without_contacting_the_redirect_target(string mode, Surface surface, string requestLine, Type failure, string? explicitNamespace)
     {
         using var origin = new TcpListener(IPAddress.Loopback, 0);
         using var target = new TcpListener(IPAddress.Loopback, 0);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         origin.Start();
         target.Start();
-        var request = Send(mode, origin.LocalEndpoint, surface, deadline.Token);
+        var request = Send(mode, origin.LocalEndpoint, surface, explicitNamespace, deadline.Token);
         using var peer = await origin.AcceptTcpClientAsync(deadline.Token);
         await using var stream = peer.GetStream();
         using var reader = new StreamReader(stream, leaveOpen: true);
         var firstLine = await reader.ReadLineAsync(deadline.Token);
-        while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 }) { }
+        var headers = new List<string>();
+        while (await reader.ReadLineAsync(deadline.Token) is { Length: > 0 } header)
+        {
+            headers.Add(header);
+        }
         var redirect = $"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{target.LocalEndpoint}/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(redirect), deadline.Token);
         var error = await Catch.Exception(async () => await request);
 
         (firstLine?.StartsWith(requestLine + " ", StringComparison.Ordinal) ?? false).ShouldBeTrue();
+        var namespaceHeader = headers.Single(header => header.StartsWith("X-Vault-Namespace:", StringComparison.OrdinalIgnoreCase));
+        namespaceHeader[(namespaceHeader.IndexOf(':') + 1)..].Trim().ShouldEqual(explicitNamespace ?? "ambient/team/");
+        headers.Exists(header => header.StartsWith("X-Fixture:", StringComparison.OrdinalIgnoreCase)).ShouldBeFalse();
         origin.Pending().ShouldBeFalse();
         target.Pending().ShouldBeFalse();
         error.GetType().ShouldEqual(failure);
+    }
+
+    [Theory]
+    [InlineData("one,two")]
+    [InlineData(" ")]
+    [InlineData("one\r\ntwo")]
+    public async Task should_refuse_an_invalid_explicit_namespace_without_connecting(string value)
+    {
+        using var origin = new TcpListener(IPAddress.Loopback, 0);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        origin.Start();
+
+        var error = await Catch.Exception(() => Send("approle", origin.LocalEndpoint, Surface.HttpClient, value, deadline.Token));
+
+        error.ShouldBeOfExactType<EnvironmentException>();
+        origin.Pending().ShouldBeFalse();
     }
 
     public enum Surface
@@ -49,12 +74,13 @@ public class when_vault_redirects_a_request : Specification
         HttpClient
     }
 
-    static async Task Send(string mode, EndPoint endpoint, Surface surface, CancellationToken cancellationToken)
+    static async Task Send(string mode, EndPoint endpoint, Surface surface, string? explicitNamespace, CancellationToken cancellationToken)
     {
         using var setup = new VaultScenario(mode);
         setup.Variables["CRATIS_VAULT_ALLOW_HTTP"] = "1";
         setup.Variables["VAULT_ADDR"] = $"http://{endpoint}";
-        var names = setup.Variables.Keys.Concat(["VAULT_TOKEN", "VAULT_ROLE_ID", "VAULT_AUTH_MOUNT", "VAULT_NAMESPACE"]).Distinct();
+        setup.Variables["VAULT_NAMESPACE"] = "ambient/team/";
+        var names = setup.Variables.Keys.Concat(["VAULT_TOKEN", "VAULT_ROLE_ID", "VAULT_AUTH_MOUNT"]).Distinct();
         var previous = names.ToDictionary(name => name, Environment.GetEnvironmentVariable);
         try
         {
@@ -70,7 +96,7 @@ public class when_vault_redirects_a_request : Specification
                     await VaultAuthentication.GetTokenAsync(address, cancellationToken);
                     return;
                 case Surface.HttpClient:
-                    await AuthenticateWithClient(address, cancellationToken);
+                    await AuthenticateWithClient(address, explicitNamespace, cancellationToken);
                     return;
             }
 
@@ -86,10 +112,16 @@ public class when_vault_redirects_a_request : Specification
         }
     }
 
-    static async Task AuthenticateWithClient(Uri address, CancellationToken cancellationToken)
+    static async Task AuthenticateWithClient(Uri address, string? explicitNamespace, CancellationToken cancellationToken)
     {
         using var handler = new RecordingVault();
         using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = address };
+        client.DefaultRequestHeaders.Add("X-Fixture", "not-forwarded");
+        if (explicitNamespace is not null)
+        {
+            client.DefaultRequestHeaders.TryAddWithoutValidation("X-Vault-Namespace", explicitNamespace).ShouldBeTrue();
+        }
+
         try
         {
 #pragma warning disable CS0618 // Exercise the compatibility overload.

@@ -46,19 +46,13 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
 
     internal HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler, Func<string, string?> readEnvironment, string? testTrustFile = null)
     {
-        var parts = spec.Target.Split('/', 2);
-        if (parts.Length < 2)
-        {
-            throw new EnvironmentException("A HashiCorp Vault provider needs an address and a KV v2 mount.");
-        }
-
-        var segments = TrimLeadingSlash(parts[1]).Split('/', 2);
-        _mount = Uri.EscapeDataString(ValidateSegment(segments[0]));
-        _prefix = segments.Length == 1 || segments[1].Length == 0 ? "cratis" : ValidatePath(TrimEdgeSlash(segments[1]));
+        var (authority, mount, prefix) = SecretsProviderSpec.ParseVaultTarget(spec.Target);
+        _mount = Uri.EscapeDataString(ValidateSegment(mount));
+        _prefix = ValidatePath(prefix ?? "cratis");
         _environment = ValidateSegment(environment);
         var scheme = spec.Text.StartsWith("hashivault+http://", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
         _readEnvironment = readEnvironment;
-        _destination = VaultDestination.Require($"{scheme}://{parts[0]}", readEnvironment, testTrustFile);
+        _destination = VaultDestination.Require($"{scheme}://{authority}", readEnvironment, testTrustFile);
         _http = handler is null ? _destination.CreateClient() : new HttpClient(handler, disposeHandler: false);
         var ns = readEnvironment("VAULT_NAMESPACE");
         if (!string.IsNullOrEmpty(ns))
@@ -121,10 +115,6 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
 
     /// <inheritdoc/>
     public void Dispose() => _http.Dispose();
-
-    static string TrimLeadingSlash(string path) => path.StartsWith('/') ? path[1..] : path;
-
-    static string TrimEdgeSlash(string path) => TrimLeadingSlash(path.EndsWith('/') ? path[..^1] : path);
 
     static string ValidatePath(string path)
     {

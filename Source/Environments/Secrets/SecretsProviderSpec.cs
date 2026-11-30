@@ -40,15 +40,37 @@ public record SecretsProviderSpec(SecretsProviderKind Kind, string Target, strin
             if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
                 var target = text[prefix.Length..];
-                if (!target.Contains('/', StringComparison.Ordinal))
-                {
-                    throw new EnvironmentException("A HashiCorp Vault provider needs an address and a KV v2 mount: hashivault://<address>/<mount>[/<path>]");
-                }
-
+                ParseVaultTarget(target);
                 return new(SecretsProviderKind.HashiCorpVault, target, prefix.ToLowerInvariant() + target);
             }
         }
 
         throw new EnvironmentException($"Unknown secrets provider '{text}'. Use passphrase, azurekeyvault://<vault> or hashivault://<address>/<mount>[/<path>].");
     }
+
+    internal static (string Authority, string Mount, string? Prefix) ParseVaultTarget(string target)
+    {
+        var parts = target.Split('/', 2);
+        if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]))
+        {
+            throw MissingVaultAddressOrMount();
+        }
+
+        var segments = TrimLeadingSlash(parts[1]).Split('/', 2);
+        if (string.IsNullOrWhiteSpace(segments[0]))
+        {
+            throw MissingVaultAddressOrMount();
+        }
+
+        // One trailing separator after the mount means no prefix, unlike a supplied prefix that normalizes to empty.
+        var prefix = segments.Length == 2 && segments[1].Length > 0 ? TrimEdgeSlash(segments[1]) : null;
+        return (parts[0], segments[0], prefix);
+    }
+
+    static EnvironmentException MissingVaultAddressOrMount() =>
+        new("A HashiCorp Vault provider needs an address and a KV v2 mount: hashivault://<address>/<mount>[/<path>]");
+
+    static string TrimLeadingSlash(string path) => path.StartsWith('/') ? path[1..] : path;
+
+    static string TrimEdgeSlash(string path) => TrimLeadingSlash(path.EndsWith('/') ? path[..^1] : path);
 }

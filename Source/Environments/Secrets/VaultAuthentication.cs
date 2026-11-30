@@ -22,23 +22,22 @@ public static class VaultAuthentication
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The client token.</returns>
     /// <exception cref="EnvironmentException">Thrown when no authentication is configured or the login fails.</exception>
-    public static async Task<string> GetTokenAsync(Uri address, CancellationToken cancellationToken)
-    {
-        var destination = VaultDestination.Require(address.OriginalString, Environment.GetEnvironmentVariable);
-        using var http = destination.CreateClient();
-        return await GetTokenAsync(http, destination, Environment.GetEnvironmentVariable, cancellationToken);
-    }
+    public static Task<string> GetTokenAsync(Uri address, CancellationToken cancellationToken) =>
+        GetTokenAsync(address, null, cancellationToken);
 
     /// <summary>
     /// Resolves a client token using the supplied client's base address. Authentication uses its own transport with redirects disabled.
     /// </summary>
-    /// <param name="http">A client with <see cref="HttpClient.BaseAddress"/> set to the trusted Vault origin. Its handler is not used.</param>
+    /// <param name="http">A client with <see cref="HttpClient.BaseAddress"/> set to the trusted Vault origin. Only its explicit Vault namespace is copied, if present; its handler is not used.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The client token.</returns>
-    /// <exception cref="EnvironmentException">Thrown when the client has no base address or authentication fails.</exception>
-    [Obsolete("Use GetTokenAsync(Uri, CancellationToken). The supplied HttpClient is used only to read its BaseAddress.")]
-    public static Task<string> GetTokenAsync(HttpClient http, CancellationToken cancellationToken) =>
-        GetTokenAsync(http.BaseAddress ?? throw new EnvironmentException("The HTTP client must set BaseAddress to a trusted HashiCorp Vault origin."), cancellationToken);
+    /// <exception cref="EnvironmentException">Thrown when the client has no base address, the explicit namespace is invalid, or authentication fails.</exception>
+    [Obsolete("Use GetTokenAsync(Uri, CancellationToken) and set VAULT_NAMESPACE if needed. The supplied HttpClient transport is not used.")]
+    public static Task<string> GetTokenAsync(HttpClient http, CancellationToken cancellationToken)
+    {
+        var address = http.BaseAddress ?? throw new EnvironmentException("The HTTP client must set BaseAddress to a trusted HashiCorp Vault origin.");
+        return GetTokenAsync(address, ReadExplicitNamespace(http), cancellationToken);
+    }
 
     internal static async Task<string> GetTokenAsync(HttpClient http, VaultDestination destination, Func<string, string?> readEnvironment, CancellationToken cancellationToken)
     {
@@ -71,6 +70,35 @@ public static class VaultAuthentication
         }
 
         throw new EnvironmentException("No HashiCorp Vault authentication configured. Set VAULT_TOKEN, or VAULT_ROLE_ID and VAULT_SECRET_ID (AppRole), or VAULT_K8S_ROLE (Kubernetes).");
+    }
+
+    static async Task<string> GetTokenAsync(Uri address, string? explicitNamespace, CancellationToken cancellationToken)
+    {
+        var destination = VaultDestination.Require(address.OriginalString, Environment.GetEnvironmentVariable);
+        using var http = destination.CreateClient();
+        var vaultNamespace = explicitNamespace ?? Environment.GetEnvironmentVariable("VAULT_NAMESPACE");
+        if (!string.IsNullOrEmpty(vaultNamespace))
+        {
+            http.DefaultRequestHeaders.Add("X-Vault-Namespace", vaultNamespace);
+        }
+
+        return await GetTokenAsync(http, destination, Environment.GetEnvironmentVariable, cancellationToken);
+    }
+
+    static string? ReadExplicitNamespace(HttpClient http)
+    {
+        if (!http.DefaultRequestHeaders.NonValidated.TryGetValues("X-Vault-Namespace", out var values))
+        {
+            return null;
+        }
+
+        if (values.Count == 1 && values.Single() is { Length: > 0 } vaultNamespace &&
+            !vaultNamespace.Any(c => c is <= ' ' or >= '\x7f' or ','))
+        {
+            return vaultNamespace;
+        }
+
+        throw new EnvironmentException("X-Vault-Namespace must contain a single nonempty Vault namespace without whitespace or commas.");
     }
 
     static async Task<string> LoginAsync(HttpClient http, Uri login, object body, CancellationToken cancellationToken)
