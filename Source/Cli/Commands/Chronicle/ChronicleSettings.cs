@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Data.Common;
 using System.Globalization;
 using Cratis.Cli.Commands.Chronicle.Workbench;
 
@@ -69,6 +70,9 @@ public class ChronicleSettings : GlobalSettings
         ChronicleDestination.Parse(server) is { } parsed && !RequestsNoAuthentication(server) && !HasExplicitCredentials(parsed) &&
         ChronicleDestination.Resolve(server, parsed)?.MatchesLogin(context) == true && HasUsableToken(context);
 
+    internal static bool SelectsExplicitAuthentication(string server) =>
+        ChronicleDestination.Parse(server) is { } parsed && (RequestsNoAuthentication(server) || HasExplicitCredentials(parsed));
+
     /// <summary>
     /// Resolves the selected server without composing context credentials (used by login).
     /// </summary>
@@ -108,6 +112,11 @@ public class ChronicleSettings : GlobalSettings
 
     static bool RequestsNoAuthentication(string connectionString)
     {
+        if (!ChronicleDestination.IsUrl(connectionString))
+        {
+            return new ChronicleConnectionStringBuilder(connectionString).NoAuthentication;
+        }
+
         var queryStart = connectionString.IndexOf('?');
         if (queryStart < 0)
         {
@@ -124,13 +133,27 @@ public class ChronicleSettings : GlobalSettings
         $"{connectionString}{(connectionString.Contains('?') ? "&" : "?")}{option}";
 
     static string WithoutAuthentication(string connectionString) =>
-        connectionString.StartsWith("chronicle://", StringComparison.OrdinalIgnoreCase) ||
-        connectionString.StartsWith("chronicle+srv://", StringComparison.OrdinalIgnoreCase)
+        ChronicleDestination.IsUrl(connectionString)
             ? AppendAuthOption(connectionString, "auth=none")
             : $"{connectionString};auth=none";
 
+    static string WithBearer(string connectionString, string token) =>
+        ChronicleDestination.IsUrl(connectionString)
+            ? AppendAuthOption(connectionString, $"apiKey={Uri.EscapeDataString(token)}")
+            : new DbConnectionStringBuilder { ConnectionString = connectionString, ["apiKey"] = token }.ConnectionString;
+
     static string InsertCredentials(string connectionString, string clientId, string clientSecret)
     {
+        if (!ChronicleDestination.IsUrl(connectionString))
+        {
+            return new DbConnectionStringBuilder
+            {
+                ConnectionString = connectionString,
+                ["Username"] = clientId,
+                ["Password"] = clientSecret
+            }.ConnectionString;
+        }
+
         const string scheme = "chronicle://";
         var encodedId = Uri.EscapeDataString(clientId);
         var encodedSecret = Uri.EscapeDataString(clientSecret);
@@ -156,11 +179,9 @@ public class ChronicleSettings : GlobalSettings
         var ctx = CliConfiguration.Load().GetCurrentContext();
         var destination = ChronicleDestination.Resolve(connectionString, parsed);
         var matchesContext = destination is not null && destination == ChronicleDestination.Resolve(ChronicleDestination.ContextServer(ctx));
-        var hasClientCredentials = matchesContext && !string.IsNullOrWhiteSpace(ctx.ClientId) && !string.IsNullOrWhiteSpace(ctx.ClientSecret);
-
-        if (HasSavedLogin(ctx) && ComposeSavedLogin(connectionString, ctx, destination, hasClientCredentials) is { } login)
+        if (HasSavedLogin(ctx))
         {
-            return login;
+            return ComposeSavedLogin(connectionString, ctx, destination);
         }
 
         // Do not enter the token exchange (including the disk cache) for an unbound destination.
@@ -169,7 +190,7 @@ public class ChronicleSettings : GlobalSettings
             return WithoutAuthentication(connectionString);
         }
 
-        if (hasClientCredentials)
+        if (!string.IsNullOrWhiteSpace(ctx.ClientId) && !string.IsNullOrWhiteSpace(ctx.ClientSecret))
         {
             return InsertCredentials(connectionString, ctx.ClientId!, ctx.ClientSecret!);
         }
@@ -180,7 +201,7 @@ public class ChronicleSettings : GlobalSettings
             : InsertCredentials(connectionString, ChronicleConnectionString.DevelopmentClient, ChronicleConnectionString.DevelopmentClientSecret);
     }
 
-    string? ComposeSavedLogin(string server, CliContext context, ChronicleDestination? destination, bool hasClientCredentials)
+    string ComposeSavedLogin(string server, CliContext context, ChronicleDestination? destination)
     {
         if (!ChronicleDestination.HasLoginBinding(context))
         {
@@ -201,15 +222,10 @@ public class ChronicleSettings : GlobalSettings
 
         if (HasUsableToken(context))
         {
-            return AppendAuthOption(server, $"apiKey={Uri.EscapeDataString(context.AccessToken!)}");
+            return WithBearer(server, context.AccessToken!);
         }
 
-        if (!hasClientCredentials && !string.IsNullOrWhiteSpace(context.LoggedInUser))
-        {
-            throw new LoginSessionExpired(context.LoggedInUser);
-        }
-
-        return null;
+        throw new LoginSessionExpired(context.LoggedInUser ?? string.Empty);
     }
 
     void ReportLoginMismatch(CliContext ctx, ChronicleDestination? destination)

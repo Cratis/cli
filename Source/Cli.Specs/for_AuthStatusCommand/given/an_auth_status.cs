@@ -28,7 +28,8 @@ public class an_auth_status : a_temp_config_directory
                     Server = "chronicle://production:35000",
                     LoggedInUser = "admin",
                     TokenServer = "production:35000",
-                    TokenBindingVersion = 1,
+                    TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                    TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://production")!.TlsTrustBinding,
                     TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
                     AccessToken = "private-token"
                 }

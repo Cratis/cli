@@ -57,6 +57,12 @@ public class CliContext
     public int? TokenBindingVersion { get; set; }
 
     /// <summary>
+    /// Gets or sets the fingerprint of the TLS trust settings used for the saved login.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TokenTlsTrustBinding { get; set; }
+
+    /// <summary>
     /// Gets or sets the username of the currently logged-in user.
     /// </summary>
     public string? LoggedInUser { get; set; }

@@ -23,7 +23,8 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
         var contextName = config.ActiveContextName;
         var ctx = config.GetCurrentContext();
 
-        bool? loginMatchesServer = ChronicleSettings.HasSavedLogin(ctx) ? ChronicleSettings.LoginMatches(settings.ResolveServer(), ctx) : null;
+        var selectedServer = ChronicleSettings.HasSavedLogin(ctx) ? settings.ResolveServer() : null;
+        bool? loginMatchesServer = selectedServer is not null ? ChronicleSettings.LoginMatches(selectedServer, ctx) : null;
 
         var status = new AuthStatusInfo
         {
@@ -49,10 +50,7 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
                 AnsiConsole.MarkupLine($"  Bound to: {(s.TokenServer ?? "(not set)").EscapeMarkup()}");
                 if (s.LoginMatchesServer is false)
                 {
-                    var warning = ChronicleDestination.HasLoginBinding(ctx)
-                        ? "The stored login cannot be used for the selected connection."
-                        : ChronicleSettings.LoginRefreshHint;
-                    AnsiConsole.MarkupLine($"[dim]  {warning}[/]");
+                    AnsiConsole.MarkupLine($"[dim]  {LoginHint(selectedServer!, ctx)}[/]");
                 }
             }
             else if (!string.IsNullOrWhiteSpace(s.ClientId))
@@ -68,6 +66,18 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
         });
 
         return Task.FromResult(ExitCodes.Success);
+    }
+
+    static string LoginHint(string selectedServer, CliContext context)
+    {
+        if (ChronicleSettings.SelectsExplicitAuthentication(selectedServer))
+        {
+            return "The selected connection specifies authentication explicitly; the stored login is not used.";
+        }
+
+        return ChronicleDestination.HasLoginBinding(context)
+            ? "The stored login cannot be used for the selected connection. Select the original TLS endpoint and trust settings, or run 'cratis chronicle login' against the intended TLS endpoint."
+            : ChronicleSettings.LoginRefreshHint;
     }
 
     sealed record AuthStatusInfo

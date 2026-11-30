@@ -14,8 +14,8 @@ public class when_canonicalizing_the_destination : given.a_token_cache
     bool _differentClient;
     bool _differentContext;
     bool _secretExcluded;
-    bool _validationExcluded;
-    bool _certificateExcluded;
+    bool _validationPartitioned;
+    bool _certificatePartitioned;
     bool _contextCasePreserved;
 
     void Because()
@@ -28,8 +28,8 @@ public class when_canonicalizing_the_destination : given.a_token_cache
         _differentContext = original != CachePath(Connection(), "other");
         _contextCasePreserved = original != CachePath(Connection(), "Production");
         _secretExcluded = original == CachePath(new ChronicleConnectionString("chronicle://client:different-fixture@localhost:35000"));
-        _validationExcluded = original == CachePath(new ChronicleConnectionString("chronicle://client:fixture-secret@localhost:35000/?skipTlsValidation=false"));
-        _certificateExcluded = original == CachePath(new ChronicleConnectionString("chronicle://client:fixture-secret@localhost:35000/?certificatePath=other.crt&certificatePassword=fixture"));
+        _validationPartitioned = original != CachePath(new ChronicleConnectionString("chronicle://client:fixture-secret@localhost:35000/?skipTlsValidation=false"));
+        _certificatePartitioned = original != CachePath(new ChronicleConnectionString("chronicle://client:fixture-secret@localhost:35000/?certificatePath=other.crt"));
     }
 
     [Fact] void should_fold_host_case() => _sameHost.ShouldBeTrue();
@@ -39,6 +39,6 @@ public class when_canonicalizing_the_destination : given.a_token_cache
     [Fact] void should_partition_contexts() => _differentContext.ShouldBeTrue();
     [Fact] void should_preserve_context_case() => _contextCasePreserved.ShouldBeTrue();
     [Fact] void should_exclude_client_secrets() => _secretExcluded.ShouldBeTrue();
-    [Fact] void should_exclude_validation_settings() => _validationExcluded.ShouldBeTrue();
-    [Fact] void should_exclude_certificate_secrets() => _certificateExcluded.ShouldBeTrue();
+    [Fact] void should_partition_by_validation_settings() => _validationPartitioned.ShouldBeTrue();
+    [Fact] void should_partition_by_certificate_path() => _certificatePartitioned.ShouldBeTrue();
 }

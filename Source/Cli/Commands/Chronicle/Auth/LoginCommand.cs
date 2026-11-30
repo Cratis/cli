@@ -132,6 +132,7 @@ public class LoginCommand : AsyncCommand<LoginSettings>
                     target.TokenExpiry = expiry.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
                     target.TokenServer = tokenServer;
                     target.TokenBindingVersion = ChronicleDestination.TlsBindingVersion;
+                    target.TokenTlsTrustBinding = destination.TlsTrustBinding;
                     target.LoggedInUser = settings.Username;
                     save();
                     return true;

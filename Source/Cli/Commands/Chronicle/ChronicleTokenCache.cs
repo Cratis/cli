@@ -63,12 +63,12 @@ internal static class ChronicleTokenCache
 
     static string GetCachePath(ChronicleDestination destination, Identity identity)
     {
-        var destinations = new[] { destination.TokenEndpoint, destination.Origin };
+        var destinations = new[] { destination.TokenEndpoint, destination.Origin, destination.TlsTrustBinding };
         return CliConfiguration.GetTokenCachePath($"{GetIdentityPrefix(identity)}{Hash(destinations)}");
     }
 
     static string GetScope(ChronicleDestination destination, Identity identity) =>
-        JsonSerializer.Serialize(new[] { CacheVersion, identity.ContextName, identity.ClientId, destination.TokenEndpoint, destination.Origin });
+        JsonSerializer.Serialize(new[] { CacheVersion, identity.ContextName, identity.ClientId, destination.TokenEndpoint, destination.Origin, destination.TlsTrustBinding });
 
     static string GetIdentityPrefix(Identity identity) =>
         $"{CacheVersion}_{Hash(new[] { identity.ContextName, identity.ClientId })}_";

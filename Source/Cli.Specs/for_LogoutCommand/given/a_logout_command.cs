@@ -22,7 +22,8 @@ public class a_logout_command : a_token_cache
                 ClientSecret = "fixture-secret",
                 AccessToken = "user-fixture",
                 TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
-                TokenBindingVersion = 1,
+                TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://localhost")!.TlsTrustBinding,
                 TokenServer = "chronicle://localhost:35000",
                 LoggedInUser = "user"
             },
@@ -38,6 +39,6 @@ public class a_logout_command : a_token_cache
             CancellationToken.None);
         var context = CliConfiguration.Load().GetCurrentContext();
         _cleared = context.ClientId is null && context.ClientSecret is null && context.AccessToken is null &&
-            context.TokenExpiry is null && context.TokenServer is null && context.TokenBindingVersion is null && context.LoggedInUser is null;
+            context.TokenExpiry is null && context.TokenServer is null && context.TokenBindingVersion is null && context.TokenTlsTrustBinding is null && context.LoggedInUser is null;
     }
 }

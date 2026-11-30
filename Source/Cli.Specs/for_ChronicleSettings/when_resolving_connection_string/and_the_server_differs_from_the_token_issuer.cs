@@ -28,7 +28,8 @@ public class and_the_server_differs_from_the_token_issuer : given.a_temp_config_
                     LoggedInUser = "admin",
                     AccessToken = "private-token",
                     TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
-                    TokenBindingVersion = 1,
+                    TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                    TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://localhost")!.TlsTrustBinding,
                     TokenServer = "production:35000"
                 }
             }

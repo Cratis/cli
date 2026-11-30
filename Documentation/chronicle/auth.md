@@ -13,9 +13,9 @@ Chronicle supports two authentication modes:
 Chronicle commands resolve authentication in this order:
 
 1. Authentication embedded in the selected connection string (credentials or `apiKey`), or `auth=none`, takes precedence over context credentials.
-2. A valid saved login token is used only for the single TLS endpoint that issued it. An expired login for that endpoint requires signing in again unless the selected connection matches the context and the context has client credentials.
-3. The active context's client ID and secret are used only when both are configured and the selected connection matches the context's transport, single host, and port.
-4. Otherwise, the built-in development client credentials are used only when the selection matches the context's single TLS endpoint. For overrides to another origin and for SRV or multi-host connections, provide any required client credentials explicitly in the selected connection string.
+2. When a saved login exists, its token is used only for the single TLS endpoint that issued it and with the same TLS trust settings. An expired login for that connection requires signing in again; it does not switch to stored client credentials.
+3. When there is no saved login, the active context's client ID and secret are used only when both are configured and the selected connection matches the context's transport, single host, port, and TLS trust settings.
+4. Otherwise, the built-in development client credentials are used only when there is no saved login and the selection matches the context's single TLS endpoint and trust settings. For overrides to another origin and for SRV or multi-host connections, provide any required client credentials explicitly in the selected connection string.
 
 Non-local servers will normally reject the development credentials.
 
@@ -82,7 +82,7 @@ Log in with password inline (use only in controlled automation):
 cratis chronicle login alice --secret mysecret
 ```
 
-Subsequent Chronicle commands use the active context's token only for the single TLS endpoint that issued it, including a matching `--server` override. If the selected connection does not match the saved login binding, commands do not use the token or fall back to other stored credentials. If the token expires, client credentials on a matching context can take over; otherwise, run `cratis chronicle login` again. Use a separate context if you need to keep a different server as the default.
+Subsequent Chronicle commands use the active context's token only for the single TLS endpoint that issued it and with the same effective `skipTlsValidation`, `caCertificatePath`, and `certificatePath` settings. This also applies to `--server` overrides. If the selected connection does not match the saved login binding, commands do not use the token or fall back to other stored credentials. If the token expires, run `cratis chronicle login` again. Use a separate context if you need to keep a different server as the default.
 
 After you change the context's server, or select a different server with a flag or environment variable, non-workbench commands print a notice to stderr once per process:
 
@@ -92,11 +92,11 @@ Note: the stored login for alice belongs to production:35000; this command conne
 
 The notice does not require `--debug` and leaves JSON on stdout unchanged. Run `cratis chronicle auth status` to compare the bound and selected servers, then log in to the selected server if needed. The workbench keeps its own panel messaging instead of writing this notice over the terminal UI.
 
-Saved logins from older CLI versions do not have a TLS endpoint binding. They are not used for authentication. Run `cratis chronicle login` again to save a login for the selected TLS endpoint.
+Saved logins from older CLI versions lack the required TLS trust binding and are not used for authentication. Run `cratis chronicle login` again to save a login for the selected TLS endpoint and trust settings.
 
-`~/.cratis/config.json` contains user login tokens. Client-credential access tokens are cached separately under `~/.cratis/tokens` in versioned, hashed filenames. Each entry records its HTTPS OAuth token endpoint and client ID, plus a required scope hash covering the context, client ID, token endpoint and selected Chronicle origin (scheme, host and effective port). Neither filenames nor scope keys include passwords or tokens. These hashes bind cache reuse to a destination; they do not encrypt the token or protect against a local attacker rewriting the entry.
+`~/.cratis/config.json` contains user login tokens. Client-credential access tokens are cached separately under `~/.cratis/tokens` in versioned, hashed filenames. Each entry records its HTTPS OAuth token endpoint and client ID, plus a required scope hash covering the context, client ID, token endpoint, selected Chronicle origin (scheme, host and effective port), and TLS trust settings. Neither filenames nor scope keys include passwords or tokens. These hashes bind cache reuse to a destination; they do not encrypt the token or protect against a local attacker rewriting the entry.
 
-DNS host case, the root trailing slash and equivalent IPv6 spellings are normalized; an omitted Chronicle port means 35000. For example, `chronicle://HOST/` and `chronicle://host:35000` share a destination. Different contexts, case-sensitive client IDs, ports or Chronicle TLS settings have separate entries, even when they use the same HTTPS OAuth endpoint. Certificate settings, client-secret rotation and `skipTlsValidation` do not change the destination. SRV and multi-host selections use only in-memory client-credential tokens because a single persisted recipient cannot be established safely.
+DNS host case, the root trailing slash and equivalent IPv6 spellings are normalized; an omitted Chronicle port means 35000. For example, `chronicle://HOST/` and `chronicle://host:35000` share a destination. Different contexts, case-sensitive client IDs, ports or Chronicle TLS settings have separate entries, even when they use the same HTTPS OAuth endpoint. The cache is partitioned by `skipTlsValidation` and certificate paths. Changing the client secret does not change the cache scope. SRV and multi-host selections use only in-memory client-credential tokens because a single persisted recipient cannot be established safely.
 
 An entry is reused only when both its endpoint/client binding and its scope hash match. Legacy context/client-only files and entries without this metadata are never reused or migrated. Creating a client-credential provider removes the old context/client-only file best-effort so unused legacy bearers do not linger; cleanup failures do not prevent authentication. The next client-credential authentication obtains a fresh token and writes a scoped replacement automatically. This path persists access tokens only: renewal reacquires them with client credentials, and no OAuth refresh token is stored or reused.
 
@@ -128,4 +128,4 @@ cratis chronicle logout
 
 ## Administrator-only commands
 
-Managing users and applications (`cratis chronicle users` and `cratis chronicle applications`) needs a Chronicle administrator. Sign in with `cratis chronicle login <administrator-username>` before running them. A valid login takes precedence over client credentials stored on the context, so nothing else needs to change. When the login has expired, the CLI falls back to those client credentials, which Chronicle refuses for these commands, and the command tells you to sign in again.
+Managing users and applications (`cratis chronicle users` and `cratis chronicle applications`) needs a Chronicle administrator. Sign in with `cratis chronicle login <administrator-username>` before running them. A valid login takes precedence over client credentials stored on the context, so nothing else needs to change. When the login has expired, the CLI tells you to sign in again instead of falling back to stored client credentials.
