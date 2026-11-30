@@ -12,7 +12,7 @@ public sealed class RenameScreenplaySettings : GlobalSettings
     /// Gets or sets the address selection.
     /// </summary>
     [CommandArgument(0, "<ADDRESS>")]
-    [Description("Dotted declaration address: Module[.Feature...][.Slice][.Declaration].")]
+    [Description("Dotted declaration address: Module[[.Feature...]][[.Slice]][[.Declaration]].")]
     public string? Address { get; set; }
 
     /// <summary>

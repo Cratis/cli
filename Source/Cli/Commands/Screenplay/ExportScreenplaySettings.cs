@@ -19,7 +19,7 @@ public sealed class ExportScreenplaySettings : CommandSettings
     /// Gets or sets the scope selection.
     /// </summary>
     [CommandOption("--scope <ADDRESS>")]
-    [Description("Scope address: Module[.Feature...][.Slice].")]
+    [Description("Scope address: Module[[.Feature...]][[.Slice]].")]
     public string? Scope { get; set; }
 
     /// <summary>
