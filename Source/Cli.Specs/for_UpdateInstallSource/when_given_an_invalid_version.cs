@@ -9,10 +9,11 @@ public class when_given_an_invalid_version : Specification
     [InlineData("1.2.3 --source other")]
     [InlineData("[1.0.0,2.0.0)")]
     [InlineData("1.2.*")]
+    [InlineData("")]
     [InlineData(" ")]
     async Task should_reject_the_version_without_launching(string targetVersion)
     {
-        var exitCode = await CliUpdate.RunDotNetToolUpdate(targetVersion, _ => throw new InvalidOperationException("Unexpected process launch"));
+        var exitCode = await CliUpdate.RunDotNetToolUpdate(targetVersion, null, _ => throw new InvalidOperationException("Unexpected process launch"));
         exitCode.ShouldEqual(ExitCodes.ValidationError);
     }
 }

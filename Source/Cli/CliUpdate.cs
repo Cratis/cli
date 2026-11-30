@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using NuGet.Versioning;
 
 namespace Cratis.Cli;
@@ -45,6 +46,10 @@ public static class CliUpdate
 
     const string PackageId = "Cratis.Cli";
     const string OfficialToolFeed = "https://api.nuget.org/v3/index.json";
+    const string HomebrewFormula = "cratis/cratis/cratis";
+    const UnixFileMode PrivateDirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    static string ShimName => OperatingSystem.IsWindows() ? "cratis.exe" : "cratis";
 
     /// <summary>
     /// Detects how this CLI instance should be updated.
@@ -68,23 +73,10 @@ public static class CliUpdate
     /// <param name="strategy">The detected update strategy.</param>
     /// <param name="targetVersion">Optional target version.</param>
     /// <returns>A process start info for supported auto-update paths, otherwise null.</returns>
-    public static ProcessStartInfo? CreatePreUpdateProcessStartInfo(CliUpdateStrategy strategy, string? targetVersion = null)
-    {
-        if (strategy != CliUpdateStrategy.Homebrew || !string.IsNullOrWhiteSpace(targetVersion))
-        {
-            return null;
-        }
-
-        return new ProcessStartInfo
-        {
-            FileName = "brew",
-            Arguments = "update",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-    }
+    public static ProcessStartInfo? CreatePreUpdateProcessStartInfo(CliUpdateStrategy strategy, string? targetVersion = null) =>
+        strategy == CliUpdateStrategy.Homebrew && string.IsNullOrWhiteSpace(targetVersion)
+            ? CreatePackageManagerProcess(strategy, "update")
+            : null;
 
     /// <summary>
     /// Gets manual update guidance for non-automatic update strategies.
@@ -107,9 +99,7 @@ public static class CliUpdate
     /// <param name="cancellationToken">A cancellation token.</param>
     /// <returns>The installed version if it could be determined, otherwise null.</returns>
     public static Task<string?> GetInstalledVersion(CliUpdateStrategy strategy, CancellationToken cancellationToken = default) =>
-        strategy == CliUpdateStrategy.DotNetTool
-            ? InPrivateDirectory(directory => QueryInstalledVersion(strategy, directory, cancellationToken))
-            : QueryInstalledVersion(strategy, string.Empty, cancellationToken);
+        GetInstalledVersion(strategy, GetInstallAnchor(strategy), cancellationToken);
 
     /// <summary>
     /// Gets update hint text for interactive output when a newer version is available.
@@ -129,45 +119,38 @@ public static class CliUpdate
         };
     }
 
-    internal static ProcessStartInfo? CreateHomebrewUpdateProcessStartInfo(string? targetVersion) =>
-        string.IsNullOrWhiteSpace(targetVersion)
-            ? new ProcessStartInfo
-            {
-                FileName = "brew",
-                ArgumentList = { "upgrade", "cratis/cratis/cratis" },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            }
-            : null;
+    internal static ProcessStartInfo? CreateHomebrewUpdateProcessStartInfo() =>
+        CreatePackageManagerProcess(CliUpdateStrategy.Homebrew, "upgrade", HomebrewFormula);
 
-    internal static async Task<int?> RunDotNetToolUpdate(string? targetVersion, Func<ProcessStartInfo, Task<int?>> run)
+    internal static async Task<int?> RunDotNetToolUpdate(string? targetVersion, string? installHome, Func<ProcessStartInfo, Task<int?>> run)
     {
-        SemanticVersion? version = null;
-        if (targetVersion is not null && !SemanticVersion.TryParse(targetVersion, out version))
+        NuGetVersion? version = null;
+        if (targetVersion is not null && !NuGetVersion.TryParse(targetVersion, out version))
         {
             return ExitCodes.ValidationError;
         }
 
+        var startInfo = CreatePackageManagerProcess(CliUpdateStrategy.DotNetTool, "tool", "update", "-g", PackageId);
+        if (!SetToolHome(startInfo, installHome))
+        {
+            return ExitCodes.NotFound;
+        }
+
         return await InPrivateDirectory(async directory =>
         {
+            // Source mapping also excludes feeds supplied by NuGet machine defaults.
             var config = Path.Combine(directory, "NuGet.Config");
             await File.WriteAllTextAsync(
                 config,
                 "<configuration><packageSources><clear />" +
                 $"<add key=\"nuget.org\" value=\"{OfficialToolFeed}\" />" +
-                "</packageSources></configuration>");
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = "dotnet",
-                WorkingDirectory = directory,
-                ArgumentList = { "tool", "update", "-g", PackageId, "--configfile", config, "--no-http-cache" },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
+                "</packageSources><packageSourceMapping><clear />" +
+                "<packageSource key=\"nuget.org\"><package pattern=\"*\" /></packageSource>" +
+                "</packageSourceMapping></configuration>");
+            startInfo.WorkingDirectory = directory;
+            startInfo.ArgumentList.Add("--configfile");
+            startInfo.ArgumentList.Add(config);
+            startInfo.ArgumentList.Add("--no-http-cache");
             startInfo.Environment["DOTNET_NUGET_SIGNATURE_VERIFICATION"] = "true";
             if (version is not null)
             {
@@ -181,10 +164,69 @@ public static class CliUpdate
 
     internal static string? GetInstallAnchor(CliUpdateStrategy strategy) => strategy switch
     {
-        CliUpdateStrategy.DotNetTool => Environment.GetEnvironmentVariable("DOTNET_CLI_HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        CliUpdateStrategy.DotNetTool => GetGlobalToolsHome(GetEffectiveProcessPath()),
         CliUpdateStrategy.Homebrew => GetEffectiveProcessPath(),
         _ => null
     };
+
+    internal static string? GetGlobalToolsHome(string? runningExecutable)
+    {
+        if (runningExecutable is null || !Path.IsPathFullyQualified(runningExecutable))
+        {
+            return null;
+        }
+
+        var tools = Directory.GetParent(runningExecutable);
+        var dotnet = tools?.Parent;
+        if (tools?.Name != "tools" || dotnet?.Name != ".dotnet" || !IsInstalledDirectory(tools.FullName))
+        {
+            return null;
+        }
+
+        var shim = FindInstalledShim(tools.FullName);
+        return shim is not null && PathsEqual(shim.FullName, runningExecutable) ? dotnet.Parent?.FullName : null;
+    }
+
+    internal static Task<string?> GetInstalledVersion(CliUpdateStrategy strategy, string? installAnchor, CancellationToken cancellationToken) =>
+        GetInstalledVersion(strategy, installAnchor, ReadInstalledVersionOutput, cancellationToken);
+
+    internal static async Task<string?> GetInstalledVersion(
+        CliUpdateStrategy strategy,
+        string? installAnchor,
+        Func<ProcessStartInfo, CancellationToken, Task<string?>> readOutput,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (strategy == CliUpdateStrategy.DotNetTool)
+            {
+                var startInfo = CreatePackageManagerProcess(strategy, "tool", "list", "-g");
+                if (!SetToolHome(startInfo, installAnchor))
+                {
+                    return null;
+                }
+
+                return await InPrivateDirectory(async directory =>
+                {
+                    startInfo.WorkingDirectory = directory;
+                    var output = await readOutput(startInfo, cancellationToken);
+                    return output is null ? null : ParseDotNetToolListVersion(output);
+                });
+            }
+
+            if (strategy == CliUpdateStrategy.Homebrew && CreatePackageManagerProcess(strategy, "list", "--versions", HomebrewFormula) is { } brew)
+            {
+                var output = await readOutput(brew, cancellationToken);
+                return output is null ? null : ParseBrewListVersion(output);
+            }
+        }
+        catch
+        {
+            return null;
+        }
+
+        return null;
+    }
 
     internal static Task<bool> RunReleaseNotes(
         CliUpdateStrategy strategy,
@@ -268,74 +310,180 @@ public static class CliUpdate
         return columns.Length >= 2 ? columns[^1].Trim() : null;
     }
 
-    static async Task<string?> QueryInstalledVersion(CliUpdateStrategy strategy, string workingDirectory, CancellationToken cancellationToken)
+    static ProcessStartInfo? CreatePackageManagerProcess(CliUpdateStrategy strategy, params string[] arguments)
     {
-        var startInfo = strategy switch
-        {
-            CliUpdateStrategy.DotNetTool => new ProcessStartInfo
-            {
-                FileName = "dotnet",
-                WorkingDirectory = workingDirectory,
-                ArgumentList = { "tool", "list", "-g" },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            },
-            CliUpdateStrategy.Homebrew => new ProcessStartInfo
-            {
-                FileName = "brew",
-                Arguments = "list --versions cratis",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            },
-            _ => null
-        };
-
-        if (startInfo is null)
+        var dotnet = strategy == CliUpdateStrategy.DotNetTool;
+        var name = dotnet ? "dotnet" : "brew";
+        var executable = ResolveExecutable(name, dotnet ? Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") : null);
+        if (executable is null)
         {
             return null;
         }
 
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = executable,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        return startInfo;
+    }
+
+    static string? ResolveExecutable(string name, string? preferred)
+    {
+        var currentDirectory = PhysicalDirectory(Directory.GetCurrentDirectory());
+        var host = FindRootedExecutable(preferred, currentDirectory);
+        return host ?? FindExecutableOnPath(name, currentDirectory);
+    }
+
+    static string? FindExecutableOnPath(string name, string currentDirectory)
+    {
+        var executable = OperatingSystem.IsWindows() ? name + ".exe" : name;
+        foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator))
+        {
+            if (Path.IsPathFullyQualified(entry) && FindExecutable(Path.Combine(entry, executable), currentDirectory) is { } candidate)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    static string? FindRootedExecutable(string? path, string currentDirectory) =>
+        path is not null && Path.IsPathFullyQualified(path) ? FindExecutable(path, currentDirectory) : null;
+
+    static string? FindExecutable(string path, string currentDirectory)
+    {
         try
         {
-            using var process = Process.Start(startInfo);
-            if (process is null)
+            var executable = new FileInfo(path);
+            if (!IsOutsideCurrentDirectory(executable, currentDirectory))
             {
                 return null;
             }
 
-            var stdout = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
-
-            if (process.ExitCode != 0)
+            var target = (FileInfo?)executable.ResolveLinkTarget(returnFinalTarget: true) ?? executable;
+            if (!IsOutsideCurrentDirectory(target, currentDirectory) || !CanExecute(target.FullName))
             {
                 return null;
             }
 
-            return strategy == CliUpdateStrategy.DotNetTool
-                ? ParseDotNetToolListVersion(stdout)
-                : ParseBrewListVersion(stdout);
+            return executable.FullName;
         }
-        catch
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return null;
         }
     }
 
+    static bool IsOutsideCurrentDirectory(FileInfo executable, string currentDirectory) =>
+        executable.Exists && executable.DirectoryName is { } directory && !PathsEqual(PhysicalDirectory(directory), currentDirectory);
+
+    static string PhysicalDirectory(string path)
+    {
+        var directory = new DirectoryInfo(path);
+        if (directory.Parent is not { } parent)
+        {
+            return directory.FullName;
+        }
+
+        var physical = new DirectoryInfo(Path.Combine(PhysicalDirectory(parent.FullName), directory.Name));
+        return physical.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? physical.FullName;
+    }
+
+    static bool PathsEqual(string first, string second) =>
+        string.Equals(Path.GetRelativePath(first, second), ".", StringComparison.Ordinal);
+
+    static bool CanExecute(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+
+        var mode = File.GetUnixFileMode(path);
+        return mode.HasFlag(UnixFileMode.UserExecute) || mode.HasFlag(UnixFileMode.GroupExecute) || mode.HasFlag(UnixFileMode.OtherExecute);
+    }
+
+    static bool SetToolHome([NotNullWhen(true)] ProcessStartInfo? startInfo, string? installHome)
+    {
+        if (startInfo is null || installHome is null || !Path.IsPathFullyQualified(installHome))
+        {
+            return false;
+        }
+
+        startInfo.Environment["DOTNET_CLI_HOME"] = installHome;
+        return true;
+    }
+
+    static async Task<string?> ReadInstalledVersionOutput(ProcessStartInfo startInfo, CancellationToken cancellationToken)
+    {
+        using var process = Process.Start(startInfo);
+        if (process is null)
+        {
+            return null;
+        }
+
+        var stdout = await process.StandardOutput.ReadToEndAsync(cancellationToken);
+        await process.WaitForExitAsync(cancellationToken);
+        return process.ExitCode == 0 ? stdout : null;
+    }
+
     static async Task<TResult> InPrivateDirectory<TResult>(Func<string, Task<TResult>> action)
     {
-        var staging = Directory.CreateTempSubdirectory("cratis-update-");
+        var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+        if (!Path.IsPathFullyQualified(localData))
+        {
+            throw new IOException("Could not locate the local application data directory.");
+        }
+
+        var root = CreatePrivateDirectory(Path.Combine(localData, "Cratis"));
+        if (!IsRealDirectory(root) || IsWritableByOthers(root.FullName))
+        {
+            throw new IOException("The CLI staging location must be a private directory.");
+        }
+
+        var staging = CreatePrivateDirectory(Path.Combine(root.FullName, $"update-{Guid.NewGuid():N}"));
         try
         {
+            // An empty global.json stops SDK discovery from searching parent directories.
+            await File.WriteAllTextAsync(Path.Combine(staging.FullName, "global.json"), "{}");
             return await action(staging.FullName);
         }
         finally
         {
-            staging.Delete(recursive: true);
+            try
+            {
+                staging.Delete(recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Cleanup is best-effort and must not replace the update result.
+            }
         }
+    }
+
+    static DirectoryInfo CreatePrivateDirectory(string path) => OperatingSystem.IsWindows()
+        ? Directory.CreateDirectory(path)
+        : Directory.CreateDirectory(path, PrivateDirectoryMode);
+
+    static bool IsWritableByOthers(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        var mode = File.GetUnixFileMode(path);
+        return mode.HasFlag(UnixFileMode.GroupWrite) || mode.HasFlag(UnixFileMode.OtherWrite);
     }
 
     static FileInfo? GetInstalledExecutable(CliUpdateStrategy strategy, string? installAnchor, string? installedVersion)
@@ -371,7 +519,7 @@ public static class CliUpdate
 
     static FileInfo? FindInstalledShim(string directory)
     {
-        var executable = new FileInfo(Path.Combine(directory, OperatingSystem.IsWindows() ? "cratis.exe" : "cratis"));
+        var executable = new FileInfo(Path.Combine(directory, ShimName));
         return executable.Exists && !executable.Attributes.HasFlag(FileAttributes.ReparsePoint) ? executable : null;
     }
 

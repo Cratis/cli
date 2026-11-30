@@ -11,7 +11,7 @@ public class when_the_update_process_cannot_start : Specification
 
     void Establish() => _launchFailure = new IOException();
 
-    async Task Because() => _error = await Assert.ThrowsAsync<IOException>(() => CliUpdate.RunDotNetToolUpdate(null, startInfo =>
+    async Task Because() => _error = await Assert.ThrowsAsync<IOException>(() => CliUpdate.RunDotNetToolUpdate(null, Path.GetTempPath(), startInfo =>
     {
         _workingDirectory = startInfo.WorkingDirectory;
         throw _launchFailure;
