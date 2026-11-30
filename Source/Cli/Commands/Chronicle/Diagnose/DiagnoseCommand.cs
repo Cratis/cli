@@ -78,7 +78,7 @@ public partial class DiagnoseCommand : ChronicleCommand<DiagnoseSettings>
                 }),
                 connection = new
                 {
-                    server = ConnectionStringRedaction.Redact(data.ConnectionString),
+                    server = ChronicleDiagnosticAddress.Format(data.ConnectionString),
                     reachable = data.ServerReachable
                 },
                 version = new
@@ -206,10 +206,10 @@ public partial class DiagnoseCommand : ChronicleCommand<DiagnoseSettings>
 
     static void RenderTextHeader(DiagnoseData data)
     {
-        var redactedConnectionString = ConnectionStringRedaction.Redact(data.ConnectionString);
+        var diagnosticAddress = ChronicleDiagnosticAddress.Format(data.ConnectionString);
         var serverText = data.ServerReachable
-            ? $"[bold]{redactedConnectionString.EscapeMarkup()}[/]"
-            : $"[{OutputFormatter.Danger.ToMarkup()}]{redactedConnectionString.EscapeMarkup()} (unreachable)[/]";
+            ? $"[bold]{diagnosticAddress.EscapeMarkup()}[/]"
+            : $"[{OutputFormatter.Danger.ToMarkup()}]{diagnosticAddress.EscapeMarkup()} (unreachable)[/]";
 
         AnsiConsole.WriteLine();
         AnsiConsole.Write(new Rule($"[bold]Chronicle Diagnostics[/]  [{OutputFormatter.Muted.ToMarkup()}]{data.CapturedAt:HH:mm:ss}[/]")
@@ -370,7 +370,7 @@ public partial class DiagnoseCommand : ChronicleCommand<DiagnoseSettings>
         Console.WriteLine($"healthy={data.IsHealthy}");
         Console.WriteLine($"checks_complete={data.ChecksComplete}");
         Console.WriteLine($"checks_could_not_run={data.ChecksCouldNotRun.Count}");
-        Console.WriteLine($"server={PlainValue(ConnectionStringRedaction.Redact(data.ConnectionString))}");
+        Console.WriteLine($"server={PlainValue(ChronicleDiagnosticAddress.Format(data.ConnectionString))}");
         Console.WriteLine($"reachable={data.ServerReachable}");
         Console.WriteLine($"server_version={PlainValue(data.ServerVersion)}");
         Console.WriteLine($"server_version_latest={PlainValue(data.LatestServerVersion)}");
