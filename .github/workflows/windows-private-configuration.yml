@@ -1,0 +1,58 @@
+# Copyright (c) Cratis. All rights reserved.
+# Licensed under the MIT license. See LICENSE file in the project root for full license information.
+name: Windows private configuration
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Source/Cli/CliConfiguration.cs'
+      - 'Source/Cli/WindowsPrivateConfiguration.cs'
+      - 'Source/Cli/Cli.csproj'
+      - 'Source/Cli.Specs/Cli.Specs.csproj'
+      - 'Source/Cli.Specs/for_PrivateConfigurationReplacement/**'
+      - 'Source/Cli.Specs/for_DesktopMcp/given/windows_only.cs'
+      - 'global.json'
+      - '*.props'
+      - '*.targets'
+      - '.github/workflows/windows-private-configuration.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-private-configuration:
+    name: Windows private configuration ACL specs
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '11.0.x'
+      - name: Restore NuGet package cache
+        uses: Cratis/Workflows/.github/actions/dotnet-cache@2fa2cb4fedb8048c4afb7f1a14e0103a35b0f1ce # main
+        with:
+          mode: restore
+      - name: Build CLI specs
+        run: dotnet build Source/Cli.Specs/Cli.Specs.csproj --configuration Release -warnaserror
+      - name: Exercise Windows configuration ACLs
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'windows-private-configuration.trx'
+          dotnet Source/Cli.Specs/bin/Release/net11.0/Cratis.Cli.Specs.dll -filterVSTest 'FullyQualifiedName~for_PrivateConfigurationReplacement.on_windows.' -result-trx $report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$results = Get-Content -LiteralPath $report -Raw
+          $counts = $results.TestRun.ResultSummary.Counters
+          $executed = [int]$counts.executed
+          $passed = [int]$counts.passed
+          Write-Host "Windows ACL specs: $executed executed, $passed passed."
+          if ($executed -le 0 -or $passed -ne $executed -or $executed -ne [int]$counts.total) {
+            throw 'Expected a positive number of Windows ACL specs and no failures or skips.'
+          }
