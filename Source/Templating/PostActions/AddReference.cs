@@ -164,7 +164,7 @@ static class AddReference
                 var client = new Packages.NuGetClient();
                 return await client.GetLatestVersion(feed, packageId);
             }
-            catch (TemplatePackageAcquisitionError)
+            catch (TemplatePackageAcquisitionError error) when (error is not TemplateFeedRefusedError)
             {
                 // Try the next feed.
             }

@@ -13,6 +13,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Cratis.Cli.Specs" />
         <InternalsVisibleTo Include="Cratis.Templating.Specs" />
         <InternalsVisibleTo Include="Cratis.Templating.Conformance" />
     </ItemGroup>
