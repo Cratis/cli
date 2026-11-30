@@ -127,7 +127,7 @@ public class TemplateInstantiator
     }
 
     static string ResolveOutputRoot(TemplateConfig manifest, InstantiationInputs inputs, string invocationRoot, string name) =>
-        inputs.OutputPath ?? (manifest.PreferNameDirectory ? OutputRoot.Resolve(invocationRoot, name) : invocationRoot);
+        inputs.OutputPath ?? (manifest.PreferNameDirectory ? Path.Combine(invocationRoot, name) : invocationRoot);
 
     static string ResolveInferredOutputRoot(string invocationRoot, string name)
     {
