@@ -11,19 +11,19 @@ namespace Cratis.Templating.Packages;
 sealed class NuGetConfigState
 {
     readonly Dictionary<string, Source> _sources = [with(StringComparer.OrdinalIgnoreCase)];
-    readonly Dictionary<string, bool> _disabled = [with(StringComparer.OrdinalIgnoreCase)];
+    readonly HashSet<string> _disabled = [with(StringComparer.OrdinalIgnoreCase)];
     bool _sourcesConfigured;
 
     internal Dictionary<string, Credential> Credentials { get; } = [with(StringComparer.OrdinalIgnoreCase)];
 
-    internal bool UseDefaultSource => !_sourcesConfigured && !_disabled.GetValueOrDefault("nuget.org");
+    internal bool UseDefaultSource => !_sourcesConfigured && !_disabled.Contains("nuget.org");
 
     internal IEnumerable<Source> EnabledSources => _sources.Values
-        .Where(source => !_disabled.GetValueOrDefault(source.Feed.Name))
+        .Where(source => !_disabled.Contains(source.Feed.Name))
         .OrderByDescending(source => source.Priority)
         .ThenBy(source => source.Position);
 
-    internal void Apply(NuGetConfigPaths.Candidate file, int priority)
+    internal bool TryApply(NuGetConfigPaths.Candidate file, int priority)
     {
         if (ReadConfiguration(file.Path) is not { } configuration)
         {
@@ -32,13 +32,23 @@ sealed class NuGetConfigState
             _disabled.Clear();
             Credentials.Clear();
             _sourcesConfigured = true;
-            return;
+            return true;
+        }
+
+        if (HasAmbiguousClears(configuration))
+        {
+            // NuGet can retain entries between repeated clears in one section.
+            return false;
         }
 
         ApplySources(Elements(configuration, "packageSources/*"), file, priority);
         ApplyDisabled(Elements(configuration, "disabledPackageSources/*"));
         ApplyCredentials(Elements(configuration, "packageSourceCredentials/*"), file);
+        return true;
     }
+
+    static bool HasAmbiguousClears(XmlElement configuration) => configuration.SelectSingleNode(
+        "(packageSources/clear)[2] | (disabledPackageSources/clear)[2] | (packageSourceCredentials/clear[not(node())])[2]") is not null;
 
     static XmlElement? ReadConfiguration(string path)
     {
@@ -103,9 +113,9 @@ sealed class NuGetConfigState
             {
                 _disabled.Clear();
             }
-            else if (ReadEntry(element, out var name, out var value))
+            else if (ReadEntry(element, out var name, out _))
             {
-                _disabled[name] = !bool.TryParse(value, out var disabled) || disabled;
+                _disabled.Add(name);
             }
         }
     }

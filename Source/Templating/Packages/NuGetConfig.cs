@@ -52,7 +52,10 @@ public static partial class NuGetConfig
         var priority = 0;
         foreach (var file in files.Reverse())
         {
-            state.Apply(file, priority++);
+            if (!state.TryApply(file, priority++))
+            {
+                return [];
+            }
         }
 
         if (useDefault && state.UseDefaultSource)

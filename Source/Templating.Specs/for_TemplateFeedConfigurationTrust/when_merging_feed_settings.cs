@@ -29,8 +29,8 @@ public class when_merging_feed_settings : Specification
 
     [Theory]
     [InlineData("repository clears inherited sources")]
-    [InlineData("repository disables the inherited source")]
     [InlineData("add and disable then clear the source section")]
+    [InlineData("repository false entry leaves an inherited source disabled")]
     [InlineData("last disable wins across multiple sections")]
     [InlineData("malformed repository configuration")]
     [InlineData("repository override has no source URL")]
@@ -42,11 +42,12 @@ public class when_merging_feed_settings : Specification
             case "repository clears inherited sources":
                 WriteConfig(path, Sources(new XElement("clear")));
                 break;
-            case "repository disables the inherited source":
-                WriteConfig(path, Disabled(Add(Private, "true")));
-                break;
             case "add and disable then clear the source section":
                 WriteConfig(path, Sources(Add(Private, RepositoryUrl), new XElement("clear")), Disabled(Add(Private, "true")));
+                break;
+            case "repository false entry leaves an inherited source disabled":
+                DisableTrustedSource();
+                WriteConfig(path, Disabled(Add(Private, "false")));
                 break;
             case "last disable wins across multiple sections":
                 WriteConfig(path, Disabled(Add(Private, "false")), Disabled(new XElement("clear"), Add(Private, "TRUE")));
@@ -63,10 +64,44 @@ public class when_merging_feed_settings : Specification
     }
 
     [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    [InlineData("other")]
+    [InlineData(null)]
+    void should_not_offer_a_source_with_a_disabled_key_regardless_of_its_value(string? value)
+    {
+        var entry = new XElement("add", new XAttribute("key", Private));
+        if (value is not null)
+        {
+            entry.SetAttributeValue("value", value);
+        }
+        WriteConfig(Path.Combine(_checkout, "NuGet.Config"), Disabled(entry));
+
+        NuGetConfig.DiscoverFeeds(_checkout, _userConfig).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("packageSources")]
+    [InlineData("disabledPackageSources")]
+    [InlineData("packageSourceCredentials")]
+    void should_not_offer_feeds_when_an_entry_is_between_duplicate_clears(string section)
+    {
+        var entry = section switch
+        {
+            "packageSources" => Add(Private, RepositoryUrl),
+            "disabledPackageSources" => Add(Private, "false"),
+            _ => new XElement(Private, Add("ClearTextPassword", "repository-token"))
+        };
+        WriteConfig(Path.Combine(_checkout, "NuGet.Config"),
+            new XElement(section, new XElement("clear"), entry, new XElement("clear")));
+
+        NuGetConfig.DiscoverFeeds(_checkout, _userConfig).ShouldBeEmpty();
+    }
+
+    [Theory]
     [InlineData("repository re-adds source after clear", Private, RepositoryUrl, false)]
     [InlineData("a disabled higher priority alias does not reserve the URL", Private, TrustedUrl, true)]
     [InlineData("repository disables inherited source and adds an enabled alias", "mirror", TrustedUrl, false)]
-    [InlineData("repository re-enables an inherited source", Private, TrustedUrl, true)]
     [InlineData("repository clears the inherited disabled state", Private, TrustedUrl, true)]
     void should_select_an_enabled_source_with_only_its_own_credentials(string scenario, string name, string url, bool authenticated)
     {
@@ -81,10 +116,6 @@ public class when_merging_feed_settings : Specification
                 break;
             case "repository disables inherited source and adds an enabled alias":
                 WriteConfig(path, Disabled(Add(Private, "true")), Sources(Add("mirror", TrustedUrl)));
-                break;
-            case "repository re-enables an inherited source":
-                DisableTrustedSource();
-                WriteConfig(path, Disabled(Add(Private, "false")));
                 break;
             case "repository clears the inherited disabled state":
                 DisableTrustedSource();
