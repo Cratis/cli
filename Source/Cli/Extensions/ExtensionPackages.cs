@@ -87,9 +87,6 @@ public class ExtensionPackages(IExtensionRegistry origin, IExtensionRegistry? so
         }
     }
 
-    static byte[]? VerifiedNpmContract(RegistryPackage package) => package.Parts is [{ Name: NpmExtensionRegistry.TarballPart } tarball] &&
-        ExtensionHashes.Of(tarball.Content) == package.Digest ? NpmExtensionRegistry.ContractIn(tarball.Content) : null;
-
     static ExtensionFailure InvalidArtifact(string reference) =>
         new(ExtensionFailureKind.Mismatched, reference, $"The artifact of '{reference}' does not match its digest or contract.");
 
@@ -111,10 +108,11 @@ public class ExtensionPackages(IExtensionRegistry origin, IExtensionRegistry? so
     async Task<RegistryPackage> FetchCore(ExtensionLockEntry entry, VendoredExtensionStore? evidence, CancellationToken cancellationToken)
     {
         ValidatePin(entry);
-        var package = vendored.Read(entry.Digest) ?? evidence?.Read(entry.Digest);
-        if (package is null && source is not null) package = await source.Pull(entry.Resolved, entry.Version, cancellationToken);
-        var fromOrigin = package is null;
-        package ??= await origin.Pull(entry.Resolved, entry.Version, cancellationToken);
+        var package = vendored.Read(entry.Digest) ?? (source is null
+            ? evidence?.Read(entry.Digest)
+            : await source.Pull(entry.Resolved, entry.Version, cancellationToken));
+        var fromOrigin = package is null && source is null;
+        package ??= fromOrigin ? await origin.Pull(entry.Resolved, entry.Version, cancellationToken) : null;
         if (package is null)
         {
             throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, entry.Reference, $"'{entry.Reference}' {entry.Version} ({entry.Digest}) could not be fetched from its source.");
@@ -138,9 +136,7 @@ public class ExtensionPackages(IExtensionRegistry origin, IExtensionRegistry? so
     {
         if (!requested.Matches(package)) throw InvalidArtifact(requested.Reference);
 
-        var contract = package.Kind == ExtensionPackageKind.Npm
-            ? VerifiedNpmContract(package)
-            : OciExtensionRegistry.VerifiedContract(package.Digest, package.Parts);
+        var contract = package.VerifiedContract();
         if (contract?.AsSpan().SequenceEqual(package.Contract) != true) throw InvalidArtifact(requested.Reference);
 
         await AuthenticateSignature(requested.Reference, package, cancellationToken);
@@ -153,7 +149,13 @@ public class ExtensionPackages(IExtensionRegistry origin, IExtensionRegistry? so
     {
         if (package.Signature is not { } signature) return;
         ExtensionAddresses.RequirePublisher(signature.Publisher);
-        if (package.Kind == ExtensionPackageKind.Npm && !await AuthenticatesNpmKey(package.Resolved, signature, cancellationToken))
+        if (package.Kind != ExtensionPackageKind.Npm) return;
+        if (source is not null)
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.SignatureInvalid, reference, $"Cannot verify '{reference}' from an explicit source: npm registry signing keys are not provisioned for offline verification.");
+        }
+
+        if (!await AuthenticatesNpmKey(package.Resolved, signature, cancellationToken))
         {
             throw new ExtensionFailure(ExtensionFailureKind.SignatureInvalid, reference, $"The signing key for '{reference}' is not authenticated by its npm registry.");
         }

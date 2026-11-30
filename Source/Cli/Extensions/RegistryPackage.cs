@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Screenplay.Extensions;
+
 namespace Cratis.Cli.Extensions;
 
 /// <summary>
@@ -35,4 +37,13 @@ public record ArtifactPart(string Name, string MediaType, byte[] Content);
 /// <param name="Parts">The whole artifact.</param>
 /// <param name="Signature">The signature evidence, or <see langword="null"/> when the package is unsigned.</param>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "Package content is immutable bytes handed as-is to hashing, signature and file APIs.")]
-public record RegistryPackage(ExtensionPackageKind Kind, string Resolved, string Version, string Digest, byte[] Contract, IReadOnlyList<ArtifactPart> Parts, SignatureEvidence? Signature);
+public record RegistryPackage(ExtensionPackageKind Kind, string Resolved, string Version, string Digest, byte[] Contract, IReadOnlyList<ArtifactPart> Parts, SignatureEvidence? Signature)
+{
+    internal byte[]? VerifiedContract() => Kind switch
+    {
+        ExtensionPackageKind.Oci => OciExtensionRegistry.VerifiedContract(Digest, Parts),
+        ExtensionPackageKind.Npm when Parts is [{ Name: NpmExtensionRegistry.TarballPart } tarball] && ExtensionHashes.Of(tarball.Content) == Digest =>
+            NpmExtensionRegistry.ContractIn(tarball.Content),
+        _ => null
+    };
+}

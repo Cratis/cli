@@ -4,6 +4,7 @@
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -88,30 +89,23 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
     {
         if (package.Kind != ExtensionPackageKind.Oci) throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, package.Resolved, $"'{package.Resolved}' is an npm package; vendor it to a folder.");
         var (host, repository) = Locate(package.Resolved);
-        foreach (var part in package.Parts.Where(part => part.Name != "manifest.json")) await PutBlob(host, package.Resolved, repository, part.Content, cancellationToken);
         var manifest = package.Parts.First(part => part.Name == "manifest.json").Content;
-        await PutManifest(host, package.Resolved, repository, package.Version, "application/vnd.oci.image.manifest.v1+json", manifest, cancellationToken);
-        if (package.Signature is null) return;
+        var releaseTag = new MirrorTag(host, package.Resolved, repository, package.Version);
+        var signatureTag = releaseTag with { Tag = SignatureTag(package.Digest) };
+        var writeManifest = await IsVacant(releaseTag, manifest, cancellationToken);
         var config = "{}"u8.ToArray();
-        await PutBlob(host, package.Resolved, repository, config, cancellationToken);
-        await PutBlob(host, package.Resolved, repository, package.Signature.Payload, cancellationToken);
-        var signature = JsonSerializer.SerializeToUtf8Bytes(new
+        var signatureManifest = package.Signature is { } signature ? SignatureManifest(signature, config) : null;
+        var writeSignature = signatureManifest is not null && await IsVacant(signatureTag, signatureManifest, cancellationToken);
+
+        foreach (var part in package.Parts.Where(part => part.Name != "manifest.json")) await PutBlob(host, package.Resolved, repository, part.Content, cancellationToken);
+        if (package.Signature is not null)
         {
-            schemaVersion = 2,
-            mediaType = "application/vnd.oci.image.manifest.v1+json",
-            config = new { mediaType = "application/vnd.oci.image.config.v1+json", digest = Digest(config), size = config.Length },
-            layers = new[]
-            {
-                new
-                {
-                    mediaType = SignatureMediaType,
-                    digest = Digest(package.Signature.Payload),
-                    size = package.Signature.Payload.Length,
-                    annotations = new Dictionary<string, string> { [SignatureAnnotation] = Convert.ToBase64String(package.Signature.Signature) }
-                }
-            }
-        });
-        await PutManifest(host, package.Resolved, repository, SignatureTag(package.Digest), "application/vnd.oci.image.manifest.v1+json", signature, cancellationToken);
+            await PutBlob(host, package.Resolved, repository, config, cancellationToken);
+            await PutBlob(host, package.Resolved, repository, package.Signature.Payload, cancellationToken);
+        }
+
+        if (writeSignature) await PutManifest(signatureTag, signatureManifest!, cancellationToken);
+        if (writeManifest) await PutManifest(releaseTag, manifest, cancellationToken);
     }
 
     internal static byte[]? VerifiedContract(string digest, IReadOnlyList<ArtifactPart> parts)
@@ -131,6 +125,26 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
 
         return seen.Count == byName.Count ? contract : null;
     }
+
+    static byte[] SignatureManifest(SignatureEvidence signature, byte[] config) => JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        schemaVersion = 2,
+        mediaType = "application/vnd.oci.image.manifest.v1+json",
+        config = new { mediaType = "application/vnd.oci.image.config.v1+json", digest = Digest(config), size = config.Length },
+        layers = new[]
+        {
+            new
+            {
+                mediaType = SignatureMediaType,
+                digest = Digest(signature.Payload),
+                size = signature.Payload.Length,
+                annotations = new Dictionary<string, string> { [SignatureAnnotation] = Convert.ToBase64String(signature.Signature) }
+            }
+        }
+    });
+
+    static ExtensionFailure DestinationCollision(MirrorTag target) =>
+        new(ExtensionFailureKind.Mismatched, target.Reference, $"The OCI destination already holds a different manifest at tag '{target.Tag}'.");
 
     static HttpRequestMessage Accepting(HttpRequestMessage request, string accept)
     {
@@ -202,11 +216,26 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
         return null;
     }
 
+    static HttpRequestMessage CreateManifestUpload(MirrorTag target, byte[] manifest)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, Uri(target.Host, target.Path))
+        {
+            Content = new ByteArrayContent(manifest) { Headers = { ContentType = new(ManifestMediaType) } }
+        };
+        request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any);
+        return request;
+    }
+
     (string Host, string Repository) Locate(string resolved)
     {
         ExtensionAddresses.RequireReference(resolved);
         var slash = resolved.IndexOf('/');
-        if (slash <= 0 || resolved.StartsWith("npm:", StringComparison.Ordinal)) throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, resolved, "The reference does not name an OCI package.");
+        if (resolved.StartsWith("npm:", StringComparison.Ordinal))
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, resolved, $"Cannot restore '{resolved}' from an OCI source: npm registry signing keys are not provisioned for offline verification.");
+        }
+
+        if (slash <= 0) throw new ExtensionFailure(ExtensionFailureKind.Unresolvable, resolved, "The reference does not name an OCI package.");
         var host = resolved[..slash];
         var repository = resolved[(slash + 1)..];
         return (hostOverride ?? host, prefix.Length == 0 ? repository : $"{prefix.Trim('/')}/{repository}");
@@ -267,10 +296,24 @@ public partial class OciExtensionRegistry(RegistryHttp http, string prefix = "",
         RegistryHttp.RequireSuccess(done, reference);
     }
 
-    async Task PutManifest(string host, string reference, string repository, string tag, string mediaType, byte[] manifest, CancellationToken cancellationToken)
+    async Task<bool> IsVacant(MirrorTag target, byte[] manifest, CancellationToken cancellationToken)
     {
-        using var response = await http.Send(host, reference, () => new(HttpMethod.Put, Uri(host, $"/v2/{repository}/manifests/{tag}")) { Content = new ByteArrayContent(manifest) { Headers = { ContentType = new(mediaType) } } }, cancellationToken);
-        RegistryHttp.RequireSuccess(response, reference);
+        var existing = await Get(target.Host, target.Reference, target.Path, ManifestAccept, cancellationToken);
+        if (existing is null) return true;
+        if (!existing.AsSpan().SequenceEqual(manifest)) throw DestinationCollision(target);
+        return false;
+    }
+
+    async Task PutManifest(MirrorTag target, byte[] manifest, CancellationToken cancellationToken)
+    {
+        using var response = await http.Send(target.Host, target.Reference, () => CreateManifestUpload(target, manifest), cancellationToken);
+        if (response.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict) throw DestinationCollision(target);
+        RegistryHttp.RequireSuccess(response, target.Reference);
+    }
+
+    sealed record MirrorTag(string Host, string Reference, string Repository, string Tag)
+    {
+        internal string Path => $"/v2/{Repository}/manifests/{Tag}";
     }
 
     sealed record Descriptor(string Digest, string MediaType, string? Title, bool IsLayer);
