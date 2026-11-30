@@ -19,7 +19,12 @@ cratis extension update [SYSTEM] [--dry-run] [--allow-incompatible] [--root <PAT
 | `SYSTEM` | The system whose extension to update. Every referenced extension when omitted. All uses of a shared pin are checked, even when a system is selected. A system that names no extension fails `Unresolvable`. |
 | `--dry-run` | Report what would change; write nothing. |
 | `--allow-incompatible` | Write the lock even when a new contract no longer offers something the model uses. Missing or invalid contract evidence still blocks that reference. |
-| `--source` | Resolve from a vendored folder or a private mirror instead of the registry. |
+| `--source <FOLDER\|oci://HOST/PREFIX>` | Resolve only from a vendored folder or private OCI mirror. |
+
+With `--source`, update selects the candidate only from that source and requires the publisher to be on the
+[allow-list](extension.md#trust) already. The cached contract can still be used to compare the old pin. If the old
+package must be fetched for that comparison, update follows the [locked fetch order](extension.md#explicit-sources)
+and does not fall back to the origin or cached package evidence. npm packages cannot be updated from an explicit source.
 
 For each reference the newest release that satisfies its range is resolved and checked for a valid signature, an allowed
 publisher, and the publisher the lock already records. Then:
@@ -63,3 +68,5 @@ The [shared codes](extension.md#exit-codes) apply. `5` also covers an incompatib
 - [`cratis extension restore`](extension-restore.md) fills the cache from the lock.
 - [`cratis extension vendor`](extension-vendor.md) copies what the lock now pins.
 - [Extension contracts](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/extension-contracts.md) lists what a contract offers.
+- [Stage extension packages](https://github.com/Cratis/Stage/blob/main/Documentation/extensions/packages.md) explains deployment package formats.
+- [Building an extension](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/building-an-extension.md) shows how to author one.
