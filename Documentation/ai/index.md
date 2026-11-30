@@ -101,6 +101,12 @@ Omit `languages` to install guidance for every language composed by your selecte
 `csharp,typescript` narrows that selection: a Kotlin or Elixir rule composed by the same profile is
 skipped. Use the filter when the repository only needs guidance for particular languages.
 
+The same selection applies inside a skill. A reference file named for a language, such as
+`references/kotlin.md` or `references/kotlin-coroutines.md`, is installed only when that language is
+selected. Selecting `react` also installs the TypeScript references. References with any other name
+are always installed, and narrowing the selection on `update` removes the references that no longer
+apply.
+
 ### Interactive and non-interactive
 
 In a terminal, each dimension is a multi-select prompt:

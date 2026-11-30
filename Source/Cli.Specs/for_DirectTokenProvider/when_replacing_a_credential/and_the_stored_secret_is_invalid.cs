@@ -19,7 +19,7 @@ public class and_the_stored_secret_is_invalid : Specification
     async Task Because()
     {
         var provider = _server.Provider();
-        _warning = await provider.Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), provider, CancellationToken.None, () => _published = true);
+        _warning = await provider.Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), provider, CancellationToken.None, () => _published = true);
     }
 
     [Fact] void should_publish_the_replacement() => _published.ShouldBeTrue();

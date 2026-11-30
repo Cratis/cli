@@ -26,11 +26,13 @@ public sealed class McpHttpBridge : IAsyncDisposable
     readonly string _token;
     readonly Task _serving;
     readonly Task _reading;
+    readonly BridgeRequestBodies _bodies;
 
-    McpHttpBridge(Process server, int port, string token)
+    McpHttpBridge(Process server, int port, string token, BridgeRequestBodies bodies)
     {
         _server = server;
         _token = token;
+        _bodies = bodies;
         Url = $"http://127.0.0.1:{port}/mcp/";
         _listener.Prefixes.Add(Url);
         _listener.Start();
@@ -49,14 +51,8 @@ public sealed class McpHttpBridge : IAsyncDisposable
     /// <param name="workingDirectory">Where it runs.</param>
     /// <returns>The bridge.</returns>
     /// <exception cref="InvalidOperationException">The server could not be started.</exception>
-    public static McpHttpBridge Start(string command, IReadOnlyList<string> arguments, string workingDirectory)
-    {
-        var start = BuildChildEnvironment.Start(command, arguments, workingDirectory, null);
-        var server = Process.Start(start) ?? throw new InvalidOperationException($"{command} could not be started.");
-        server.ErrorDataReceived += (_, _) => { };
-        server.BeginErrorReadLine();
-        return new(server, FreePort(), Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_'));
-    }
+    public static McpHttpBridge Start(string command, IReadOnlyList<string> arguments, string workingDirectory) =>
+        Start(command, arguments, workingDirectory, new());
 
     /// <summary>
     /// Gets the identifier of a JSON-RPC message as text, or <see langword="null"/> for a notification.
@@ -97,6 +93,15 @@ public sealed class McpHttpBridge : IAsyncDisposable
         _server.Dispose();
         _writing.Dispose();
         _stop.Dispose();
+    }
+
+    internal static McpHttpBridge Start(string command, IReadOnlyList<string> arguments, string workingDirectory, BridgeRequestBodies bodies)
+    {
+        var start = BuildChildEnvironment.Start(command, arguments, workingDirectory, null);
+        var server = Process.Start(start) ?? throw new InvalidOperationException($"{command} could not be started.");
+        server.ErrorDataReceived += (_, _) => { };
+        server.BeginErrorReadLine();
+        return new(server, FreePort(), Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_'), bodies);
     }
 
     static int FreePort()
@@ -146,7 +151,7 @@ public sealed class McpHttpBridge : IAsyncDisposable
                 return;
             }
 
-            _ = Answer(context);
+            _ = Task.Run(() => Answer(context));
         }
     }
 
@@ -157,12 +162,13 @@ public sealed class McpHttpBridge : IAsyncDisposable
         {
             if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(context.Request.Headers["Authorization"] ?? string.Empty), Encoding.UTF8.GetBytes($"Bearer {_token}")))
             {
-                response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                BridgeRequestBodies.Refuse(response, HttpStatusCode.Unauthorized);
                 return;
             }
 
             if (context.Request.HttpMethod == "DELETE")
             {
+                if (context.Request.HasEntityBody) response.KeepAlive = false;
                 response.StatusCode = (int)HttpStatusCode.OK;
                 return;
             }
@@ -170,27 +176,15 @@ public sealed class McpHttpBridge : IAsyncDisposable
             if (context.Request.HttpMethod != "POST")
             {
                 // No stream of messages from the server: every answer comes with its request.
-                response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+                BridgeRequestBodies.Refuse(response, HttpStatusCode.MethodNotAllowed);
                 return;
             }
 
-            using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
-            var body = await reader.ReadToEndAsync(_stop.Token);
-            var answer = await Forward(body);
-            if (answer is null)
-            {
-                response.StatusCode = (int)HttpStatusCode.Accepted;
-                return;
-            }
-
-            var bytes = Encoding.UTF8.GetBytes(answer);
-            response.StatusCode = (int)HttpStatusCode.OK;
-            response.ContentType = "application/json";
-            await response.OutputStream.WriteAsync(bytes, _stop.Token);
+            await _bodies.Run(context, body => AnswerPost(response, body), _stop.Token);
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Text.Json.JsonException or HttpListenerException)
         {
-            response.StatusCode = (int)HttpStatusCode.BadGateway;
+            BridgeRequestBodies.Refuse(response, HttpStatusCode.BadGateway);
         }
         finally
         {
@@ -203,6 +197,21 @@ public sealed class McpHttpBridge : IAsyncDisposable
                 // The agent went away.
             }
         }
+    }
+
+    async Task AnswerPost(HttpListenerResponse response, string body)
+    {
+        var answer = await Forward(body);
+        if (answer is null)
+        {
+            response.StatusCode = (int)HttpStatusCode.Accepted;
+            return;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(answer);
+        response.StatusCode = (int)HttpStatusCode.OK;
+        response.ContentType = "application/json";
+        await response.OutputStream.WriteAsync(bytes, _stop.Token);
     }
 
     async Task<string?> Forward(string body)

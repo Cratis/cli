@@ -61,6 +61,24 @@ Access-token refresh is serialized across processes using a lock under `~/.crati
 
 `cratis direct status` refreshes an expiring token (which rotates the refresh token, so `cratis llm-context` lists status as mutating) and asks `<origin>/.cratis/me` for the user. It displays the user, selected tenant, granted scopes (when included in the token response), and access-token expiry. A 401 asks you to log in again. The displayed tenant falls back to the locally selected tenant hint when the identity response has no tenant field; it is not a server-verified tenant in that case. Status also lists every stored Direct credential by origin, tenant and store (`os` for the OS credential manager, `file` for the plaintext store), marking the active one. Only this non-secret metadata is shown. If the active origin and tenant have no credential, status fails and says how many other credentials are stored.
 
+### Approving a split-host issuer
+
+By default, token exchange, refresh, and revocation endpoints must share the issuer's scheme, host, and port. These requests never follow HTTP redirects. If your issuer intentionally serves token or revocation requests from another origin, merge an `issuerEndpoints` entry into the `direct` section of your user configuration at `~/.cratis/config.json` before signing in:
+
+```json
+{
+  "direct": {
+    "issuerEndpoints": {
+      "https://identity.example.com/": ["https://tokens.example.com"]
+    }
+  }
+}
+```
+
+Use the exact issuer URL as the key, including its path or trailing slash if present. List only additional origins you trust for that issuer, without paths, queries, fragments, or credentials. Project configuration and server metadata cannot approve extra origins. The same HTTPS and loopback HTTP rules still apply.
+
+The CLI records both endpoint origins with the login. If either origin changes, even to an approved origin, or an older login has no recorded endpoint origins, run `cratis direct login` again before refreshing or revoking. The CLI will not send the old refresh token. Revoke the old grant at the authorization server if needed. To remove only the local copy, use `cratis direct logout --local`.
+
 ### Switching tenants
 
 `cratis direct use <TENANT>` runs the browser authorization flow again for the new tenant and makes it
