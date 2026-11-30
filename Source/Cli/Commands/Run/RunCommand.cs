@@ -226,7 +226,7 @@ public class RunCommand : AsyncCommand<RunSettings>
             return new(null, null, ExitCodes.ValidationError);
         }
 
-        var stack = application!.Authentication is null ? new StackPreparation(null, null, ExitCodes.Success) : PlanStack(launch, application, environment);
+        var stack = application!.Authentication is null ? new StackPreparation(null, null, ExitCodes.Success) : await PrepareRunFiles(launch, application, environment, cancellationToken);
         if (stack.ExitCode != ExitCodes.Success || !extensions) return stack;
 
         return await PrepareExtensions(launch, stack, new(requirements!, environment, admitted), cancellationToken);
@@ -274,7 +274,7 @@ public class RunCommand : AsyncCommand<RunSettings>
         }
     }
 
-    static StackPreparation PlanStack(RunLaunch launch, ApplicationSyntax application, RunEnvironment environment)
+    static async Task<StackPreparation> PrepareRunFiles(RunLaunch launch, ApplicationSyntax application, RunEnvironment environment, CancellationToken cancellationToken)
     {
         DirectoryInfo? runDirectory = null;
         try
@@ -283,6 +283,7 @@ public class RunCommand : AsyncCommand<RunSettings>
             var mailFolder = Path.Combine(environment.ProjectRoot, ".cratis", "local", "mail");
             var stackInput = new RunStackInput(application, environment, launch.Settings, ModelFolder(launch.Target), runDirectory.FullName, launch.Name!, mailFolder, AttestationKey.Generate(launch.Name!), HostUser.Current());
             var stack = RunStackPlanner.Plan(stackInput);
+            await RunStackFiles.Write(runDirectory.FullName, stack, cancellationToken);
             if (stack.MailFolder is not null)
             {
                 RunStackFiles.CreateMailFolder(environment.ProjectRoot);
@@ -290,11 +291,16 @@ public class RunCommand : AsyncCommand<RunSettings>
 
             return new(stack, runDirectory, ExitCodes.Success);
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             if (runDirectory is not null) RunStackFiles.Delete(runDirectory.FullName);
             OutputFormatter.WriteError(launch.Format, exception.Message, "Nothing was started - fix the model's file references", ExitCodes.ValidationErrorCode);
             return new(null, null, ExitCodes.ValidationError);
+        }
+        catch
+        {
+            if (runDirectory is not null) RunStackFiles.Delete(runDirectory.FullName);
+            throw;
         }
     }
 
@@ -396,7 +402,7 @@ public class RunCommand : AsyncCommand<RunSettings>
     static async Task<(RunStackHost? Host, int ExitCode)> PrepareHost(RunLaunch launch, CancellationToken cancellationToken)
     {
         if (launch.Stack is null) return (null, ExitCodes.Success);
-        var (prepared, error) = await RunStackHost.Prepare(launch.Stack, launch.RunDirectory!, cancellationToken);
+        var (prepared, error) = await RunStackHost.CreateNetwork(launch.Stack, launch.RunDirectory!, cancellationToken);
         if (prepared is not null) return (prepared, ExitCodes.Success);
         OutputFormatter.WriteError(launch.Format, error!, "Ensure Docker is installed, running and the 'docker' command is on your PATH", ExitCodes.ConnectionErrorCode);
         return (null, ExitCodes.ConnectionError);

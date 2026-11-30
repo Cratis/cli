@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text;
+using Cratis.Cli.Commands.Render;
 
 namespace Cratis.Cli.Commands.Run;
 
@@ -31,29 +32,56 @@ public static class RunStackFiles
     /// <param name="plan">The plan.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous operation.</returns>
+    /// <exception cref="InvalidOperationException">The paths or legal documents in the plan cannot be staged.</exception>
     public static async Task Write(string runDirectory, RunStackPlan plan, CancellationToken cancellationToken)
     {
-        foreach (var directory in plan.Directories)
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(runDirectory));
+        if (Attributes(root) is not { } attributes || !IsPlainDirectory(attributes))
         {
-            var path = Path.Combine(runDirectory, directory);
-            Directory.CreateDirectory(path);
-            Restrict(path, DirectoryMode);
+            throw new InvalidOperationException("The run folder must be a directory without a link.");
         }
 
-        foreach (var file in plan.Files)
+        var directories = new HashSet<string>(StringComparer.Ordinal);
+        var destinations = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        foreach (var directory in plan.Directories)
         {
-            var path = Path.Combine(runDirectory, file.RelativePath);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            ValidateDirectory(Destination(root, directory), root, directories);
+        }
 
-            // The file is created with its restricted mode, so its content is never readable by anyone else, not even briefly.
-            var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
-            if (!OperatingSystem.IsWindows())
+        var files = plan.Files.Select(file => (Path: ValidateFile(file.RelativePath), file.Content)).ToArray();
+        var legal = plan.LegalDocuments.Select(document => (Path: ValidateFile(document.RelativePath), Document: document)).ToArray();
+        if (destinations.Overlaps(directories)) throw new InvalidOperationException("The run plan uses a file path as a directory.");
+
+        var sources = new List<(string Path, FileStream Stream)>();
+        try
+        {
+            // Admit every source before creating anything. The same handles supply the staged copies.
+            foreach (var (path, document) in legal) sources.Add((path, document.Open(cancellationToken)));
+
+            foreach (var directory in directories) CreateDirectory(directory);
+            foreach (var (path, content) in files) await WriteFile(path, content, cancellationToken);
+
+            foreach (var (path, input) in sources)
             {
-                options.UnixCreateMode = OwnerOnlyFile;
+                await using var stream = CreateFile(path);
+                await input.CopyToAsync(stream, cancellationToken);
+            }
+        }
+        finally
+        {
+            foreach (var (_, stream) in sources) await stream.DisposeAsync();
+        }
+
+        string ValidateFile(string relativePath)
+        {
+            var path = Destination(root, relativePath);
+            ValidateDirectory(Path.GetDirectoryName(path)!, root, directories);
+            if (!destinations.Add(path) || Attributes(path) is not null)
+            {
+                throw new InvalidOperationException("A run file path is already in use.");
             }
 
-            await using var stream = new FileStream(path, options);
-            await stream.WriteAsync(new UTF8Encoding(false).GetBytes(file.Content), cancellationToken);
+            return path;
         }
     }
 
@@ -87,6 +115,81 @@ public static class RunStackFiles
         {
             // A container that is still shutting down may hold a file open; the directory is in the temporary folder and only its owner can read it.
         }
+    }
+
+    static string Destination(string root, string relativePath)
+    {
+        var segments = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (Path.IsPathRooted(relativePath) || segments.Any(IsInvalidSegment))
+        {
+            throw new InvalidOperationException("Run paths must name entries under the run folder.");
+        }
+
+        var path = Path.GetFullPath(relativePath, root);
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(prefix, StringComparison.Ordinal) || path.Length == prefix.Length)
+        {
+            throw new InvalidOperationException("Run paths must name entries under the run folder.");
+        }
+
+        if (OperatingSystem.IsWindows()) WorkspaceFile.ValidateWindowsPath(path);
+        return path;
+    }
+
+    static bool IsInvalidSegment(string segment) =>
+        segment.Length == 0 || segment.Equals(".", StringComparison.Ordinal) || segment.Equals("..", StringComparison.Ordinal) ||
+        segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || (OperatingSystem.IsWindows() && IsWindowsAlias(segment));
+
+    static bool IsWindowsAlias(string segment) => segment.EndsWith('.') || segment.EndsWith(' ');
+
+    static void ValidateDirectory(string path, string root, HashSet<string> directories)
+    {
+        var ancestors = new Stack<string>();
+        for (var current = path; current != root && !directories.Contains(current); current = Path.GetDirectoryName(current)!)
+        {
+            ancestors.Push(current);
+        }
+
+        foreach (var directory in ancestors)
+        {
+            if (Attributes(directory) is { } attributes && !IsPlainDirectory(attributes))
+            {
+                throw new InvalidOperationException("Run directories cannot use links or existing files.");
+            }
+
+            directories.Add(directory);
+        }
+    }
+
+    static bool IsPlainDirectory(FileAttributes attributes) =>
+        (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+
+    static FileAttributes? Attributes(string path)
+    {
+        try { return File.GetAttributes(path); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    static void CreateDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
+        else Directory.CreateDirectory(directory, DirectoryMode);
+        Restrict(directory, DirectoryMode);
+    }
+
+    static async Task WriteFile(string path, string content, CancellationToken cancellationToken)
+    {
+        await using var stream = CreateFile(path);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(content), cancellationToken);
+    }
+
+    static FileStream CreateFile(string path)
+    {
+        // Set permissions at creation and never replace an entry, even if it appears after validation.
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = OwnerOnlyFile;
+        return new(path, options);
     }
 
     static void Restrict(string path, UnixFileMode mode)
