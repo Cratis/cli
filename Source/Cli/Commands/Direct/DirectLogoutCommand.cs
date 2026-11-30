@@ -40,7 +40,7 @@ public sealed class DirectLogoutCommand : AsyncCommand<DirectLogoutSettings>
                 var results = await DirectCredentials.Logout(
                     direct,
                     targets,
-                    entry => DirectLoginFlow.ProviderFor(entry, http),
+                    entry => DirectLoginFlow.ProviderFor(entry, http, issuerEndpoints: direct.IssuerEndpoints),
                     cancellationToken,
                     settings.Local ? (entry, token) => DirectLoginFlow.ForgetLocally(entry, token) : null);
                 save();

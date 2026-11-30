@@ -17,7 +17,7 @@ public class and_a_canceled_write_already_committed : Specification
 
     async Task Because()
     {
-        _value = JsonSerializer.Serialize(new DirectTokens("previous-access", "previous-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read", "https://identity.example/"));
+        _value = JsonSerializer.Serialize(a_fake_authorization_server.Grant("previous-access", "previous-refresh"));
         var store = Substitute.For<IDirectSecretStore>();
         store.Read(_target.Key, Arg.Any<CancellationToken>()).Returns(_ => _value);
         var writes = 0;
@@ -27,7 +27,7 @@ public class and_a_canceled_write_already_committed : Specification
             return ++writes == 1 ? Task.FromException(new OperationCanceledException()) : Task.CompletedTask;
         });
         var provider = _server.Provider(store: store);
-        _error = await Catch.Exception(() => provider.Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), provider, CancellationToken.None, () => _published = true));
+        _error = await Catch.Exception(() => provider.Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), provider, CancellationToken.None, () => _published = true));
     }
 
     [Fact] void should_restore_the_previous_credential() => JsonSerializer.Deserialize<DirectTokens>(_value).RefreshToken.ShouldEqual("previous-refresh");

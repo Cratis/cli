@@ -3,6 +3,7 @@
 
 using System.Net;
 using Cratis.Cli.Commands.Direct;
+using Cratis.Cli.for_DirectCredentials.given;
 
 namespace Cratis.Cli.for_DirectTokenProvider.when_direct_rejects_an_access_token.given;
 
@@ -28,7 +29,7 @@ public class a_stored_unexpired_session : Specification
             return Json("{\"access_token\":\"new-access\",\"refresh_token\":\"rotated-refresh\",\"token_type\":\"Bearer\",\"expires_in\":3600}");
         }));
         _provider = new DirectTokenProvider(new Store(), new Lock(), new DirectDiscovery(_http), _http, _issuer);
-        await _provider.Save(_target, new DirectTokens("current-access", "current-refresh", DateTimeOffset.UtcNow.AddMinutes(30), "direct:read"), CancellationToken.None);
+        await _provider.Save(_target, a_fake_authorization_server.Grant("current-access", "current-refresh"), CancellationToken.None);
     }
 
     protected async Task<string> StoredRefreshToken() => (await _provider.Read(_target, CancellationToken.None)).RefreshToken!;

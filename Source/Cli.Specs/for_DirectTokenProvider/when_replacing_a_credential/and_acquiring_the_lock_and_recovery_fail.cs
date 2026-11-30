@@ -19,7 +19,7 @@ public class and_acquiring_the_lock_and_recovery_fail : Specification
         refreshLock.Acquire(_target.Key, Arg.Any<CancellationToken>()).Returns(Task.FromException<IAsyncDisposable>(new IOException("lock unavailable")));
         using var http = new HttpClient(new Handler());
         var provider = new DirectTokenProvider(Substitute.For<IDirectSecretStore>(), refreshLock, new DirectDiscovery(http), http, new Uri("https://identity.example/"));
-        _error = await Catch.Exception(() => provider.Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), _server.Provider(), CancellationToken.None));
+        _error = await Catch.Exception(() => provider.Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), _server.Provider(), CancellationToken.None));
     }
 
     [Fact] void should_report_incomplete_recovery() => _error.Message.ShouldContain("The new Direct refresh token could not be revoked");

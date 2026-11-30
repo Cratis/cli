@@ -23,7 +23,7 @@ public class and_recovery_discovery_is_not_an_object : Specification
     async Task Because()
     {
         var provider = _server.Provider();
-        _error = await Catch.Exception(() => provider.Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), provider, CancellationToken.None, () => throw new IOException("config cannot be replaced")));
+        _error = await Catch.Exception(() => provider.Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), provider, CancellationToken.None, () => throw new IOException("config cannot be replaced")));
     }
 
     [Fact] void should_restore_the_entire_previous_credential() => _server.Stored[_target.Key].ShouldEqual(_previous);

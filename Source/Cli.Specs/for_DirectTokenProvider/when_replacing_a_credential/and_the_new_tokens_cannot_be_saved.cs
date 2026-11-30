@@ -22,7 +22,7 @@ public class and_the_new_tokens_cannot_be_saved : Specification
     async Task Because()
     {
         var provider = _server.Provider();
-        _error = await Catch.Exception(() => provider.Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), provider, CancellationToken.None));
+        _error = await Catch.Exception(() => provider.Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), provider, CancellationToken.None));
     }
 
     [Fact] void should_fail_with_the_store_failure() => _error.ShouldBeOfExactType<IOException>();
