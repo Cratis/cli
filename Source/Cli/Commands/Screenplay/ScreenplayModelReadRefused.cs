@@ -3,4 +3,7 @@
 
 namespace Cratis.Cli.Commands.Screenplay;
 
-internal sealed class ScreenplayModelReadRefused(string message) : Exception(message);
+internal sealed class ScreenplayModelReadRefused(string message, string? failureKind = null) : Exception(message)
+{
+    internal string? FailureKind { get; } = failureKind;
+}

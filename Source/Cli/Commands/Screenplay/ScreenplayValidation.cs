@@ -62,9 +62,8 @@ public sealed class ScreenplayValidation : IScreenplayValidation
         try
         {
             var workspace = OpenFolder(targetPath);
-            ScopedDiagnosticResult? scoped;
             var resolved = workspace is null
-                ? ScopedDiagnostics.TryValidate(targetPath, scope, checks, out scoped, out error)
+                ? ScopedDiagnostics.TryValidate(targetPath, scope, checks, out var scoped, out error)
                 : ScopedDiagnostics.TryValidate(workspace.Documents.ToDictionary(document => document.Path.Value, document => document.Text, StringComparer.Ordinal), scope, checks, out scoped, out error);
             if (!resolved) return false;
 
@@ -131,8 +130,6 @@ public sealed class ScreenplayValidation : IScreenplayValidation
         };
     }
 
-    string? BindingName(ScreenplayWorkspace? workspace) => !_forTargetAdmission && workspace is not null ? null : _applicationName;
-
     static ValidatedScreenplay Validated(ApplicationCompilation<ApplicationSyntax> compilation, PlayFileSource[] sources, CompletenessChecks checks)
     {
         var result = compilation.Result;
@@ -160,19 +157,6 @@ public sealed class ScreenplayValidation : IScreenplayValidation
             diagnostic.Message,
             path is null ? null : $"{path}({diagnostic.Location.Line},{diagnostic.Location.Column})");
 
-    static ScreenplayWorkspace? OpenFolder(string targetPath, bool forTargetAdmission = false)
-    {
-        if (!Directory.Exists(targetPath)) return null;
-        try
-        {
-            return ScreenplayModelSource.OpenPersisted(targetPath, forTargetAdmission);
-        }
-        catch (Exception exception) when (ScreenplayModelSource.IsReadFailure(exception) && exception is not ScreenplayModelReadRefused)
-        {
-            throw new ScreenplayModelReadRefused(exception.Message);
-        }
-    }
-
     static int CountScopedDocuments(string targetPath)
     {
         // Resolve imports only to count the same documents as unscoped validation; do not compile again.
@@ -182,13 +166,43 @@ public sealed class ScreenplayValidation : IScreenplayValidation
         return PlayImports.Resolve(roots, source).Documents.Count;
     }
 
+    ScreenplayWorkspace? OpenFolder(string targetPath, bool forTargetAdmission = false)
+    {
+        if (!Directory.Exists(targetPath)) return null;
+        try
+        {
+            return ScreenplayModelSource.OpenPersisted(targetPath, forTargetAdmission);
+        }
+        catch (ScreenplayModelReadRefused refusal) when (!forTargetAdmission && refusal.FailureKind == "IdentityReconciliationRequired")
+        {
+            // A source error can itself prevent reconciliation. Show the source diagnostics without
+            // deriving new identities, and still refuse reconciliations of otherwise valid source.
+            var retained = ScreenplayModelSource.OpenPersisted(targetPath, forReleaseBaselineCheck: true);
+            if (retained is not null && !CompileDocuments(retained).Result.Success) return retained;
+            throw;
+        }
+        catch (Exception exception) when (ScreenplayModelSource.IsReadFailure(exception) && exception is not ScreenplayModelReadRefused)
+        {
+            throw new ScreenplayModelReadRefused(exception.Message);
+        }
+    }
+
+    string? BindingName(ScreenplayWorkspace? workspace) => !_forTargetAdmission && workspace is not null ? null : _applicationName;
+
     (ApplicationCompilation<ApplicationSyntax> Compilation, PlayFileSource[] Sources) Compile(string targetPath, ScreenplayWorkspace? workspace)
     {
-        var compilation = workspace is not null
-            ? _playFileCompiler.CompileFolder(workspace.Documents.Select(document => new PlayFileContent(document.Path.Value, document.Text)))
-            : File.Exists(targetPath) ? _playFileCompiler.CompileApplication(targetPath) : _playFileCompiler.CompileFolder(targetPath);
+        if (workspace is not null)
+        {
+            var persisted = CompileDocuments(workspace);
+            return (persisted, persisted.Sources.ToArray());
+        }
+
+        var compilation = File.Exists(targetPath) ? _playFileCompiler.CompileApplication(targetPath) : _playFileCompiler.CompileFolder(targetPath);
         return (compilation, compilation.Sources.ToArray());
     }
+
+    ApplicationCompilation<ApplicationSyntax> CompileDocuments(ScreenplayWorkspace workspace) =>
+        _playFileCompiler.CompileFolder(workspace.Documents.Select(document => new PlayFileContent(document.Path.Value, document.Text)));
 
     sealed class DocumentDiscovery(string root) : IPlayDocumentSource
     {

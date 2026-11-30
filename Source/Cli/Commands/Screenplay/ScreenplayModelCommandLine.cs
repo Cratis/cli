@@ -7,7 +7,9 @@ internal static class ScreenplayModelCommandLine
 {
     internal static bool IsModelCommand(IReadOnlyList<string> args) => args.Count >= 2 &&
         string.Equals(args[0], "screenplay", StringComparison.OrdinalIgnoreCase) &&
-        args[1].ToLowerInvariant() is "export" or "diff" or "rename";
+        (string.Equals(args[1], "export", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(args[1], "diff", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(args[1], "rename", StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsValid(CommandContext context, params string[] switches)
     {
@@ -18,15 +20,15 @@ internal static class ScreenplayModelCommandLine
         return Options(context).All(option => switches.Contains(option, StringComparer.Ordinal) && seen.Add(option));
     }
 
-    static IEnumerable<string> Options(CommandContext context) => context.Arguments.Skip(2)
-        .TakeWhile(argument => argument != "--")
-        .Where(argument => argument.StartsWith('-'))
-        .Select(argument => argument.Split(['=', ':'], 2)[0])
-        .Select(option => option switch { "-o" => "--output", "-q" => "--quiet", "-y" => "--yes", _ => option });
-
     internal static int Refuse(string message)
     {
         Console.Error.WriteLine(message);
         return 2;
     }
+
+    static IEnumerable<string> Options(CommandContext context) => context.Arguments.Skip(2)
+        .TakeWhile(argument => argument != "--")
+        .Where(argument => argument.StartsWith('-'))
+        .Select(argument => argument.Split(['=', ':'], 2)[0])
+        .Select(option => option switch { "-o" => "--output", "-q" => "--quiet", "-y" => "--yes", _ => option });
 }

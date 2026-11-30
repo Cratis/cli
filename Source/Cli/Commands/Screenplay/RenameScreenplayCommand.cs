@@ -35,7 +35,7 @@ public sealed class RenameScreenplayCommand : Command<RenameScreenplaySettings>
             return ScreenplayModelCommandLine.Refuse("Usage: cratis screenplay rename <address> <new-name> [folder] [--kind KIND]");
         }
 
-        var format = settings is { Quiet: false, Output: OutputFormats.Auto } ? OutputFormats.Plain : settings.ResolveOutputFormat();
+        var format = !settings.Quiet && string.Equals(settings.Output, OutputFormats.Auto, StringComparison.Ordinal) ? OutputFormats.Plain : settings.ResolveOutputFormat();
         var result = Rename(settings);
         if (result.Reason is not null)
         {

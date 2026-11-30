@@ -20,30 +20,30 @@ public class a_model_folder : Specification
     void Establish()
     {
         _root = AiProjectPaths.PhysicalRoot(Directory.CreateTempSubdirectory("cratis-screenplay-").FullName);
-        _rootFile = Write("application.play", """
-            concept ProjectId : Uuid
-            concept ProjectName : String
-            module Projects
-              feature Registration
-                slice StateChange Register
-                  command RegisterProject
-                    projectId ProjectId identifier
-                    name ProjectName
-                    produces Events.ProjectRegistered
-                      for projectId
-                      projectId = projectId
-                      name = name
-                import "events.play"
-            module Administration
-              feature Settings
-                slice StateView Preferences
-            """);
-        _eventsFile = Write("events.play", """
-            slice StateChange Events
-              event ProjectRegistered
-                projectId ProjectId
-                name ProjectName
-            """);
+        _rootFile = Write("application.play", string.Join(
+            '\n',
+            "concept ProjectId : Uuid",
+            "concept ProjectName : String",
+            "module Projects",
+            "  feature Registration",
+            "    slice StateChange Register",
+            "      command RegisterProject",
+            "        projectId ProjectId identifier",
+            "        name ProjectName",
+            "        produces ProjectRegistered",
+            "          for projectId",
+            "          projectId = projectId",
+            "          name = name",
+            "    import \"events.play\"",
+            "module Administration",
+            "  feature Settings",
+            "    slice StateView Preferences"));
+        _eventsFile = Write("events.play", string.Join(
+            '\n',
+            "slice StateChange Events",
+            "  event ProjectRegistered",
+            "    projectId ProjectId",
+            "    name ProjectName"));
         _catalog = Path.Combine(_root, ".screenplay", "identities.json");
     }
 
@@ -76,14 +76,18 @@ public class a_model_folder : Specification
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var process = Process.Start(start)!;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-        using var bytes = new MemoryStream();
-        var stdout = process.StandardOutput.BaseStream.CopyToAsync(bytes, timeout.Token);
+        var stdout = ReadBytes(process.StandardOutput.BaseStream, timeout.Token);
         var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
-        await process.WaitForExitAsync(timeout.Token);
-        await stdout;
-        _ = await stderr;
-        _output = bytes.ToArray();
+        await Task.WhenAll(process.WaitForExitAsync(timeout.Token), stdout, stderr);
+        _output = await stdout;
         _exitCode = process.ExitCode;
+    }
+
+    static async Task<byte[]> ReadBytes(Stream source, CancellationToken cancellationToken)
+    {
+        await using var bytes = new MemoryStream();
+        await source.CopyToAsync(bytes, cancellationToken);
+        return bytes.ToArray();
     }
 
     void Destroy() => Directory.Delete(_root, true);

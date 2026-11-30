@@ -22,14 +22,14 @@ public class when_renaming_a_referenced_event : given.a_model_folder
         _beforeId = original.SemanticId?.ToString();
         _beforeContractId = original.EventContractId?.ToString();
         await Run("rename", EventAddress, RenamedEvent, "--kind", "eVeNtCoNtRaCt", "-o", "json-compact");
-        _catalogAfter = File.ReadAllBytes(_catalog);
+        _catalogAfter = await File.ReadAllBytesAsync(_catalog, TestContext.Current.CancellationToken);
         _summary = JsonElement.Parse(_output);
         _reopened = Reopen();
         _event = WorkspaceSyntaxIndex.Create(_reopened).Entries.Single(entry => entry.Kind == "EventSyntax");
     }
 
     [Fact] void should_apply() => _exitCode.ShouldEqual(0);
-    [Fact] void should_update_the_separate_reference_file() => File.ReadAllText(_rootFile).ShouldContain("produces Events.ProjectEnrolled");
+    [Fact] void should_update_the_separate_reference_file() => File.ReadAllText(_rootFile).ShouldContain("produces ProjectEnrolled");
     [Fact] void should_update_the_declaration() => File.ReadAllText(_eventsFile).ShouldContain("event ProjectEnrolled");
     [Fact] void should_pin_the_original_stored_type() => File.ReadAllText(_eventsFile).ShouldContain("id \"ProjectRegistered\"");
     [Fact] void should_keep_the_original_semantic_identity() => _event.SemanticId?.ToString().ShouldEqual(_beforeId);

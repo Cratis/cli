@@ -25,14 +25,15 @@ internal static class ScreenplayRename
         }
 
         var match = matches[0];
-        var proposal = session.Call("propose-rename", new
+        var arguments = new
         {
             expectedRevision,
             expectedCatalogRevision,
             target = match.GetProperty("handle"),
             expectedName = match.GetProperty("name").GetString(),
             newName = request.NewName
-        }, allowAuthoringRefusal: true);
+        };
+        var proposal = session.Call("propose-rename", arguments, allowAuthoringRefusal: true);
         if (!proposal.GetProperty("success").GetBoolean()) return new(1, proposal.GetRawText(), null, null);
         var proposalId = RequiredProposalId(proposal);
         var applied = session.Call("apply", new { expectedRevision, expectedCatalogRevision, proposalId });

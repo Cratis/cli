@@ -5,6 +5,9 @@ namespace Cratis.Cli.Commands.Screenplay;
 
 internal static class ScreenplayRenameTargets
 {
+    static readonly HashSet<string> _addressPartKinds = ["Application", "Module", "Feature", "Slice", "Declaration"];
+    static readonly HashSet<string> _ownerKinds = ["ModuleSyntax", "FeatureSyntax", "SliceSyntax"];
+
     internal static JsonElement[] Find(IEnumerable<JsonElement> entries, string address, string? kind)
     {
         var nodes = entries.ToDictionary(entry => Key(entry.GetProperty("handle")), StringComparer.Ordinal);
@@ -13,16 +16,18 @@ internal static class ScreenplayRenameTargets
             Address(entry, nodes) == address)];
     }
 
-    internal static string? Kind(JsonElement entry) => entry.GetProperty("address") is { ValueKind: JsonValueKind.Object } address
-        ? address.GetProperty("kind").GetString()
-        : entry.GetProperty("kind").GetString() == "ProvideSyntax" ? "Provide" : null;
+    internal static string? Kind(JsonElement entry)
+    {
+        if (entry.GetProperty("address") is { ValueKind: JsonValueKind.Object } address) return address.GetProperty("kind").GetString();
+        return entry.GetProperty("kind").GetString() == "ProvideSyntax" ? "Provide" : null;
+    }
 
     static string? Address(JsonElement entry, Dictionary<string, JsonElement> nodes)
     {
         if (entry.GetProperty("address") is { ValueKind: JsonValueKind.Object } address)
         {
             var parts = address.GetProperty("parts").EnumerateArray().ToArray();
-            return parts.All(part => part.GetProperty("kind").GetString() is "Application" or "Module" or "Feature" or "Slice" or "Declaration")
+            return parts.All(part => _addressPartKinds.Contains(part.GetProperty("kind").GetString() ?? string.Empty))
                 ? string.Join('.', parts.Skip(1).Select(part => part.GetProperty("key").GetString()))
                 : null;
         }
@@ -33,7 +38,7 @@ internal static class ScreenplayRenameTargets
         while (entry.GetProperty("parent") is { ValueKind: JsonValueKind.Object } parent)
         {
             entry = nodes[Key(parent)];
-            if (entry.GetProperty("kind").GetString() is "ModuleSyntax" or "FeatureSyntax" or "SliceSyntax") names.Push(entry.GetProperty("name").GetString());
+            if (_ownerKinds.Contains(entry.GetProperty("kind").GetString() ?? string.Empty)) names.Push(entry.GetProperty("name").GetString());
         }
         return string.Join('.', names);
     }

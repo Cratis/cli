@@ -44,9 +44,9 @@ internal sealed record ScreenplayModelSource(ScreenplayWorkspace Workspace, bool
     {
         var root = AiProjectPaths.PhysicalRoot(path);
         var opened = forReleaseBaselineCheck ? ScreenplayModelRoot.OpenForReleaseBaselineCheck(root) : ScreenplayModelRoot.Open(root);
-        if (opened.Success) return opened.Workspace!;
+        if (opened.Success) return opened.Workspace;
         if (opened.FailureKind == PersistedIdentitiesRequired) return null;
-        throw new ScreenplayModelReadRefused(opened.Reason!);
+        throw new ScreenplayModelReadRefused(opened.Reason, opened.FailureKind);
     }
 
     internal static bool IsReadFailure(Exception exception) => exception is ScreenplayModelReadRefused or AiMcpConfigurationInvalid or
@@ -73,6 +73,7 @@ internal sealed record ScreenplayModelSource(ScreenplayWorkspace Workspace, bool
         while (offset > 0);
 
         var workspace = ScreenplayWorkspaceSerializer.Deserialize(bytes.ToArray());
+
         // Do not label a catalog installed between the public root open and MCP's snapshot as derived.
         if (OpenPersisted(root, forReleaseBaselineCheck: false) is not null)
         {
@@ -99,6 +100,7 @@ internal sealed record ScreenplayModelSource(ScreenplayWorkspace Workspace, bool
         {
             var portable = PortablePlayPath.Parse(NormalizeExtension(Relative(root, source.File.Path)));
             var text = AdaptImports(parser, source, prefix);
+
             // The compiler resolved the exact source set above. Do not reopen files and accidentally
             // mix different snapshots if the selected source is edited while being loaded.
             var bytes = Encoding.UTF8.GetBytes(text);

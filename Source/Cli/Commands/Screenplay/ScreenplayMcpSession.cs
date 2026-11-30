@@ -18,6 +18,20 @@ internal sealed class ScreenplayMcpSession : IDisposable
         _server = Task.Run(() => Serve(runner));
     }
 
+    public void Dispose()
+    {
+        _requests.CompleteAdding();
+        try
+        {
+            _server.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            _requests.Dispose();
+            _responses.Dispose();
+        }
+    }
+
     internal void Initialize()
     {
         _ = Request("initialize", new
@@ -40,20 +54,6 @@ internal sealed class ScreenplayMcpSession : IDisposable
         }
 
         return content;
-    }
-
-    public void Dispose()
-    {
-        _requests.CompleteAdding();
-        try
-        {
-            _server.GetAwaiter().GetResult();
-        }
-        finally
-        {
-            _requests.Dispose();
-            _responses.Dispose();
-        }
     }
 
     static bool IsAuthoringRefusal(JsonElement content) =>

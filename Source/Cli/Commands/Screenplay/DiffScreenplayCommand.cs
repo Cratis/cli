@@ -65,6 +65,8 @@ public sealed class DiffScreenplayCommand : Command<DiffScreenplaySettings>
     }
 
     static ScreenplayModelDifferenceSide Side(string path, ComparedModel model) => new(
-        path, model.Workspace.Revision.ToString(), model.HasPersistedIdentities,
+        path,
+        model.Workspace.Revision.ToString(),
+        model.HasPersistedIdentities,
         model.Workspace.Compilation.Success ? model.Workspace.Compilation.Value?.Model?.Revision.ToString() : null);
 }

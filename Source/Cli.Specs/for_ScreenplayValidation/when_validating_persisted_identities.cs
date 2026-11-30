@@ -31,19 +31,21 @@ public class when_validating_persisted_identities : a_model_folder
         Rename(EventAddress, RenamedEvent).ShouldEqual(0);
         Write("independent.play", "concept Unrelated : Uuid");
         var file = mode == "scoped" ? _rootFile : Path.Combine(_root, "independent.play");
-        var options = mode switch
+        string[] options = mode switch
         {
-            "executable" => new[] { "--executable" },
-            "scoped" => new[] { "--scope", "Projects" },
+            "executable" => ["--executable"],
+            "scoped" => ["--scope", "Projects"],
             _ => []
         };
-        var before = File.ReadAllBytes(_catalog);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var before = await File.ReadAllBytesAsync(_catalog, cancellationToken);
 
         await Run(["validate", _root, .. options]);
         _exitCode.ShouldEqual(1);
         await Run(["validate", file, .. options]);
         _exitCode.ShouldEqual(0);
-        File.ReadAllBytes(_catalog).SequenceEqual(before).ShouldBeTrue();
+        var after = await File.ReadAllBytesAsync(_catalog, cancellationToken);
+        after.SequenceEqual(before).ShouldBeTrue();
     }
 
     [Fact]

@@ -22,13 +22,15 @@ public class when_exporting_a_model : a_model_folder
         var model = ScreenplayWorkspace.Create(app, applicationName, [Document(_rootFile), Document(_eventsFile)], SemanticIdentityCatalog.Empty(app)).Compilation.Value!.Model!;
         var scope = scoped ? new[] { "--scope", "Projects" } : [];
         var output = Path.Combine(_root, "export.json");
+        string[] destination = fileOutput ? ["--output", output] : [];
         if (!folder) Write("unrelated.play", "not valid screenplay");
         if (scoped) model = ExecutableSemanticModelScope.Select(model, "Projects");
 
-        await Run(["export", folder ? _root : _rootFile, .. scope, .. (fileOutput ? new[] { "--output", output } : [])]);
+        await Run(["export", folder ? _root : _rootFile, .. scope, .. destination]);
 
         _exitCode.ShouldEqual(0);
-        (fileOutput ? File.ReadAllBytes(output) : _output).SequenceEqual(SemanticModelSerializer.Serialize(model)).ShouldBeTrue();
+        var actual = fileOutput ? await File.ReadAllBytesAsync(output, TestContext.Current.CancellationToken) : _output;
+        actual.SequenceEqual(SemanticModelSerializer.Serialize(model)).ShouldBeTrue();
         if (fileOutput) _output.ShouldBeEmpty();
         File.Exists(_catalog).ShouldBeFalse();
     }
@@ -36,7 +38,8 @@ public class when_exporting_a_model : a_model_folder
     [Fact]
     public async Task should_include_imports_above_the_entry_folder_without_selecting_unrelated_siblings()
     {
-        var nested = Write("app/application.play", File.ReadAllText(_rootFile).Replace("events.play", "../events.play", StringComparison.Ordinal));
+        var source = await File.ReadAllTextAsync(_rootFile, TestContext.Current.CancellationToken);
+        var nested = Write("app/application.play", source.Replace("events.play", "../events.play", StringComparison.Ordinal));
         File.Delete(_rootFile);
         Write("app/unrelated.play", "not valid screenplay");
         var name = new DirectoryInfo(_root).Name;
@@ -64,7 +67,8 @@ public class when_exporting_a_model : a_model_folder
     public async Task should_not_touch_the_destination_on_refusal(string reason, int expected)
     {
         var destination = Write("export.json", "original output");
-        var previous = File.ReadAllBytes(destination);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var previous = await File.ReadAllBytesAsync(destination, cancellationToken);
         if (reason == "unbound") Write("broken.play", "not valid screenplay");
         if (reason == "stale")
         {
@@ -78,6 +82,7 @@ public class when_exporting_a_model : a_model_folder
 
         _exitCode.ShouldEqual(expected);
         _output.ShouldBeEmpty();
-        File.ReadAllBytes(destination).SequenceEqual(previous).ShouldBeTrue();
+        var actual = await File.ReadAllBytesAsync(destination, cancellationToken);
+        actual.SequenceEqual(previous).ShouldBeTrue();
     }
 }

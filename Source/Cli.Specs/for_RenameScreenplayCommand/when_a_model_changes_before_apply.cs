@@ -48,7 +48,11 @@ public class when_a_model_changes_before_apply : given.a_model_folder
         {
             var response = JsonElement.Parse(value!);
             if (response.TryGetProperty("result", out var result) && result.TryGetProperty("structuredContent", out var content) &&
-                content.TryGetProperty("proposalId", out _)) race();
+                content.TryGetProperty("proposalId", out _))
+            {
+                race();
+            }
+
             output.WriteLine(value);
         }
     }

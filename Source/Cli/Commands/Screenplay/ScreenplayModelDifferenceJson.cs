@@ -6,7 +6,9 @@ using Cratis.Screenplay.Semantics;
 
 namespace Cratis.Cli.Commands.Screenplay;
 
-// The JSON form of the diff report: the library ModelDifference, camelCase, enums and identifiers as strings.
+/// <summary>
+/// The JSON form of the diff report: the library ModelDifference, camelCase, enums and identifiers as strings.
+/// </summary>
 internal static class ScreenplayModelDifferenceJson
 {
     static readonly JsonSerializerOptions _options = new()

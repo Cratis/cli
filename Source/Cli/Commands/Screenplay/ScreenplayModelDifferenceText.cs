@@ -5,7 +5,9 @@ using Cratis.Screenplay.Comparison;
 
 namespace Cratis.Cli.Commands.Screenplay;
 
-// The human form of the diff report: one line per change, grouped as the library groups them.
+/// <summary>
+/// The human form of the diff report: one line per change, grouped as the library groups them.
+/// </summary>
 internal static class ScreenplayModelDifferenceText
 {
     internal static void Write(ScreenplayModelDifference report, TextWriter output)

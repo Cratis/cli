@@ -9,10 +9,10 @@ namespace Cratis.Cli.for_DiffScreenplayCommand;
 public class when_comparing_models : a_model_folder
 {
     [Theory]
-    [InlineData("unchanged", true, false)]
-    [InlineData("changed", true, true)]
+    [InlineData("unchanged", true, 0)]
+    [InlineData("changed", true, 2)]
     [InlineData("incomplete", false, null)]
-    public async Task should_report_the_comparison_without_failing(string caseName, bool complete, bool? changed)
+    public async Task should_report_the_comparison_without_failing(string caseName, bool complete, int? declarationCount)
     {
         var before = Write("before.play", "module Projects\n  feature Registration\n    slice StateView Details");
         var after = caseName switch
@@ -26,8 +26,9 @@ public class when_comparing_models : a_model_folder
 
         _exitCode.ShouldEqual(0);
         var difference = JsonElement.Parse(_output).GetProperty("difference");
-        difference.GetProperty("complete").GetBoolean().ShouldEqual(complete);
-        if (changed is { } verdict) difference.GetProperty("hasSemanticChange").GetBoolean().ShouldEqual(verdict);
+        var declarations = difference.GetProperty("sections").EnumerateArray().Single(section => section.GetProperty("section").GetString() == "declarations");
+        declarations.GetProperty("complete").GetBoolean().ShouldEqual(complete);
+        if (declarationCount is { } count) difference.GetProperty("declarations").GetArrayLength().ShouldEqual(count);
     }
 
     [Theory]
@@ -49,31 +50,46 @@ public class when_comparing_models : a_model_folder
         report.GetProperty("after").GetProperty("persistedIdentities").GetBoolean().ShouldEqual(mode == "identity");
         var difference = report.GetProperty("difference");
         difference.GetProperty("matching").GetString().ShouldEqual(mode == "identity" ? "identity" : "address");
-        var changes = difference.GetProperty("declarations").EnumerateArray().Select(change => change.GetProperty("change").GetString()).Order().ToArray();
+        var changes = difference.GetProperty("declarations").EnumerateArray()
+            .Where(change => change.GetProperty("declaration").GetProperty("kind").GetString() == "Event")
+            .Select(change => change.GetProperty("change").GetString()).Order().ToArray();
         changes.SequenceEqual(mode == "identity" ? ["renamed"] : ["added", "removed"]).ShouldBeTrue();
     }
 
     [Fact]
     public async Task should_refuse_incompatible_persisted_applications()
     {
-        var other = OperatingCopy(false, "other");
-        Rename(EventAddress, RenamedEvent).ShouldEqual(0);
-        ScreenplayRename.Run(other, new() { Address = EventAddress, NewName = RenamedEvent }, new ScreenplayMcpRunner()).ExitCode.ShouldEqual(0);
+        var other = Directory.CreateTempSubdirectory("cratis-screenplay-other-").FullName;
+        try
+        {
+            CopyTo(other, false);
+            Rename(EventAddress, RenamedEvent).ShouldEqual(0);
+            ScreenplayRename.Run(other, new() { Address = EventAddress, NewName = RenamedEvent }, new ScreenplayMcpRunner()).ExitCode.ShouldEqual(0);
 
-        await Run("diff", _root, other, "--format", "json");
+            await Run("diff", _root, other, "--format", "json");
 
-        _exitCode.ShouldEqual(2);
-        _output.ShouldBeEmpty();
+            _exitCode.ShouldEqual(2);
+            _output.ShouldBeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(other, true);
+        }
     }
 
     string OperatingCopy(bool persisted, string folder)
     {
         var copy = Directory.CreateDirectory(Path.Combine(_root, $"../{Path.GetFileName(_root)}-{folder}")).FullName;
         _copies.Add(copy);
+        CopyTo(copy, persisted);
+        return copy;
+    }
+
+    void CopyTo(string copy, bool persisted)
+    {
         File.Copy(_rootFile, Path.Combine(copy, Path.GetFileName(_rootFile)));
         File.Copy(_eventsFile, Path.Combine(copy, Path.GetFileName(_eventsFile)));
         if (persisted) File.Copy(_catalog, Path.Combine(Directory.CreateDirectory(Path.Combine(copy, ".screenplay")).FullName, "identities.json"));
-        return copy;
     }
 
     readonly List<string> _copies = [];
