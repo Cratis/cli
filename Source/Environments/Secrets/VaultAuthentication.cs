@@ -18,13 +18,14 @@ public static class VaultAuthentication
     /// <summary>
     /// Resolves a client token.
     /// </summary>
-    /// <param name="http">The HTTP client, with its base address set to a trusted Vault origin and redirects disabled.</param>
+    /// <param name="address">The trusted Vault origin.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The client token.</returns>
     /// <exception cref="EnvironmentException">Thrown when no authentication is configured or the login fails.</exception>
-    public static async Task<string> GetTokenAsync(HttpClient http, CancellationToken cancellationToken)
+    public static async Task<string> GetTokenAsync(Uri address, CancellationToken cancellationToken)
     {
-        var destination = VaultDestination.Require(http.BaseAddress?.OriginalString ?? string.Empty, Environment.GetEnvironmentVariable);
+        var destination = VaultDestination.Require(address.OriginalString, Environment.GetEnvironmentVariable);
+        using var http = destination.CreateClient();
         return await GetTokenAsync(http, destination, Environment.GetEnvironmentVariable, cancellationToken);
     }
 

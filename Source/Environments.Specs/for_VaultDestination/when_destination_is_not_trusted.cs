@@ -12,6 +12,8 @@ public class when_destination_is_not_trusted : Specification
         from rejection in new (string Provider, string? Address, bool AllowHttp, string? Mount, string Trust)[]
         {
             ("hashivault://other.example.test/secret", "https://vault.example.test", false, null, "[]"),
+            ("hashivault://trusted@evil/secret", "https://evil", false, null, "[]"),
+            ("hashivault://vault.example.test\\other/secret", "https://vault.example.test", false, null, "[]"),
             ("hashivault://vault.example.test:8201/secret", "https://vault.example.test:8200", false, null, "[]"),
             ("hashivault://vault.example.test/secret", null, false, null, "[]"),
             ("hashivault+http://127.0.0.1:8200/secret", "https://127.0.0.1:8200", true, null, "[]"),
@@ -22,6 +24,22 @@ public class when_destination_is_not_trusted : Specification
             ("hashivault://vault.example.test/secret", null, false, null, """[{"origin":"https://vault.example.test","authMount":"%2e%2e"}]""")
         }
         select new TheoryDataRow<string, string, string?, bool, string?, string>(mode, rejection.Provider, rejection.Address, rejection.AllowHttp, rejection.Mount, rejection.Trust);
+
+    [Fact]
+    public void should_not_use_a_project_file_named_by_a_process_variable()
+    {
+        using var scenario = new VaultScenario("token");
+        using var vault = new RecordingVault();
+        var host = $"{Guid.NewGuid():N}.example.test";
+        scenario.Trust($$"""[{"origin":"https://{{host}}","authMount":"approle"}]""");
+        scenario.Variables["CRATIS_VAULT_TRUST_FILE"] = scenario.TrustFile;
+
+        var error = Catch.Exception(() => scenario.Open($"hashivault://{host}/secret", vault, useFixtureTrust: false));
+
+        error.ShouldBeOfExactType<EnvironmentException>();
+        vault.Requests.Count.ShouldEqual(0);
+        scenario.CredentialReads.Count.ShouldEqual(0);
+    }
 
     [Theory]
     [MemberData(nameof(RejectedDestinations))]

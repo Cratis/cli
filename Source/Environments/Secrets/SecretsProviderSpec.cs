@@ -39,7 +39,7 @@ public record SecretsProviderSpec(SecretsProviderKind Kind, string Target, strin
         {
             if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                var target = text[prefix.Length..].Trim('/');
+                var target = text[prefix.Length..];
                 if (!target.Contains('/', StringComparison.Ordinal))
                 {
                     throw new EnvironmentException("A HashiCorp Vault provider needs an address and a KV v2 mount: hashivault://<address>/<mount>[/<path>]");

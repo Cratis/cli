@@ -12,7 +12,7 @@ internal sealed record VaultDestination(Uri Origin, string? AuthMount)
     const string TrustFile = "~/.cratis/vault-trust.json";
     static readonly SearchValues<char> _invalidAuthorityCharacters = SearchValues.Create("/\\@?#%");
 
-    public static VaultDestination Require(string address, Func<string, string?> read)
+    public static VaultDestination Require(string address, Func<string, string?> read, string? testTrustFile = null)
     {
         if (ParseOrigin(address) is not { } origin)
         {
@@ -24,8 +24,10 @@ internal sealed record VaultDestination(Uri Origin, string? AuthMount)
             throw new EnvironmentException("HashiCorp Vault requires HTTPS. For local development only, set CRATIS_VAULT_ALLOW_HTTP=1 to allow loopback HTTP.");
         }
 
-        return FindConfiguredDestination(origin, read("CRATIS_VAULT_TRUST_FILE")) ?? RequireAmbientDestination(origin, read);
+        return FindConfiguredDestination(origin, testTrustFile) ?? RequireAmbientDestination(origin, read);
     }
+
+    public HttpClient CreateClient() => new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = Origin.Scheme != Uri.UriSchemeHttp });
 
     static VaultDestination? FindConfiguredDestination(Uri origin, string? path)
     {
@@ -72,17 +74,15 @@ internal sealed record VaultDestination(Uri Origin, string? AuthMount)
 
     static TrustedEntry?[] ReadTrustFile(string? path)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var useDefault = path is null;
-        path ??= Path.IsPathFullyQualified(home) ? Path.Combine(home, ".cratis", "vault-trust.json") : null;
         if (path is null)
         {
-            return [];
-        }
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!Path.IsPathFullyQualified(home))
+            {
+                return [];
+            }
 
-        if (!Path.IsPathFullyQualified(path))
-        {
-            throw new EnvironmentException("CRATIS_VAULT_TRUST_FILE must be an absolute path to a user-controlled file outside the project.");
+            path = Path.Combine(home, ".cratis", "vault-trust.json");
         }
 
         try
@@ -90,7 +90,7 @@ internal sealed record VaultDestination(Uri Origin, string? AuthMount)
             return JsonSerializer.Deserialize<TrustedEntry?[]>(File.ReadAllText(path), JsonSerializerOptions.Web)
                 ?? throw new EnvironmentException("The user Vault trust file must contain a JSON array of trust entries.");
         }
-        catch (Exception ex) when (useDefault && ex is FileNotFoundException or DirectoryNotFoundException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return [];
         }

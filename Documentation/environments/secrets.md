@@ -84,7 +84,7 @@ For multiple servers, add them to a user-controlled `~/.cratis/vault-trust.json`
 ]
 ```
 
-To use a different file, set `CRATIS_VAULT_TRUST_FILE` to an absolute path outside the project that you control. Use one entry per origin. A file entry takes precedence over `VAULT_ADDR` for the same origin and supplies its auth mount; this is separate from the KV mount in the provider URL. Cratis does not follow Vault redirects: configure the origin that serves the requests directly.
+Keep this file under your user profile, outside any checkout, and do not link it to a project file. Use one entry per origin. A file entry takes precedence over `VAULT_ADDR` for the same origin and supplies its auth mount; this is separate from the KV mount in the provider URL. Every trusted origin may receive the Vault credentials available to the CLI. Only add an origin if you trust it with every credential you make available. Cratis does not follow Vault redirects: configure the origin that serves the requests directly.
 
 Connections use HTTPS by default. For local development only, `hashivault+http://` also requires `CRATIS_VAULT_ALLOW_HTTP=1` and an explicitly trusted HTTP origin using a loopback IP address such as `127.0.0.1` or `[::1]`. Do not enable this for production credentials.
 
@@ -94,7 +94,7 @@ Configure authentication through environment variables. The provider checks toke
 |---|---|
 | Token | `VAULT_TOKEN` |
 | AppRole | `VAULT_ROLE_ID`, `VAULT_SECRET_ID` |
-| Kubernetes | `VAULT_K8S_ROLE`, and the service account token from `VAULT_K8S_TOKEN_FILE` (default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
+| Kubernetes | `VAULT_K8S_ROLE`, and the service account token from `VAULT_K8S_TOKEN_FILE` (use an absolute path; default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
 
 For a destination trusted via `VAULT_ADDR`, `VAULT_AUTH_MOUNT` overrides the auth method mount (defaults: `approle` and `kubernetes`). `VAULT_NAMESPACE` sets the Vault namespace.
 

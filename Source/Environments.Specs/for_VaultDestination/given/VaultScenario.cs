@@ -11,7 +11,6 @@ sealed class VaultScenario : IDisposable
 
     public VaultScenario(string mode)
     {
-        Variables["CRATIS_VAULT_TRUST_FILE"] = Path.Combine(_directory.FullName, "vault-trust.json");
         Trust("[]");
         switch (mode)
         {
@@ -37,19 +36,21 @@ sealed class VaultScenario : IDisposable
 
     public List<string> CredentialReads { get; } = [];
 
-    public void Trust(string json) => File.WriteAllText(Variables["CRATIS_VAULT_TRUST_FILE"], json);
+    public string TrustFile => Path.Combine(_directory.FullName, "vault-trust.json");
 
-    public HashiCorpVaultSecretsProvider Open(string projectProvider, HttpMessageHandler? handler = null)
+    public void Trust(string json) => File.WriteAllText(TrustFile, json);
+
+    public HashiCorpVaultSecretsProvider Open(string projectProvider, HttpMessageHandler? handler = null, bool useFixtureTrust = true)
     {
         var document = EnvironmentYaml.Parse($"secretsProvider: {projectProvider}");
-        return new(SecretsProviderSpec.Parse(document.SecretsProvider), "production", handler, Read);
+        return new(SecretsProviderSpec.Parse(document.SecretsProvider), "production", handler, Read, useFixtureTrust ? TrustFile : null);
     }
 
     public void Dispose() => _directory.Delete(recursive: true);
 
     string? Read(string name)
     {
-        if (name is not ("VAULT_ADDR" or "VAULT_AUTH_MOUNT" or "CRATIS_VAULT_ALLOW_HTTP" or "CRATIS_VAULT_TRUST_FILE"))
+        if (name is not ("VAULT_ADDR" or "VAULT_AUTH_MOUNT" or "CRATIS_VAULT_ALLOW_HTTP" or "VAULT_NAMESPACE"))
         {
             CredentialReads.Add(name);
         }
