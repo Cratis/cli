@@ -8,4 +8,6 @@ namespace Cratis.Cli.Commands.Chronicle;
 /// </summary>
 /// <param name="username">The user whose session has expired.</param>
 public sealed class LoginSessionExpired(string username)
-    : Exception($"The login session for '{username}' has expired or has no valid token. Run 'cratis chronicle login {username}' again.");
+    : Exception(string.IsNullOrWhiteSpace(username)
+        ? "The login session has expired or has no valid token. Run 'cratis chronicle login' again."
+        : $"The login session for '{username}' has expired or has no valid token. Run 'cratis chronicle login {username}' again.");

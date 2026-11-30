@@ -28,6 +28,8 @@ public class and_the_server_differs_from_the_token_issuer : given.a_temp_config_
                     LoggedInUser = "admin",
                     AccessToken = "private-token",
                     TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
+                    TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                    TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://localhost")!.TlsTrustBinding,
                     TokenServer = "production:35000"
                 }
             }
@@ -63,7 +65,7 @@ public class and_the_server_differs_from_the_token_issuer : given.a_temp_config_
     [Fact] void should_warn_about_the_mismatch_only_once() => _debug.ToString().Split("belongs to production:35000").Length.ShouldEqual(2);
     [Fact] void should_not_send_the_token_to_the_override() => _override.ShouldNotContain("private-token");
     [Fact] void should_not_send_the_token_to_the_environment_server() => _environment.ShouldNotContain("private-token");
-    [Fact] void should_use_the_development_client_for_the_override() => _override.ShouldContain(ChronicleConnectionString.DevelopmentClient);
+    [Fact] void should_connect_without_authentication_for_the_override() => new ChronicleConnectionString(_override).AuthenticationMode.ShouldEqual(AuthenticationMode.None);
     [Fact] void should_explain_the_mismatch_without_debug() => _debug.ToString().ShouldContain("Note: the stored login for admin belongs to production:35000; this command connects to other:35001 without it. Run 'cratis chronicle login admin' to log in to this server.");
     [Fact] void should_not_disclose_the_token() => _debug.ToString().ShouldNotContain("private-token");
 }
