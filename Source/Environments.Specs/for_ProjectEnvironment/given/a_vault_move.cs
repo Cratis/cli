@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Environments.Secrets;
+
 namespace Cratis.Environments.for_ProjectEnvironment.given;
 
 public class a_vault_move : a_temp_project
@@ -13,11 +15,17 @@ public class a_vault_move : a_temp_project
     protected string _originalLocation;
     string? _previousToken;
     string? _previousNamespace;
+    string _trustFile;
 
     void Establish()
     {
         _previousToken = Environment.GetEnvironmentVariable("VAULT_TOKEN");
         _previousNamespace = Environment.GetEnvironmentVariable("VAULT_NAMESPACE");
+        _trustFile = Path.Combine(_root, "fixture-vault-trust.json");
+        File.WriteAllText(_trustFile,
+            """[{"origin":"https://vault.example.com","authMount":"approle"},""" +
+            """{"origin":"https://old.example.com","authMount":"approle"},""" +
+            """{"origin":"https://new.example.com","authMount":"approle"}]""");
         Environment.SetEnvironmentVariable("VAULT_TOKEN", "fixture-token");
         Environment.SetEnvironmentVariable("VAULT_NAMESPACE", null);
         _vault = new VaultStorage();
@@ -25,7 +33,8 @@ public class a_vault_move : a_temp_project
 
     protected async Task Create(string provider)
     {
-        _environment = ProjectEnvironment.Create(_environments, "production", provider, PassphraseSources.Fixed("p"), vaultHandler: _vault);
+        HashiCorpVaultSecretsProvider CreateProvider(SecretsProviderSpec spec, string name) => new(spec, name, _vault, Environment.GetEnvironmentVariable, _trustFile);
+        _environment = ProjectEnvironment.CreateWithVaultProvider(_environments, "production", provider, PassphraseSources.Fixed("p"), CreateProvider, null, null);
         await _environment.SetAsync(Key, Value, secret: true);
         _originalLocation = _vault.Values.Keys.Single();
     }

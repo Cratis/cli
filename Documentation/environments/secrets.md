@@ -73,7 +73,20 @@ The provider builds secret names from `cratis-<environment>-<key>`, replaces cha
 
 Use `hashivault://<address>/<mount>[/<path>]`, for example `hashivault://vault.example.com:8200/secret/cratis`, for HashiCorp Vault. The mount must use KV v2, Vault's versioned key-value secrets engine. The provider stores each secret at `<path>/<environment>/<key>` within that mount; the path defaults to `cratis`. The environment file holds that path as `ref:`.
 
-Connections use HTTPS by default. `hashivault+http://` selects unencrypted HTTP for a development server.
+Before Cratis reads credentials, the Vault origin (scheme, host and port) must match a destination you trust outside the project. For a single Vault server, set `VAULT_ADDR`, for example `https://vault.example.com:8200`. Use an origin, not a URL with a path. The project's secrets provider setting does not grant trust.
+
+For multiple servers, add them to a user-controlled `~/.cratis/vault-trust.json` file:
+
+```json
+[
+  { "origin": "https://vault.example.com:8200", "authMount": "approle" },
+  { "origin": "https://another-vault.example.com:8200", "authMount": "team/approle" }
+]
+```
+
+Keep this file under your user profile, outside any checkout, and do not link it to a project file. Use one entry per origin. A file entry takes precedence over `VAULT_ADDR` for the same origin and supplies its auth mount; this is separate from the KV mount in the provider URL. Every trusted origin may receive the Vault credentials available to the CLI. Only add an origin if you trust it with every credential you make available. Cratis does not follow Vault redirects: configure the origin that serves the requests directly.
+
+Connections use HTTPS by default. For local development only, `hashivault+http://` also requires `CRATIS_VAULT_ALLOW_HTTP=1` and an explicitly trusted HTTP origin using a loopback IP address such as `127.0.0.1` or `[::1]`. Do not enable this for production credentials.
 
 Configure authentication through environment variables. The provider checks token, AppRole and Kubernetes authentication in that order:
 
@@ -81,9 +94,9 @@ Configure authentication through environment variables. The provider checks toke
 |---|---|
 | Token | `VAULT_TOKEN` |
 | AppRole | `VAULT_ROLE_ID`, `VAULT_SECRET_ID` |
-| Kubernetes | `VAULT_K8S_ROLE`, and the service account token from `VAULT_K8S_TOKEN_FILE` (default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
+| Kubernetes | `VAULT_K8S_ROLE`, and the service account token from `VAULT_K8S_TOKEN_FILE` (use an absolute path; default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
 
-`VAULT_AUTH_MOUNT` overrides the auth method mount and `VAULT_NAMESPACE` sets the Vault namespace.
+For a destination trusted via `VAULT_ADDR`, `VAULT_AUTH_MOUNT` overrides the auth method mount (defaults: `approle` and `kubernetes`). `VAULT_NAMESPACE` sets the Vault namespace.
 
 ## Changing the provider
 
@@ -91,7 +104,7 @@ Configure authentication through environment variables. The provider checks toke
 cratis env change-secrets-provider azurekeyvault://my-vault -e production
 ```
 
-Make sure you can read from the current provider and write to the target provider before running this command. The CLI reads each secret through the current provider and stores it through the new one. Moving to a vault replaces `secure:` values with `ref:` entries; moving back to `passphrase` requires a new passphrase. Secret values are not written to the environment file in plain text during the move.
+Make sure you can read from the current provider and write to the target provider before running this command. When moving between two HashiCorp Vault servers, trust both origins before starting. The CLI reads each secret through the current provider and stores it through the new one. Moving to a vault replaces `secure:` values with `ref:` entries; moving back to `passphrase` requires a new passphrase. Secret values are not written to the environment file in plain text during the move.
 
 After saving the new file, the CLI requests deletion of old vault entries only when it can distinguish them from the new entries:
 

@@ -14,7 +14,7 @@ public class when_working_against_a_vault_dev_server(VaultContainerFixture vault
 {
     const string SecretValue = "integration-secret-value";
 
-    string? _previousToken;
+    readonly Dictionary<string, string?> _previous = [];
     string _file = string.Empty;
     string? _resolved;
     string? _afterRemoval;
@@ -28,8 +28,9 @@ public class when_working_against_a_vault_dev_server(VaultContainerFixture vault
             return;
         }
 
-        _previousToken = Environment.GetEnvironmentVariable("VAULT_TOKEN");
-        Environment.SetEnvironmentVariable("VAULT_TOKEN", VaultContainerFixture.RootToken);
+        SetVariable("VAULT_TOKEN", VaultContainerFixture.RootToken);
+        SetVariable("VAULT_ADDR", $"http://{vault.Address}");
+        SetVariable("CRATIS_VAULT_ALLOW_HTTP", "1");
         _tempRoot = Path.Combine(Path.GetTempPath(), "cratis-vault-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempRoot);
         var environments = ProjectEnvironments.ForProject(_tempRoot);
@@ -46,9 +47,19 @@ public class when_working_against_a_vault_dev_server(VaultContainerFixture vault
         _afterRemoval = movedFile.Contains(SecretValue, StringComparison.Ordinal) ? movedFile : null;
     }
 
+    void SetVariable(string name, string value)
+    {
+        _previous.Add(name, Environment.GetEnvironmentVariable(name));
+        Environment.SetEnvironmentVariable(name, value);
+    }
+
     void Destroy()
     {
-        Environment.SetEnvironmentVariable("VAULT_TOKEN", _previousToken);
+        foreach (var (name, value) in _previous)
+        {
+            Environment.SetEnvironmentVariable(name, value);
+        }
+
         if (Directory.Exists(_tempRoot))
         {
             Directory.Delete(_tempRoot, recursive: true);
