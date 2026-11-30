@@ -7,17 +7,22 @@ namespace Cratis.Cli.for_RunInputContainment;
 public class when_a_legal_document_is_outside_the_model : given.an_onboarding_model
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    async Task should_refuse_to_start(bool linked)
+    [InlineData("sibling")]
+    [InlineData("directory link")]
+    [InlineData("hard link")]
+    async Task should_refuse_to_start(string location)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        if (linked && OperatingSystem.IsWindows()) Assert.Skip("Requires a symbolic link.");
         var document = $"../{Path.GetFileName(_outside)}/terms.md";
-        if (linked)
+        if (location == "directory link")
         {
-            Directory.CreateSymbolicLink(Path.Combine(_folder, "legal"), _outside);
+            await CreateLink(Path.Combine(_folder, "legal"), _outside, directory: true, cancellationToken);
             document = "legal/terms.md";
+        }
+        else if (location == "hard link")
+        {
+            document = "linked-terms.md";
+            await CreateLink(Path.Combine(_folder, document), _sentinel, directory: false, cancellationToken);
         }
 
         await UseLegalDocument(document, cancellationToken);

@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
+
 namespace Cratis.Cli.for_RunInputContainment.given;
 
 public class an_onboarding_model : for_RunCommand.given.an_authenticated_model
@@ -25,6 +27,26 @@ public class an_onboarding_model : for_RunCommand.given.an_authenticated_model
 
     protected Task UseLegalDocument(string document, CancellationToken cancellationToken = default) =>
         File.WriteAllTextAsync(Path.Combine(_folder, "invoicing.play"), Onboarding(document), cancellationToken);
+
+    protected static async Task CreateLink(string path, string target, bool directory, CancellationToken cancellationToken)
+    {
+        if (directory && !OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(path, target);
+            return;
+        }
+
+        var windows = OperatingSystem.IsWindows();
+        var start = new ProcessStartInfo(windows ? Path.Combine(Environment.SystemDirectory, "cmd.exe") : "/bin/ln") { UseShellExecute = false };
+        foreach (var argument in windows ? new[] { "/D", "/C", "mklink", directory ? "/J" : "/H", path, target } : [target, path])
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start)!;
+        await process.WaitForExitAsync(cancellationToken);
+        process.ExitCode.ShouldEqual(0);
+    }
 
     protected void RecordDocker(string script)
     {

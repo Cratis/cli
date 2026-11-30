@@ -31,7 +31,7 @@ internal sealed partial record LegalDocument(string ModelRoot, string Source, st
             if (root.IsInvalid) throw Rejected();
             handle = WorkspaceFile.Open(path, cancellationToken);
             if (OperatingSystem.IsWindows() && File.GetAttributes(handle).HasFlag(FileAttributes.ReparsePoint)) throw Rejected();
-            if (!IsBelow(OpenedPath(root), OpenedPath(handle))) throw Rejected();
+            if (!IsBelow(OpenedPath(root), OpenedPath(handle)) || !WorkspaceFile.HasSingleLink(handle, cancellationToken)) throw Rejected();
             return new FileStream(handle, FileAccess.Read, bufferSize: 4096, isAsync: OperatingSystem.IsWindows());
         }
         catch (Exception exception)
@@ -51,9 +51,10 @@ internal sealed partial record LegalDocument(string ModelRoot, string Source, st
         try
         {
             var path = Path.GetFullPath(Source, root);
+            if (OperatingSystem.IsWindows()) WorkspaceFile.ValidateWindowsPath(path);
             return IsBelow(root, path) ? path : throw Rejected();
         }
-        catch (ArgumentException exception) { throw Rejected(exception); }
+        catch (Exception exception) when (exception is ArgumentException or IOException) { throw Rejected(exception); }
     }
 
     static bool IsBelow(string root, string path)

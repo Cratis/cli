@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using Cratis.Cli.Commands.Render;
 
@@ -9,7 +11,7 @@ namespace Cratis.Cli.Commands.Run;
 /// <summary>
 /// Writes the files of a run to a directory only the current user can open, and removes the directory when the run ends.
 /// </summary>
-public static class RunStackFiles
+public static partial class RunStackFiles
 {
     const UnixFileMode DirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     const UnixFileMode OwnerOnlyFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -90,12 +92,19 @@ public static class RunStackFiles
     /// </summary>
     /// <param name="projectRoot">The project root.</param>
     /// <returns>The folder.</returns>
+    /// <exception cref="InvalidOperationException">The mail path is not a directory under the project without links.</exception>
     public static string CreateMailFolder(string projectRoot)
     {
-        var folder = Path.Combine(projectRoot, ".cratis", "local", "mail");
-        Directory.CreateDirectory(folder);
+        projectRoot = Path.GetFullPath(projectRoot);
+        var cratis = Destination(projectRoot, ".cratis");
+        var local = Destination(projectRoot, ".cratis/local");
+        var mail = Destination(projectRoot, ".cratis/local/mail");
+        if (Attributes(projectRoot) is not { } root || !IsPlainDirectory(root)) throw MailPathRejected();
+        EnsureMailDirectories([cratis, local, mail], create: true);
+        EnsureMailDirectories([cratis, local, mail], create: false);
+        if (Attributes(Path.Combine(projectRoot, ".gitignore")) is { } ignore && ignore.HasFlag(FileAttributes.ReparsePoint)) throw MailPathRejected();
         Cratis.Environments.ProjectEnvironments.ForProject(projectRoot).EnsureLocalIgnored();
-        return folder;
+        return mail;
     }
 
     /// <summary>
@@ -161,6 +170,35 @@ public static class RunStackFiles
         }
     }
 
+    static void EnsureMailDirectories(string[] directories, bool create)
+    {
+        foreach (var path in directories)
+        {
+            if (Attributes(path) is { } attributes)
+            {
+                if (!IsPlainDirectory(attributes)) throw MailPathRejected();
+            }
+            else if (create)
+            {
+                CreateMailDirectoryExclusively(path);
+            }
+            else
+            {
+                throw MailPathRejected();
+            }
+        }
+    }
+
+    static void CreateMailDirectoryExclusively(string path)
+    {
+        var created = OperatingSystem.IsWindows()
+            ? CreateWindowsDirectory(path, 0) != 0
+            : MakeUnixDirectory(path, 0x1ff) == 0; // 0777, subject to the user's umask, as with Directory.CreateDirectory.
+        if (!created) throw new IOException("Could not create an onboarding mail directory.", new Win32Exception(Marshal.GetLastPInvokeError()));
+    }
+
+    static InvalidOperationException MailPathRejected() => new("The onboarding mail folder and its parent folders must be directories without links.");
+
     static bool IsPlainDirectory(FileAttributes attributes) =>
         (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
 
@@ -199,4 +237,12 @@ public static class RunStackFiles
             File.SetUnixFileMode(path, mode);
         }
     }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    [LibraryImport("libc", EntryPoint = "mkdir", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int MakeUnixDirectory(string path, uint mode);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateDirectoryW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    private static partial int CreateWindowsDirectory(string path, nint securityAttributes);
 }
