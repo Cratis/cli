@@ -47,11 +47,18 @@ public static class OutputRoot
             ? fullPath
             : throw new InvalidTemplateManifest($"path '{path}' resolves outside the output directory '{outputRoot}'.");
 
-    static bool IsWithin(string root, string path)
+    internal static bool IsStrictPhysicalDescendant(string outputRoot, string fullPath, string name)
+    {
+        var root = RealPath(Path.GetFullPath(outputRoot));
+        var path = RealPath(Path.GetFullPath(fullPath));
+        return IsWithin(root, path, allowRoot: false) && string.Equals(Path.GetFileName(path), name, StringComparison.Ordinal);
+    }
+
+    static bool IsWithin(string root, string path, bool allowRoot = true)
     {
         var trimmedRoot = Path.TrimEndingDirectorySeparator(root);
         var trimmedPath = Path.TrimEndingDirectorySeparator(path);
-        if (trimmedPath.Equals(trimmedRoot, StringComparison.Ordinal)) return true;
+        if (trimmedPath.Equals(trimmedRoot, StringComparison.Ordinal)) return allowRoot;
         var childPrefix = Path.EndsInDirectorySeparator(trimmedRoot) ? trimmedRoot : trimmedRoot + Path.DirectorySeparatorChar;
         return trimmedPath.StartsWith(childPrefix, StringComparison.Ordinal);
     }

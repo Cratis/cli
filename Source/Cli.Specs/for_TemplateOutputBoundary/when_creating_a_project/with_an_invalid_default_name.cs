@@ -8,15 +8,24 @@ namespace Cratis.Cli.for_TemplateOutputBoundary.when_creating_a_project;
 [Collection(CliSpecsCollection.Name)]
 public class with_an_invalid_default_name : given.a_template_invocation
 {
+    public static TheoryData<string, string> InvalidNames()
+    {
+        var cases = new TheoryData<string, string>();
+        foreach (var name in new[]
+        {
+            "", ".", "..", "...", "   ", ".. ", "name.", "name ", "Sample/Project", @"Sample\Project",
+            "<volume>", "<absolute>", "CON", "prn", "Aux", "NUL.txt", "LPT1", "COM1", "COM¹.txt", "CONIN$", "CONOUT$.txt", "CON .txt"
+        })
+        {
+            cases.Add(name, "--force");
+            cases.Add(name, "--dry-run");
+        }
+        return cases;
+    }
+
     [Theory]
-    [InlineData("")]
-    [InlineData(".")]
-    [InlineData("..")]
-    [InlineData("Sample/Project")]
-    [InlineData(@"Sample\Project")]
-    [InlineData("<volume>")]
-    [InlineData("<absolute>")]
-    async Task should_refuse_without_creating_any_output(string defaultName)
+    [MemberData(nameof(InvalidNames))]
+    async Task should_refuse_without_creating_any_output(string defaultName, string option)
     {
         if (defaultName.Equals("<absolute>", StringComparison.Ordinal))
         {
@@ -29,7 +38,7 @@ public class with_an_invalid_default_name : given.a_template_invocation
         SetManifest(defaultName);
         var originalEntries = Directory.GetFileSystemEntries(_sandbox).Order(StringComparer.Ordinal).ToArray();
 
-        var exitCode = await New("--force");
+        var exitCode = await New(option);
 
         exitCode.ShouldEqual(NewCommand.CouldNotRun);
         Directory.EnumerateFileSystemEntries(_invocation).ShouldBeEmpty();

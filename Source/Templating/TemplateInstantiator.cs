@@ -55,6 +55,9 @@ public record InstantiationResult(
 public class TemplateInstantiator
 {
     static readonly char[] _invalidDirectoryNameCharacters = [.. Path.GetInvalidFileNameChars(), '/', '\\', ':'];
+    static readonly HashSet<string> _deviceNames =
+        [with(StringComparer.OrdinalIgnoreCase), "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"];
+    static readonly HashSet<string> _numberedDevicePrefixes = [with(StringComparer.OrdinalIgnoreCase), "COM", "LPT"];
 
     readonly ValueFormRegistry _forms;
     readonly TemplateRenderer _renderer;
@@ -79,18 +82,24 @@ public class TemplateInstantiator
     /// <exception cref="InvalidTemplateManifest">Thrown when the manifest violates the template.json contract.</exception>
     public InstantiationResult Instantiate(TemplateConfig manifest, string templateRoot, InstantiationInputs inputs)
     {
-        var name = ResolveName(manifest, inputs);
-        var outputRoot = ResolveOutputRoot(manifest, inputs, name);
-        outputRoot = Path.GetFullPath(outputRoot);
+        var (name, fromManifest) = ResolveName(manifest, inputs);
+        var invocationRoot = Environment.CurrentDirectory;
+        var inferred = fromManifest && manifest.PreferNameDirectory && inputs.OutputPath is null;
+        var outputRoot = Path.GetFullPath(inferred
+            ? ResolveInferredOutputRoot(invocationRoot, name)
+            : ResolveOutputRoot(manifest, inputs, invocationRoot, name));
 
         if (!inputs.DryRun)
         {
-            if (!inputs.Force && Directory.Exists(outputRoot) && Directory.EnumerateFileSystemEntries(outputRoot).Any())
+            var directory = CreateOutputDirectory(outputRoot, inputs.Force);
+            if (inferred)
             {
-                throw new InvalidTemplateManifest(
-                    $"output directory '{outputRoot}' is not empty. Use --force to allow writing into it.");
+                ValidateInferredOutputRoot(invocationRoot, outputRoot, name);
+                if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint) || directory.LinkTarget is not null)
+                {
+                    throw new InvalidTemplateManifest($"The inferred output directory '{outputRoot}' must not be a link or reparse point.");
+                }
             }
-            Directory.CreateDirectory(outputRoot);
         }
 
         var parameters = ApplyBaseline(manifest, inputs);
@@ -105,42 +114,63 @@ public class TemplateInstantiator
         return new InstantiationResult(name, outputRoot, rendered, primaryOutputs, symbols.Values, symbols.DisabledSymbols);
     }
 
-    static string ResolveName(TemplateConfig manifest, InstantiationInputs inputs)
+    static (string Name, bool FromManifest) ResolveName(TemplateConfig manifest, InstantiationInputs inputs)
     {
         if (manifest.PreferDefaultName && manifest.DefaultName is not null && inputs.Name is not null && inputs.Name != manifest.DefaultName)
         {
             throw new InvalidTemplateManifest(
                 $"template '{manifest.ShortName}' prefers its default name '{manifest.DefaultName}' — the name cannot be changed.");
         }
-        return inputs.Name
-            ?? manifest.DefaultName
-            ?? (inputs.OutputPath is not null ? Path.GetFileName(Path.GetFullPath(inputs.OutputPath)) : new DirectoryInfo(Environment.CurrentDirectory).Name);
+        if (inputs.Name is not null) return (inputs.Name, false);
+        if (manifest.DefaultName is not null) return (manifest.DefaultName, true);
+        return (inputs.OutputPath is not null ? Path.GetFileName(Path.GetFullPath(inputs.OutputPath)) : new DirectoryInfo(Environment.CurrentDirectory).Name, false);
     }
 
-    static string ResolveOutputRoot(TemplateConfig manifest, InstantiationInputs inputs, string name)
+    static string ResolveOutputRoot(TemplateConfig manifest, InstantiationInputs inputs, string invocationRoot, string name) =>
+        inputs.OutputPath ?? (manifest.PreferNameDirectory ? OutputRoot.Resolve(invocationRoot, name) : invocationRoot);
+
+    static string ResolveInferredOutputRoot(string invocationRoot, string name)
     {
-        if (inputs.OutputPath is not null)
-        {
-            return inputs.OutputPath;
-        }
-
-        var invocationRoot = Environment.CurrentDirectory;
-        if (!manifest.PreferNameDirectory)
-        {
-            return invocationRoot;
-        }
-
         if (!IsSinglePathComponent(name))
         {
             throw new InvalidTemplateManifest("The inferred output directory name must be a single path component.");
         }
 
-        return OutputRoot.Resolve(invocationRoot, name);
+        var outputRoot = OutputRoot.Resolve(invocationRoot, name);
+        ValidateInferredOutputRoot(invocationRoot, outputRoot, name);
+        return outputRoot;
+    }
+
+    static void ValidateInferredOutputRoot(string invocationRoot, string outputRoot, string name)
+    {
+        if (!OutputRoot.IsStrictPhysicalDescendant(invocationRoot, outputRoot, name))
+        {
+            throw new InvalidTemplateManifest($"The inferred output directory '{outputRoot}' must resolve to a descendant with the name '{name}'.");
+        }
+    }
+
+    static DirectoryInfo CreateOutputDirectory(string outputRoot, bool force)
+    {
+        if (!force && Directory.Exists(outputRoot) && Directory.EnumerateFileSystemEntries(outputRoot).Any())
+        {
+            throw new InvalidTemplateManifest(
+                $"output directory '{outputRoot}' is not empty. Use --force to allow writing into it.");
+        }
+        return Directory.CreateDirectory(outputRoot);
     }
 
     static bool IsSinglePathComponent(string name) =>
         name.Length > 0 && name.IndexOfAny(_invalidDirectoryNameCharacters) < 0
-        && !name.Equals(".", StringComparison.Ordinal) && !name.Equals("..", StringComparison.Ordinal);
+        && name[^1] is not ('.' or ' ') && !IsDeviceName(name);
+
+    static bool IsDeviceName(string component)
+    {
+        var name = component.Split('.', 2)[0].TrimEnd(' ');
+        return _deviceNames.Contains(name) || IsNumberedDeviceName(name);
+    }
+
+    static bool IsNumberedDeviceName(string name) =>
+        name.Length == 4 && _numberedDevicePrefixes.Contains(name[..3]) && "0123456789¹²³".Contains(name[3]);
 
     static Dictionary<string, string> ApplyBaseline(TemplateConfig manifest, InstantiationInputs inputs)
     {
