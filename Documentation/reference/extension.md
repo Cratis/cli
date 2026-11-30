@@ -62,9 +62,19 @@ cratis config set extensions.registry.registry.internal.password --secret   # pr
 The key is `extensions.registry.<host>.<field>`, where `<host>` is the registry host with its port when it is not the
 default, and the field is `token`, or `username` with `password`. A registry is asked anonymously first; the credential is
 read, and a passphrase asked for, only when the registry challenges. An npm registry other than `registry.npmjs.org` is set
-with `extensions.npm.registry`. Credentials are sent only to the configured HTTPS authority (scheme, host and port).
-OCI token and upload endpoints must stay on that authority. OCI blob and npm tarball HTTPS redirects are followed without credentials.
-A different HTTPS npm tarball host is also fetched anonymously.
+with `extensions.npm.registry`.
+
+Registry credentials stay on the registry's HTTPS authority (scheme, host and port) by default. When an OCI registry
+names a different HTTPS Bearer token service, the CLI requests a token anonymously and uses it only at the registry.
+If the service requires credentials and you trust it, approve its exact HTTPS origin (no path or query) for that registry:
+
+```bash
+cratis config set extensions.registry.registry.internal.bearer-realm-authority https://auth.registry.internal
+```
+
+This lets the token service receive the registry's credential. For a local HTTP registry, token requests are allowed
+only on that same local authority and without Basic credentials. Uploads stay on the registry authority. OCI blob and
+npm tarball HTTPS redirects are followed without credentials, and a different HTTPS npm tarball host is fetched anonymously.
 Use registry references and source URLs without embedded credentials or URL options; configure credentials separately.
 
 See [Secrets](../environments/secrets.md) for secrets providers and how CI supplies the passphrase.

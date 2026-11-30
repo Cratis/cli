@@ -17,4 +17,6 @@ public class when_a_cached_publishers_key_is_no_longer_trusted : given.an_admiss
     Task Because() => Admit(Project.Model, true);
 
     [Fact] void should_refuse_to_start() => Admitted.ExitCode.ShouldEqual(ExitCodes.ValidationError);
+    [Fact] void should_report_a_signature_failure() => Output.ShouldContain($"({nameof(ExtensionFailureKind.SignatureInvalid)})");
+    [Fact] void should_not_deliver_any_publisher_keys() => Admitted.Keys.ShouldBeEmpty();
 }
