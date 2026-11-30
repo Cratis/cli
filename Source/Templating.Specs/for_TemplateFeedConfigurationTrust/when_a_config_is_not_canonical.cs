@@ -44,7 +44,6 @@ public class when_a_config_is_not_canonical : Specification
     [InlineData("<packageSources>" + Add + "<clear/>" + Add + "</packageSources>")]
     [InlineData("<disabledPackageSources><add key='other'/><add key='OTHER'/></disabledPackageSources>")]
     [InlineData("<disabledPackageSources><add key='other' value='true' protocolVersion='3'/></disabledPackageSources>")]
-    [InlineData("<wrapper><packageSourceCredentials>" + Credential + "</packageSourceCredentials></wrapper>")]
     [InlineData("<packageSourceCredentials><private><add key='Username' value='sample-user' protocolVersion='3'/></private></packageSourceCredentials>")]
     [InlineData("<packageSourceCredentials>" + Credential + "<_x0070_rivate><add key='Username' value='alias'/></_x0070_rivate></packageSourceCredentials>")]
     [InlineData("<packageSourceCredentials><private><add key='Username' value='one'/><add key='Username' value='two'/></private></packageSourceCredentials>")]
@@ -60,6 +59,22 @@ public class when_a_config_is_not_canonical : Specification
     void should_leave_an_otherwise_authenticated_feed_anonymous_when_the_document_is_not_canonical(string document)
     {
         AssertAnonymousUserFeed(document);
+    }
+
+    [Theory]
+    [InlineData("config")]
+    [InlineData("packageSourceMapping")]
+    void should_ignore_nested_sections_when_discovering_authenticated_feeds(string wrapper)
+    {
+        File.WriteAllText(_machineConfig,
+            $"<configuration><{wrapper}><packageSources><add key='other' value='{RepositoryUrl}'/></packageSources>" +
+            "<disabledPackageSources><add key='private' value='true'/></disabledPackageSources>" +
+            $"<packageSourceCredentials>{Credential}</packageSourceCredentials></{wrapper}></configuration>");
+
+        var feed = NuGetConfig.DiscoverFeeds(_checkout, _userConfig, _machineConfig).Single();
+
+        feed.Url.ShouldEqual(TrustedUrl);
+        feed.Password.ShouldEqual("sample-token");
     }
 
     [Fact]

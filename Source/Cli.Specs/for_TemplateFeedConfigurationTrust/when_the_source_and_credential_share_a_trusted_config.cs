@@ -75,6 +75,32 @@ public class when_the_source_and_credential_share_a_trusted_config : a_feed
         RequestCount.ShouldEqual(2);
     }
 
+    [Theory]
+    [InlineData("packageSources")]
+    [InlineData("disabledPackageSources")]
+    [InlineData("packageSourceCredentials")]
+    [InlineData("packageSourceMapping")]
+    [InlineData("config")]
+    async Task should_authenticate_only_the_configured_feed_when_its_name_matches_a_section(string name)
+    {
+        var path = Path.Combine(Path.GetDirectoryName(_config)!, $"{name}.config");
+        var config = XElement.Load(_config);
+        config.Element("packageSources")!.Elements().Single().SetAttributeValue("key", name);
+        config.Element("packageSourceCredentials")!.Elements().Single().Name = name;
+        config.Save(path);
+
+        var feed = NuGetConfig.DiscoverFeeds(_checkout, path).Single();
+        feed.Name.ShouldEqual(name);
+        feed.Url.ShouldEqual(FeedAt(FeedOrigin).Url);
+
+        var version = await LatestVersionFrom(feed);
+
+        version.ShouldEqual(Version);
+        RequestsAt(FeedOrigin, "/index.json").ShouldContainOnly(Authentication.Feed);
+        RequestsAt(FeedOrigin, VersionPath).ShouldContainOnly(Authentication.Feed);
+        RequestCount.ShouldEqual(2);
+    }
+
     static XElement Entry(string key, string value) => new("add", new XAttribute("key", key), new XAttribute("value", value));
 
     void Destroy()

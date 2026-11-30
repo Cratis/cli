@@ -17,10 +17,12 @@ sealed class NuGetConfigFile(XmlDocument document)
     static readonly string[] _modeledSections = [Sources, Disabled, Credentials];
     static readonly string[] _credentialKeys = ["Username", "Password", "ClearTextPassword", "ValidAuthenticationTypes"];
 
-    internal bool HasCredentialSection => CredentialSections.Any();
+    internal bool HasCredentialSection => ConfigurationSections.Any(element => string.Equals(element.LocalName, Credentials, StringComparison.OrdinalIgnoreCase));
 
-    IEnumerable<XmlElement> CredentialSections => document.GetElementsByTagName("*").OfType<XmlElement>()
-        .Where(element => string.Equals(element.LocalName, Credentials, StringComparison.OrdinalIgnoreCase));
+    IEnumerable<XmlElement> ConfigurationSections => document.DocumentElement is { } root &&
+        string.Equals(root.Name, "configuration", StringComparison.Ordinal) && root.NamespaceURI.Length == 0
+            ? root.ChildNodes.OfType<XmlElement>()
+            : [];
 
     internal static NuGetConfigFile? Read(string path)
     {
@@ -48,15 +50,9 @@ sealed class NuGetConfigFile(XmlDocument document)
         {
             var root = document.DocumentElement ?? throw Noncanonical();
             var sections = GetCanonicalSections(root);
-            ValidateFeedSection(root, sections.GetValueOrDefault(Sources), Sources, ReadSource);
-            ValidateFeedSection(root, sections.GetValueOrDefault(Disabled), Disabled, ReadDisabledEntry);
-            var credentialSection = sections.GetValueOrDefault(Credentials);
-            if (CredentialSections.Any(section => section != credentialSection && section.ParentNode != credentialSection))
-            {
-                throw Noncanonical();
-            }
-
-            return ReadSection(credentialSection, Credentials, ReadCredential);
+            _ = ReadSection(sections.GetValueOrDefault(Sources), Sources, ReadSource);
+            _ = ReadSection(sections.GetValueOrDefault(Disabled), Disabled, ReadDisabledEntry);
+            return ReadSection(sections.GetValueOrDefault(Credentials), Credentials, ReadCredential);
         }
         catch (XmlException)
         {
@@ -250,7 +246,8 @@ sealed class NuGetConfigFile(XmlDocument document)
     {
         List<KeyValuePair<string, string>> entries = [];
         var clearsInherited = false;
-        foreach (var child in FeedSections(name).SelectMany(section => section.ChildNodes.OfType<XmlElement>()).Where(child => child.NamespaceURI.Length == 0))
+        var sections = ConfigurationSections.Where(section => section.Name == name && section.NamespaceURI.Length == 0);
+        foreach (var child in sections.SelectMany(section => section.ChildNodes.OfType<XmlElement>()).Where(child => child.NamespaceURI.Length == 0))
         {
             if (child.Name == "clear")
             {
@@ -263,19 +260,6 @@ sealed class NuGetConfigFile(XmlDocument document)
             }
         }
         return new(clearsInherited, entries);
-    }
-
-    IEnumerable<XmlElement> FeedSections(string name) => document.GetElementsByTagName(name, string.Empty).OfType<XmlElement>();
-
-    void ValidateFeedSection(XmlElement root, XmlElement? section, string name, Func<string, XmlElement, KeyValuePair<string, string>> readEntry)
-    {
-        // Lenient discovery can also see nested sections. They must not change the sources used with credentials.
-        if (FeedSections(name).Any(element => element.ParentNode != root))
-        {
-            throw Noncanonical();
-        }
-
-        _ = ReadSection(section, name, readEntry);
     }
 
     internal sealed record Section<T>(bool ClearsInherited, IReadOnlyList<KeyValuePair<string, T>> Entries);
