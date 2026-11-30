@@ -10,37 +10,82 @@ namespace Cratis.Templating.Packages;
 /// </summary>
 static class NuGetConfigPaths
 {
-    static readonly string[] _configNames = ["nuget.config", "NuGet.config", "NuGet.Config"];
     static readonly string[] _repositoryMarkers = [".git", ".hg", ".jj", ".svn"];
 
-    internal static IEnumerable<Candidate> Discover(string workingDirectory, string userConfig, string? machineConfig)
+    internal static Discovery Discover(string workingDirectory, string userConfig, string? machineConfig, string? shellWorkingDirectory)
     {
-        var logical = Path.GetFullPath(workingDirectory);
-        var physical = ResolvePhysicalPath(logical);
-        var invocationPaths = new[] { logical, physical }.OfType<string>().Distinct().ToArray();
-        foreach (var directory in invocationPaths.SelectMany(Ancestors).Distinct())
+        var logical = GetLogicalPath(workingDirectory);
+        var physical = logical is null ? null : ResolvePhysicalPath(logical);
+        var shellPath = GetShellPath(shellWorkingDirectory, physical);
+        var invocationPaths = new[] { shellPath, logical, physical }.OfType<string>().Distinct().ToArray();
+        var scans = invocationPaths.SelectMany(Ancestors).Distinct().Select(ScanDirectory).ToArray();
+        var roots = invocationPaths.Concat(scans.Where(scan => scan.HasRepositoryMarker).Select(scan => scan.Directory)).Distinct().ToArray();
+        var repositoryFiles = scans.Select(scan => scan.Config).OfType<string>().Select(path => new Candidate(path, Trusted: false, ReadCredentials: false));
+        var userAndMachineFiles = new[] { userConfig, machineConfig }.OfType<string>()
+            .Where(path => Path.IsPathFullyQualified(path) && File.Exists(path))
+            .Select(path => Classify(path, roots));
+
+        return new([.. repositoryFiles, .. userAndMachineFiles], physical is not null && scans.All(scan => scan.AllowsCredentials));
+    }
+
+    static string? GetShellPath(string? shellWorkingDirectory, string? physical)
+    {
+        // On Unix the process working directory may already have been resolved. Use the shell's
+        // logical spelling only when it resolves to the same directory.
+        if (physical is null || shellWorkingDirectory is null || !Path.IsPathFullyQualified(shellWorkingDirectory))
         {
-            var path = _configNames
-                .Select(name => Path.Combine(directory, name))
-                .FirstOrDefault(File.Exists);
-            if (path is not null)
-            {
-                yield return new(path, Trusted: false);
-            }
+            return null;
         }
 
-        var roots = invocationPaths.Concat(invocationPaths.SelectMany(Ancestors).Where(HasRepositoryMarker)).Distinct().ToArray();
-        foreach (var path in new[] { userConfig, machineConfig }.OfType<string>().Where(path => Path.IsPathFullyQualified(path) && File.Exists(path)))
+        var logical = GetLogicalPath(shellWorkingDirectory);
+        return logical is not null && string.Equals(physical, ResolvePhysicalPath(logical), StringComparison.Ordinal) ? logical : null;
+    }
+
+    static string? GetLogicalPath(string workingDirectory)
+    {
+        try
         {
-            yield return Classify(path, physical is not null, roots);
+            return Path.GetFullPath(workingDirectory);
+        }
+        catch (Exception error) when (IsPathFailure(error))
+        {
+            return null;
         }
     }
 
-    static Candidate Classify(string path, bool invocationResolved, string[] roots)
+    static DirectoryScan ScanDirectory(string directory)
+    {
+        try
+        {
+            var entries = Directory.EnumerateFileSystemEntries(directory).ToArray();
+            var matches = entries.Where(path => string.Equals(Path.GetFileName(path), "nuget.config", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+            // Preserve the existing source precedence. A match that cannot supply sources still blocks credentials.
+            var config = matches.OrderBy(ConfigNamePriority).ThenBy(path => path, StringComparer.Ordinal).FirstOrDefault(HasConfigFileTarget);
+            var hasRepositoryMarker = entries.Any(path => _repositoryMarkers.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase));
+            return new(directory, config, hasRepositoryMarker, AllowsCredentials: matches.Length == 0);
+        }
+        catch (Exception error) when (IsPathFailure(error))
+        {
+            return new(directory, null, HasRepositoryMarker: false, AllowsCredentials: false);
+        }
+    }
+
+    static bool HasConfigFileTarget(string path) => ResolvePhysicalPath(path) is { } target && File.Exists(target);
+
+    static int ConfigNamePriority(string path) => Path.GetFileName(path) switch
+    {
+        "nuget.config" => 0,
+        "NuGet.config" => 1,
+        "NuGet.Config" => 2,
+        _ => 3
+    };
+
+    static Candidate Classify(string path, string[] roots)
     {
         var boundary = new RepositoryBoundary(roots);
         var resolved = ResolvePhysicalPath(path, boundary.ContainsComponent);
-        return new(resolved ?? path, Trusted: invocationResolved && resolved is not null, boundary.Crossed);
+        return new(resolved ?? path, Trusted: resolved is not null, boundary.Crossed);
     }
 
     static IEnumerable<string> Ancestors(string path)
@@ -51,9 +96,7 @@ static class NuGetConfigPaths
         }
     }
 
-    static bool HasRepositoryMarker(string directory) => _repositoryMarkers
-        .Select(marker => Path.Combine(directory, marker))
-        .Any(marker => Directory.Exists(marker) || File.Exists(marker));
+    static bool IsPathFailure(Exception error) => error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 
     static bool Contains(string root, string path)
     {
@@ -73,7 +116,7 @@ static class NuGetConfigPaths
             var remainingLinks = 40;
             return isRepositoryPath?.Invoke(fullPath) == true ? null : Follow(fullPath, Path.GetPathRoot(fullPath)!, isRepositoryPath, ref remainingLinks);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (IsPathFailure(error))
         {
             // A path that cannot be resolved cannot authorize credential use.
             return null;
@@ -111,19 +154,21 @@ static class NuGetConfigPaths
             return null;
         }
 
-        var entry = new FileInfo(path);
-        if (entry.LinkTarget is { } target)
+        if (!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
         {
-            return --remainingLinks < 0 ? null : Follow(target, Path.GetDirectoryName(path)!, isRepositoryPath, ref remainingLinks);
+            return path;
         }
 
-        return IsUnresolvedReparsePoint(entry) ? null : path;
+        return new FileInfo(path).LinkTarget is { } target && --remainingLinks >= 0
+            ? Follow(target, Path.GetDirectoryName(path)!, isRepositoryPath, ref remainingLinks)
+            : null;
     }
 
-    static bool IsUnresolvedReparsePoint(FileInfo entry) =>
-        (entry.Exists || Directory.Exists(entry.FullName)) && entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+    internal readonly record struct Discovery(IReadOnlyList<Candidate> Files, bool CanAuthenticate);
 
-    internal readonly record struct Candidate(string Path, bool Trusted, bool InsideCheckout = false);
+    internal readonly record struct Candidate(string Path, bool Trusted, bool InsideCheckout = false, bool ReadCredentials = true);
+
+    readonly record struct DirectoryScan(string Directory, string? Config, bool HasRepositoryMarker, bool AllowsCredentials);
 
     sealed class RepositoryBoundary(string[] roots)
     {

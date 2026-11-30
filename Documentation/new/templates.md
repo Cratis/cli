@@ -193,14 +193,18 @@ Local folder feeds in your `NuGet.Config` are honored the same as nuget.org, whi
 inner-loop iteration on templates straightforward: pack locally, point a feed at the output,
 scaffold, repeat.
 
-Repository-level `NuGet.Config` can add or override feeds, but those feeds are used without
-credentials. For an authenticated feed in CI, define both the HTTPS source and its
-`packageSourceCredentials` entry with a `%TOKEN%` password in the same user config
-(`~/.nuget/NuGet/NuGet.Config`, outside the checkout). Set `TOKEN` from your CI secret store
-and do not override that feed in repository config. The user or machine config must not be
-inside the invocation directory or source tree, even through a symlink. The CLI looks for
-`.git`, `.hg`, `.jj`, or `.svn` in ancestor directories to identify the source tree and warns
-when it ignores user or machine config credentials for this reason.
+Repository-level `NuGet.Config` can add or override feeds. If the CLI finds one (of any
+casing) from the working directory up to the filesystem root, including along the
+symlink-resolved path, it uses **all** template feeds without credentials and warns. It
+also disables credentials if it cannot verify these directories.
+
+For an authenticated template feed in CI, remove the repository NuGet config and define
+both the HTTPS source and its `packageSourceCredentials` entry with a `%TOKEN%` password
+in the same user config (`~/.nuget/NuGet/NuGet.Config`, outside the checkout). Set `TOKEN`
+from your CI secret store. The user or machine config must not be inside the invocation
+directory or source tree, even through a symlink. The CLI looks for `.git`, `.hg`, `.jj`,
+or `.svn` in ancestor directories to identify the source tree and warns when it ignores
+user or machine config credentials for this reason.
 
 Authenticated feeds must use HTTPS. The CLI sends credentials only to the configured source's
 scheme, host, and port, and does not follow redirects on authenticated requests. Package resources on a different origin are requested without the

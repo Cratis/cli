@@ -16,7 +16,10 @@ sealed record NuGetConfigFile(
     NuGetConfigFile.Section<string> Disabled,
     NuGetConfigFile.Section<NuGetConfigFile.CredentialValues> Credentials)
 {
-    internal static NuGetConfigFile? Read(string path)
+    static readonly string[] _sourceAttributes = ["protocolVersion", "allowInsecureConnections", "disableTLSCertificateValidation"];
+    static readonly string[] _credentialKeys = ["Username", "Password", "ClearTextPassword", "ValidAuthenticationTypes"];
+
+    internal static NuGetConfigFile? Read(string path, bool readCredentials)
     {
         try
         {
@@ -24,7 +27,7 @@ sealed record NuGetConfigFile(
             using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             var document = new XmlDocument { XmlResolver = null };
             document.Load(reader);
-            return ReadConfiguration(document.DocumentElement ?? throw Noncanonical());
+            return ReadConfiguration(document.DocumentElement ?? throw Noncanonical(), readCredentials);
         }
         catch (Exception error) when (error is XmlException or IOException or UnauthorizedAccessException)
         {
@@ -34,7 +37,7 @@ sealed record NuGetConfigFile(
         }
     }
 
-    static NuGetConfigFile ReadConfiguration(XmlElement root)
+    static NuGetConfigFile ReadConfiguration(XmlElement root, bool readCredentials)
     {
         if (CanonicalName(root) != "configuration" || root.HasAttributes)
         {
@@ -45,6 +48,11 @@ sealed record NuGetConfigFile(
         Dictionary<string, XmlElement> sections = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var (name, element) in Children(root))
         {
+            if (!readCredentials && string.Equals(name, "packageSourceCredentials", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (!sections.TryAdd(name, element))
             {
                 throw Noncanonical();
@@ -106,7 +114,7 @@ sealed record NuGetConfigFile(
 
     static KeyValuePair<string, string> ReadSource(string tag, XmlElement element)
     {
-        var entry = ReadAdd(tag, element, needsValue: true);
+        var entry = ReadAdd(tag, element, needsValue: true, _sourceAttributes);
         return !string.IsNullOrWhiteSpace(entry.Value) ? entry : throw Noncanonical();
     }
 
@@ -136,7 +144,7 @@ sealed record NuGetConfigFile(
         foreach (var (tag, child) in Children(element))
         {
             var (key, value) = ReadAdd(tag, child, needsValue: true);
-            if (key is not ("Username" or "Password" or "ClearTextPassword") || !values.TryAdd(key, value))
+            if (!_credentialKeys.Contains(key, StringComparer.Ordinal) || !values.TryAdd(key, value))
             {
                 throw Noncanonical();
             }
@@ -151,18 +159,18 @@ sealed record NuGetConfigFile(
         return new(values.GetValueOrDefault("Username"), clearText, encoded);
     }
 
-    static KeyValuePair<string, string> ReadAdd(string tag, XmlElement element, bool needsValue)
+    static KeyValuePair<string, string> ReadAdd(string tag, XmlElement element, bool needsValue, string[]? extraAttributes = null)
     {
         if (tag != "add" || Children(element).Any())
         {
             throw Noncanonical();
         }
 
-        var (key, value) = ReadAddAttributes(element);
+        var (key, value) = ReadAddAttributes(element, extraAttributes);
         return !needsValue || value is not null ? new(key, value ?? string.Empty) : throw Noncanonical();
     }
 
-    static (string Key, string? Value) ReadAddAttributes(XmlElement element)
+    static (string Key, string? Value) ReadAddAttributes(XmlElement element, string[]? extraAttributes)
     {
         string? key = null;
         string? value = null;
@@ -175,6 +183,9 @@ sealed record NuGetConfigFile(
                     break;
                 case "value":
                     value = attribute.Value;
+                    break;
+                case var name when extraAttributes?.Contains(name, StringComparer.Ordinal) == true:
+                    // Accept NuGet source metadata without changing the CLI's transport policy.
                     break;
                 default:
                     throw Noncanonical();

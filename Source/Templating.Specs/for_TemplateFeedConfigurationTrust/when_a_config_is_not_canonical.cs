@@ -43,6 +43,8 @@ public class when_a_config_is_not_canonical : Specification
     [InlineData("<packageSources><clear/>" + Add + "<clear/></packageSources>")]
     [InlineData("<packageSources>" + Add + "<clear/>" + Add + "</packageSources>")]
     [InlineData("<disabledPackageSources><add key='private'/><add key='PRIVATE'/></disabledPackageSources>")]
+    [InlineData("<disabledPackageSources><add key='private' value='true' protocolVersion='3'/></disabledPackageSources>")]
+    [InlineData("<packageSourceCredentials><private><add key='Username' value='sample-user' protocolVersion='3'/></private></packageSourceCredentials>")]
     [InlineData("<packageSourceCredentials>" + Credential + "<_x0070_rivate><add key='Username' value='alias'/></_x0070_rivate></packageSourceCredentials>")]
     [InlineData("<packageSourceCredentials><private><add key='Username' value='one'/><add key='Username' value='two'/></private></packageSourceCredentials>")]
     void should_leave_an_otherwise_authenticated_feed_anonymous_when_a_section_has_an_ambiguous_shape(string section)
@@ -60,16 +62,15 @@ public class when_a_config_is_not_canonical : Specification
     }
 
     [Fact]
-    void should_not_offer_an_inherited_feed_when_a_repository_config_has_an_ambiguous_shape()
+    void should_ignore_the_shape_of_repository_credentials_when_discovering_anonymous_sources()
     {
         WriteRepositoryConfig(_root, "<packageSourceCredentials>" + NamespacedClear + "</packageSourceCredentials>");
         WriteRepositoryConfig(_checkout, $"<packageSources><add key='repo' value='{RepositoryUrl}'/></packageSources>");
 
-        var feed = NuGetConfig.DiscoverFeeds(_checkout, _userConfig).Single();
+        var feeds = NuGetConfig.DiscoverFeeds(_checkout, _userConfig);
 
-        feed.Url.ShouldEqual(RepositoryUrl);
-        feed.Username.ShouldBeNull();
-        feed.Password.ShouldBeNull();
+        feeds.Select(feed => feed.Url).ShouldContainOnly(RepositoryUrl, TrustedUrl);
+        feeds.ShouldNotContain(feed => feed.Username is not null || feed.Password is not null);
     }
 
     static void WriteRepositoryConfig(string directory, string section) =>

@@ -81,17 +81,11 @@ public class when_merging_feed_settings : Specification
     }
 
     [Theory]
-    [InlineData("packageSources")]
-    [InlineData("disabledPackageSources")]
-    [InlineData("packageSourceCredentials")]
-    void should_not_offer_feeds_when_an_entry_is_between_duplicate_clears(string section)
+    [InlineData("packageSources", RepositoryUrl)]
+    [InlineData("disabledPackageSources", "false")]
+    void should_not_offer_feeds_when_a_source_entry_is_between_duplicate_clears(string section, string value)
     {
-        var entry = section switch
-        {
-            "packageSources" => Add(Private, RepositoryUrl),
-            "disabledPackageSources" => Add(Private, "false"),
-            _ => new XElement(Private, Add("ClearTextPassword", "repository-token"))
-        };
+        var entry = Add(Private, value);
         WriteConfig(Path.Combine(_checkout, "NuGet.Config"),
             new XElement(section, new XElement("clear"), entry, new XElement("clear")));
 
@@ -99,11 +93,11 @@ public class when_merging_feed_settings : Specification
     }
 
     [Theory]
-    [InlineData("repository adds a source after clear", Private, RepositoryUrl, false)]
-    [InlineData("a disabled higher priority alias does not reserve the URL", Private, TrustedUrl, true)]
-    [InlineData("repository disables inherited source and adds an enabled alias", "mirror", TrustedUrl, false)]
-    [InlineData("repository clears the inherited disabled state", Private, TrustedUrl, true)]
-    void should_select_an_enabled_source_with_only_its_own_credentials(string scenario, string name, string url, bool authenticated)
+    [InlineData("repository adds a source after clear", Private, RepositoryUrl)]
+    [InlineData("a disabled higher priority alias does not reserve the URL", Private, TrustedUrl)]
+    [InlineData("repository disables inherited source and adds an enabled alias", "mirror", TrustedUrl)]
+    [InlineData("repository clears the inherited disabled state", Private, TrustedUrl)]
+    void should_select_an_enabled_source_anonymously(string scenario, string name, string url)
     {
         var path = Path.Combine(_checkout, "NuGet.Config");
         switch (scenario)
@@ -127,7 +121,7 @@ public class when_merging_feed_settings : Specification
 
         feed.Name.ShouldEqual(name);
         feed.Url.ShouldEqual(url);
-        feed.Password.ShouldEqual(authenticated ? "sample-token" : null);
+        feed.Password.ShouldBeNull();
     }
 
     [Theory]

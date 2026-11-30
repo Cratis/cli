@@ -79,6 +79,11 @@ public class when_resolving_repository_feeds : Specification
         feed.Username.ShouldBeNull();
         feed.Password.ShouldBeNull();
 
+        await AssertAnonymousRequests(feed, expectedUrl);
+    }
+
+    static async Task AssertAnonymousRequests(NuGetFeed feed, string expectedUrl)
+    {
         using var handler = new FakeHttpHandler();
         handler.Respond(new Uri(expectedUrl).ToString(), () => """{"resources":[{"@type":"PackageBaseAddress/3.0.0","@id":"https://flat.example"}]}""");
         handler.ServeVersions("test.pkg", Version);
@@ -91,21 +96,70 @@ public class when_resolving_repository_feeds : Specification
     }
 
     [Theory]
+    [InlineData(false, "nuget.config")]
+    [InlineData(true, "NuGet.Config")]
+    [InlineData(false, "NUGET.CONFIG")]
+    async Task should_not_authenticate_a_trusted_feed_when_an_ancestor_has_a_config(bool aboveCheckout, string configName)
+    {
+        Directory.CreateDirectory(Path.Combine(_checkout, ".git"));
+        var invocation = Directory.CreateDirectory(Path.Combine(_checkout, "src")).FullName;
+        WriteConfig(Path.Combine(aboveCheckout ? _root : _checkout, configName), RepositoryUrl, credential: true, name: "repository");
+
+        await AssertTrustedFeedIsAnonymous(invocation);
+    }
+
+    [Fact]
+    async Task should_not_authenticate_a_trusted_feed_when_an_ancestor_has_a_dangling_config_link()
+    {
+        CreateLink(() => File.CreateSymbolicLink(Path.Combine(_checkout, "nuget.config"), Path.Combine(_root, "missing.config")));
+
+        await AssertTrustedFeedIsAnonymous(_checkout);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    async Task should_not_authenticate_a_trusted_feed_when_either_invocation_chain_has_a_config(bool physicalAncestor)
+    {
+        var target = Directory.CreateDirectory(Path.Combine(_checkout, "nested")).FullName;
+        var logicalAncestor = Directory.CreateDirectory(Path.Combine(_root, "logical")).FullName;
+        var invocation = Path.Combine(logicalAncestor, "invocation");
+        CreateLink(() => Directory.CreateSymbolicLink(invocation, target));
+        WriteConfig(Path.Combine(physicalAncestor ? _checkout : logicalAncestor, ConfigName), RepositoryUrl, credential: true, name: "repository");
+
+        await AssertTrustedFeedIsAnonymous(invocation);
+    }
+
+    [Fact]
+    async Task should_not_authenticate_when_the_shells_logical_working_directory_has_a_config()
+    {
+        var logicalAncestor = Directory.CreateDirectory(Path.Combine(_root, "logical")).FullName;
+        var logical = Path.Combine(logicalAncestor, "invocation");
+        CreateLink(() => Directory.CreateSymbolicLink(logical, _checkout));
+        WriteConfig(Path.Combine(logicalAncestor, ConfigName), RepositoryUrl, credential: true, name: "repository");
+
+        await AssertTrustedFeedIsAnonymous(_checkout, logical);
+    }
+
+    [Fact]
+    async Task should_not_authenticate_a_trusted_feed_when_the_invocation_cannot_be_resolved() =>
+        await AssertTrustedFeedIsAnonymous(Path.Combine(_checkout, "missing"));
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     void should_not_expand_credentials_when_a_user_config_path_crosses_the_checkout(bool linkLeavesCheckout)
     {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Creating symbolic links requires additional privileges on Windows.");
         File.WriteAllText(Path.Combine(_checkout, ".git"), "gitdir: fixture");
         var invocation = Directory.CreateDirectory(Path.Combine(_checkout, "nested", "invocation")).FullName;
         var invocationAlias = Path.Combine(_root, "invocation-link");
-        Directory.CreateSymbolicLink(invocationAlias, invocation);
+        CreateLink(() => Directory.CreateSymbolicLink(invocationAlias, invocation));
         var inside = Path.Combine(_checkout, ".nuget");
         var outside = Path.Combine(_root, "user");
         var link = linkLeavesCheckout ? inside : outside;
         var target = linkLeavesCheckout ? outside : inside;
         WriteConfig(Path.Combine(target, ConfigName), RepositoryUrl, credential: true);
-        Directory.CreateSymbolicLink(link, target);
+        CreateLink(() => Directory.CreateSymbolicLink(link, target));
 
         var feed = NuGetConfig.DiscoverFeeds(invocationAlias, Path.Combine(link, ConfigName)).Single();
 
@@ -159,6 +213,26 @@ public class when_resolving_repository_feeds : Specification
         feed.Password.ShouldEqual($"%{_variable}%");
         error.ShouldBeOfExactType<TemplateFeedRefusedError>();
         handler.Requests.ShouldBeEmpty();
+    }
+
+    async Task AssertTrustedFeedIsAnonymous(string invocation, string? shellWorkingDirectory = null)
+    {
+        WriteConfig(_userConfig, TrustedUrl, credential: true);
+        var feed = NuGetConfig.DiscoverFeeds(invocation, _userConfig, shellWorkingDirectory: shellWorkingDirectory).Single(feed => feed.Url == TrustedUrl);
+
+        await AssertAnonymousRequests(feed, TrustedUrl);
+    }
+
+    static void CreateLink(Action create)
+    {
+        try
+        {
+            create();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Assert.Skip("Creating symbolic links is not permitted on this filesystem.");
+        }
     }
 
     void WriteConfig(string path, string? url = null, bool credential = false, string name = "private")

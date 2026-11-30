@@ -14,8 +14,9 @@ public record NuGetFeed(string Name, string Url, string? Username = null, string
 
 /// <summary>
 /// Discovers and parses machine-level, user-level and repository-level NuGet configuration.
-/// Repository sources are anonymous. Only a trusted file that supplies both the effective HTTPS
-/// source and its credentials can use <c language="csharp">%ENV%</c> expansion.
+/// A repository config or an unverifiable config search path disables credentials for all feeds.
+/// Otherwise only a trusted file that supplies both the effective HTTPS source and its credentials
+/// can use <c language="csharp">%ENV%</c> expansion.
 /// </summary>
 public static partial class NuGetConfig
 {
@@ -31,7 +32,8 @@ public static partial class NuGetConfig
     public static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory) => DiscoverFeeds(
         workingDirectory,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "NuGet", "NuGet.Config"),
-        OperatingSystem.IsWindows() ? null : "/etc/nuget/NuGet.Config");
+        OperatingSystem.IsWindows() ? null : "/etc/nuget/NuGet.Config",
+        OperatingSystem.IsWindows() ? null : Environment.GetEnvironmentVariable("PWD"));
 
     /// <summary>
     /// Parses anonymous feeds from a single configuration file without establishing trust.
@@ -39,15 +41,23 @@ public static partial class NuGetConfig
     /// <param name="path">The configuration file path.</param>
     /// <returns>The configured feeds that are not disabled.</returns>
     public static IReadOnlyList<NuGetFeed> ParseFeeds(string path) =>
-        EffectiveFeeds([new(path, Trusted: false)], useDefault: false);
+        EffectiveFeeds([new(path, Trusted: false)], useDefault: false, canAuthenticate: false);
 
-    internal static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory, string userConfig, string? machineConfig = null) =>
-        EffectiveFeeds(NuGetConfigPaths.Discover(workingDirectory, userConfig, machineConfig), useDefault: true);
-
-    static IReadOnlyList<NuGetFeed> EffectiveFeeds(IEnumerable<NuGetConfigPaths.Candidate> files, bool useDefault)
+    internal static IReadOnlyList<NuGetFeed> DiscoverFeeds(string workingDirectory, string userConfig, string? machineConfig = null, string? shellWorkingDirectory = null)
     {
-        var layers = files.Reverse().Select(file => (File: file, Configuration: NuGetConfigFile.Read(file.Path))).ToArray();
-        var canAuthenticate = layers.All(layer => layer.Configuration is not null);
+        var (files, canAuthenticate) = NuGetConfigPaths.Discover(workingDirectory, userConfig, machineConfig, shellWorkingDirectory);
+        if (!canAuthenticate)
+        {
+            Console.Error.WriteLine("Warning: Template feed credentials are disabled because a repository NuGet config was found or the config search path could not be verified. In CI, remove the repository NuGet config and define feeds and %TOKEN% credentials in the user-level NuGet config.");
+        }
+
+        return EffectiveFeeds(files, useDefault: true, canAuthenticate);
+    }
+
+    static IReadOnlyList<NuGetFeed> EffectiveFeeds(IEnumerable<NuGetConfigPaths.Candidate> files, bool useDefault, bool canAuthenticate)
+    {
+        var layers = files.Reverse().Select(file => (File: file, Configuration: NuGetConfigFile.Read(file.Path, file.ReadCredentials))).ToArray();
+        var bindCredentials = canAuthenticate && layers.All(layer => layer.Configuration is not null);
         var state = new NuGetConfigState();
         for (var priority = 0; priority < layers.Length; priority++)
         {
@@ -62,7 +72,7 @@ public static partial class NuGetConfig
 
         return [.. state.EnabledSources
             .DistinctBy(source => SourceKey(source.Feed), StringComparer.OrdinalIgnoreCase)
-            .Select(source => canAuthenticate ? ForSource(source, state.Credentials.GetValueOrDefault(source.Feed.Name)) : source.Feed)];
+            .Select(source => bindCredentials ? ForSource(source, state.Credentials.GetValueOrDefault(source.Feed.Name)) : source.Feed)];
     }
 
     static string SourceKey(NuGetFeed feed) =>

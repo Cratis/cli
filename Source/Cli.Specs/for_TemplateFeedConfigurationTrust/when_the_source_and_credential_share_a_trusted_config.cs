@@ -23,10 +23,17 @@ public class when_the_source_and_credential_share_a_trusted_config : a_feed
         _config = Path.Combine(user, "NuGet.Config");
         var fixture = FeedAt(FeedOrigin) with { Name = "private feed" };
         Environment.SetEnvironmentVariable(_variable, fixture.Password);
+        var source = Entry(fixture.Name, fixture.Url);
+        source.SetAttributeValue("protocolVersion", "3");
+        source.SetAttributeValue("allowInsecureConnections", "false");
+        source.SetAttributeValue("disableTLSCertificateValidation", "false");
         new XElement("configuration",
-            new XElement("packageSources", Entry(fixture.Name, fixture.Url)),
+            new XElement("packageSources", source),
             new XElement("packageSourceCredentials",
-                new XElement(XmlConvert.EncodeLocalName(fixture.Name), Entry("Username", fixture.Username!), Entry("ClearTextPassword", $"%{_variable}%"))))
+                new XElement(XmlConvert.EncodeLocalName(fixture.Name),
+                    Entry("Username", fixture.Username!),
+                    Entry("ClearTextPassword", $"%{_variable}%"),
+                    Entry("ValidAuthenticationTypes", "basic"))))
             .Save(_config);
     }
 
