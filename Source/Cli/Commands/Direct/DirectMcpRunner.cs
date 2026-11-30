@@ -9,9 +9,10 @@ internal sealed class DirectMcpRunner : IDirectMcpRunner
     /// <inheritdoc/>
     public async Task Run(DirectMcpOptions options, TextReader input, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
-        var (target, credential) = Resolve(CliConfiguration.Load().Direct, options);
+        var config = CliConfiguration.Load().Direct;
+        var (target, credential) = Resolve(config, options);
         using var authorization = DirectLoginFlow.CreateHttp();
-        var provider = DirectLoginFlow.TokenProviderFor(credential, authorization);
+        var provider = DirectLoginFlow.TokenProviderFor(credential, authorization, issuerEndpoints: config?.IssuerEndpoints);
 
         // No timeout: tool calls may stream for as long as the client waits, and the client cancels them itself.
         using var mcp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true }) { Timeout = Timeout.InfiniteTimeSpan };

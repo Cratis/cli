@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.Json.Serialization;
+
 namespace Cratis.Cli.Commands.Direct;
 
 /// <summary>Obtains fresh access tokens for a Direct resource and tenant.</summary>
@@ -41,7 +43,15 @@ internal interface IDirectRefreshLock
 /// cannot redirect the refresh token to another server. Null for credentials saved before it was recorded.
 /// </param>
 /// <param name="Kind">Credential kind; older records default to OAuth.</param>
-internal sealed record DirectTokens(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string Scopes, string? Issuer = null, string Kind = "oauth");
+/// <param name="EndpointOrigins">The approved endpoint origins at login, kept with the secret; null for older records.</param>
+internal sealed record DirectTokens(
+    string AccessToken,
+    string? RefreshToken,
+    DateTimeOffset ExpiresAt,
+    string Scopes,
+    string? Issuer = null,
+    string Kind = "oauth",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DirectEndpointOrigins? EndpointOrigins = null);
 
 /// <summary>File-backed advisory lock using exclusive sharing, with bounded cancellation and owner-only permissions.</summary>
 /// <param name="home">User home directory.</param>
@@ -153,13 +163,14 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
     internal Task Save(DirectTarget target, DirectTokens tokens, CancellationToken cancellationToken) =>
         store.Write(target.Key, JsonSerializer.Serialize(ForStorage(tokens)), cancellationToken);
 
-    internal async Task<DirectTokens> Exchange(Uri endpoint, DirectTarget target, IDictionary<string, string> parameters, string? previousRefresh, CancellationToken cancellationToken, string? previousScopes = null)
+    internal async Task<DirectTokens> Exchange(DirectEndpoints endpoints, DirectTarget target, IDictionary<string, string> parameters, string? previousRefresh, CancellationToken cancellationToken, string? previousScopes = null)
     {
         using var deadline = DirectHttp.Deadline(http, cancellationToken);
         cancellationToken = deadline.Token;
+        discovery.EndpointPolicy.Validate(endpoints);
         parameters["resource"] = target.Resource.AbsoluteUri;
         using var form = new FormUrlEncodedContent(parameters);
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = form };
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoints.Token) { Content = form };
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
@@ -201,7 +212,7 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
                 throw new DirectAuthError("Authorization server returned an unusable token response.");
             }
 
-            return new DirectTokens(access, refresh, DateTimeOffset.UtcNow.AddSeconds(seconds), scopes ?? previousScopes ?? string.Empty, authorizationIssuer.OriginalString);
+            return new DirectTokens(access, refresh, DateTimeOffset.UtcNow.AddSeconds(seconds), scopes ?? previousScopes ?? string.Empty, authorizationIssuer.OriginalString, EndpointOrigins: DirectEndpointOrigins.From(endpoints));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or OverflowException)
         {
@@ -223,8 +234,7 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
             return false;
         }
 
-        EnsureIssuedBy(tokens);
-        var status = await PostRevocation(tokens.RefreshToken!, cancellationToken);
+        var status = await PostRevocation(tokens, cancellationToken);
         if (status is not null)
         {
             throw new DirectAuthError($"Authorization server did not revoke the refresh token (HTTP {status}); local credentials were retained.");
@@ -254,7 +264,7 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
         }
         catch (Exception ex) when (DirectLoginFlow.IsSafeFailure(ex))
         {
-            var recovery = await RevokeQuietly(tokens.RefreshToken);
+            var recovery = await RevokeQuietly(tokens);
             if (recovery is not null)
             {
                 throw new DirectAuthError("The new Direct login could not be saved. " + recovery);
@@ -277,7 +287,7 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
         }
         catch (Exception ex) when (DirectLoginFlow.IsSafeFailure(ex))
         {
-            var recovery = await RevokeQuietly(tokens.RefreshToken);
+            var recovery = await RevokeQuietly(tokens);
             if (recovery is not null)
             {
                 throw new DirectAuthError("The new Direct login could not be saved. " + recovery);
@@ -296,7 +306,7 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
         }
         catch (Exception ex) when (DirectLoginFlow.IsSafeFailure(ex))
         {
-            var recovery = await RevokeQuietly(tokens.RefreshToken);
+            var recovery = await RevokeQuietly(tokens);
             try
             {
                 // A canceled or failed store operation may already have committed. Its owned process has
@@ -349,8 +359,7 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
         string? failure;
         try
         {
-            EnsureIssuedBy(tokens);
-            var status = await PostRevocation(tokens.RefreshToken!, cancellationToken);
+            var status = await PostRevocation(tokens, cancellationToken);
             failure = status is null ? null : $"The authorization server did not revoke the previous Direct refresh token (HTTP {status}).";
         }
         catch (Exception ex) when (IsRecoverable(ex, cancellationToken))
@@ -378,14 +387,14 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
             : failure + " The replaced credential was removed from this machine; if still valid, it expires on its own or can be revoked at the authorization server.";
     }
 
-    async Task<string?> RevokeQuietly(string? refreshToken)
+    async Task<string?> RevokeQuietly(DirectTokens tokens)
     {
-        if (refreshToken is null) return null;
+        if (tokens.RefreshToken is null) return null;
 
         try
         {
             // Not canceled with the login, but bounded by the HTTP deadline.
-            var status = await PostRevocation(refreshToken, CancellationToken.None);
+            var status = await PostRevocation(tokens, CancellationToken.None);
             return status is null ? null : "The new Direct refresh token could not be revoked; revoke it at the authorization server.";
         }
         catch (Exception ex) when (DirectLoginFlow.IsSafeFailure(ex))
@@ -404,10 +413,9 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
             return tokens.AccessToken;
         }
 
-        EnsureIssuedBy(tokens);
-        var endpoints = await discovery.DiscoverIssuer(authorizationIssuer, cancellationToken);
+        var endpoints = await DiscoverBoundEndpoints(tokens, cancellationToken);
         var refreshed = await Exchange(
-        endpoints.Token,
+        endpoints,
         target,
         new Dictionary<string, string>
         {
@@ -440,14 +448,21 @@ internal sealed class DirectTokenProvider(IDirectSecretStore store, IDirectRefre
         }
     }
 
-    async Task<int?> PostRevocation(string refreshToken, CancellationToken cancellationToken)
+    Task<DirectEndpoints> DiscoverBoundEndpoints(DirectTokens tokens, CancellationToken cancellationToken)
+    {
+        EnsureIssuedBy(tokens);
+        var origins = tokens.EndpointOrigins ?? throw new DirectAuthError("The stored Direct credential has no endpoint origin binding. Run 'cratis direct login' again for this origin and tenant.");
+        return discovery.DiscoverIssuer(authorizationIssuer, cancellationToken, origins);
+    }
+
+    async Task<int?> PostRevocation(DirectTokens tokens, CancellationToken cancellationToken)
     {
         using var deadline = DirectHttp.Deadline(http, cancellationToken);
         cancellationToken = deadline.Token;
-        var endpoints = await discovery.DiscoverIssuer(authorizationIssuer, cancellationToken);
+        var endpoints = await DiscoverBoundEndpoints(tokens, cancellationToken);
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["token"] = refreshToken,
+            ["token"] = tokens.RefreshToken!,
             ["token_type_hint"] = "refresh_token",
             ["client_id"] = "cratis-cli"
         });

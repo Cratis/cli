@@ -22,7 +22,7 @@ public class and_reading_the_previous_secret_and_recovery_fail : Specification
     async Task Because()
     {
         var provider = _server.Provider();
-        _error = await Catch.Exception(() => provider.Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), provider, CancellationToken.None));
+        _error = await Catch.Exception(() => provider.Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), provider, CancellationToken.None));
     }
 
     [Fact] void should_report_incomplete_recovery() => _error.Message.ShouldContain("The new Direct refresh token could not be revoked");

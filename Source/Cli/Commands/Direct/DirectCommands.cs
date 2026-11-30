@@ -106,11 +106,10 @@ internal static class DirectLoginFlow
             var previous = config.Direct;
             var target = TargetFor(settings, previous, tenant);
             using var http = CreateHttp();
-            var discovery = new DirectDiscovery(http);
+            var discovery = new DirectDiscovery(http, previous?.IssuerEndpoints);
             var rememberedIssuer = previous?.Origin == target.Origin.GetLeftPart(UriPartial.Authority) ? previous.Issuer : null;
             var endpoints = await discovery.Discover(target, settings.Issuer, cancellationToken, rememberedIssuer);
             var store = DirectSecretStores.Select(UseInsecureFileStore(settings, previous, target), Home);
-            var provider = new DirectTokenProvider(store, new DirectRefreshLock(Home), discovery, http, endpoints.Issuer);
             var (code, verifier, redirect) = await new DirectBrowser().Authorize(endpoints, target, cancellationToken);
 
             // Reload inside the shared configuration lock before obtaining tokens that need to be published.
@@ -118,9 +117,11 @@ internal static class DirectLoginFlow
             var supersedeWarning = await configurations.Update(
             async (latest, save) =>
             {
+                var currentDiscovery = new DirectDiscovery(http, latest.Direct?.IssuerEndpoints);
+                var provider = new DirectTokenProvider(store, new DirectRefreshLock(Home), currentDiscovery, http, endpoints.Issuer);
                 var superseding = Superseding(latest.Direct, target, provider, http);
                 var tokens = await provider.Exchange(
-                    endpoints.Token,
+                    endpoints,
                     target,
                     new Dictionary<string, string>
                     {
@@ -183,9 +184,10 @@ internal static class DirectLoginFlow
     /// <param name="entry">The stored credential.</param>
     /// <param name="http">HTTP transport.</param>
     /// <param name="stores">Selects the secret store by whether plaintext file storage was chosen; the OS or file store by default.</param>
+    /// <param name="issuerEndpoints">Additional endpoint origins approved per issuer in the user configuration.</param>
     /// <returns>The token provider.</returns>
     /// <exception cref="DirectAuthError">When the recorded issuer is invalid.</exception>
-    internal static DirectTokenProvider ProviderFor(DirectCredentialEntry entry, HttpClient http, Func<bool, IDirectSecretStore>? stores = null)
+    internal static DirectTokenProvider ProviderFor(DirectCredentialEntry entry, HttpClient http, Func<bool, IDirectSecretStore>? stores = null, IDictionary<string, string[]>? issuerEndpoints = null)
     {
         if (!Uri.TryCreate(entry.Issuer, UriKind.Absolute, out var issuer) || !DirectIssuerScheme.IsAllowed(issuer))
         {
@@ -193,13 +195,13 @@ internal static class DirectLoginFlow
         }
 
         var store = stores is null ? DirectSecretStores.Select(entry.InsecureFileStore, Home) : stores(entry.InsecureFileStore);
-        return new DirectTokenProvider(store, new DirectRefreshLock(Home), new DirectDiscovery(http), http, issuer);
+        return new DirectTokenProvider(store, new DirectRefreshLock(Home), new DirectDiscovery(http, issuerEndpoints), http, issuer);
     }
 
-    internal static IDirectTokenProvider TokenProviderFor(DirectCredentialEntry entry, HttpClient http, Func<bool, IDirectSecretStore>? stores = null) =>
+    internal static IDirectTokenProvider TokenProviderFor(DirectCredentialEntry entry, HttpClient http, Func<bool, IDirectSecretStore>? stores = null, IDictionary<string, string[]>? issuerEndpoints = null) =>
         entry.Kind == DirectCredentialEntry.PersonalAccessToken
             ? throw new DirectAuthError("This login is a personal access token, which Direct no longer accepts. Run 'cratis direct login' to sign in.")
-            : ProviderFor(entry, http, stores);
+            : ProviderFor(entry, http, stores, issuerEndpoints);
 
     internal static (DirectTarget Target, Uri Issuer, DirectTokenProvider Provider) Active(CliConfiguration config, DirectSettings settings, HttpClient http, Func<bool, IDirectSecretStore>? stores = null)
     {
@@ -222,7 +224,7 @@ internal static class DirectLoginFlow
         }
         var insecure = DirectCredentials.Find(selected, target)?.InsecureFileStore ?? selected.InsecureFileStore;
         var store = stores is null ? DirectSecretStores.Select(insecure, Home) : stores(insecure);
-        return (target, issuer, new DirectTokenProvider(store, new DirectRefreshLock(Home), new DirectDiscovery(http), http, issuer));
+        return (target, issuer, new DirectTokenProvider(store, new DirectRefreshLock(Home), new DirectDiscovery(http, selected.IssuerEndpoints), http, issuer));
     }
 
     internal static string? Property(JsonElement element, string name) =>
@@ -251,7 +253,7 @@ internal static class DirectLoginFlow
 
         try
         {
-            return ProviderFor(entry, http);
+            return ProviderFor(entry, http, issuerEndpoints: previous?.IssuerEndpoints);
         }
         catch (DirectAuthError)
         {

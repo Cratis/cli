@@ -29,7 +29,7 @@ public class and_the_new_tokens_are_saved : Specification
     async Task Because()
     {
         var provider = _server.Provider();
-        _warning = await provider.Replace(_target, new DirectTokens("new-access", "new-refresh", DateTimeOffset.UtcNow.AddHours(1), "direct:read"), provider, CancellationToken.None, () => _published = true);
+        _warning = await provider.Replace(_target, a_fake_authorization_server.Grant("new-access", "new-refresh"), provider, CancellationToken.None, () => _published = true);
     }
 
     [Fact] void should_revoke_only_the_previous_refresh_token() => _server.Revoked.ShouldContainOnly(["previous-refresh"]);
