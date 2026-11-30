@@ -22,7 +22,7 @@ public static partial class RunStackPlanner
 
     static string AttestationAudience => AnteIssuer;
 
-    static PlannedContainer PlanAnte(RunStackInput input, string id, OnboardingSyntax onboarding, List<string> directories, List<PlannedFile> files)
+    static PlannedContainer PlanAnte(RunStackInput input, string id, OnboardingSyntax onboarding, List<string> directories, List<PlannedFile> files, List<LegalDocument> legalDocuments)
     {
         var authProxy = $"cratis-authproxy-{id}";
         var name = $"cratis-ante-{id}";
@@ -38,7 +38,7 @@ public static partial class RunStackPlanner
             new(Path.Combine(input.RunDirectory, "ante", "secrets"), SecretsPath),
             new(Path.Combine(input.RunDirectory, "ante", "data"), DataPath, ReadOnly: false)
         };
-        mounts.AddRange(LegalMounts(input, onboarding, environment));
+        mounts.AddRange(LegalMounts(input, onboarding, environment, legalDocuments));
 
         // Ante shares AuthProxy's network stack: AuthProxy reaches it on loopback, which is the only address it accepts over plain HTTP, and nothing else reaches it at all.
         var arguments = new List<string> { "run", "--rm", "--name", name, "--network", $"container:{authProxy}" };
@@ -120,7 +120,8 @@ public static partial class RunStackPlanner
         };
     }
 
-    static IEnumerable<ContainerMount> LegalMounts(RunStackInput input, OnboardingSyntax onboarding, List<KeyValuePair<string, string>> environment)
+    static IEnumerable<ContainerMount> LegalMounts(
+        RunStackInput input, OnboardingSyntax onboarding, List<KeyValuePair<string, string>> environment, List<LegalDocument> legalDocuments)
     {
         var documents = onboarding.LegalTerms?.Documents.Select(_ => _.Path).ToArray() ?? [];
         if (documents.Length == 0)
@@ -133,21 +134,21 @@ public static partial class RunStackPlanner
         if (terms is not null)
         {
             environment.Add(new($"{Onboarding}Legal__TermsAndConditions", $"{LegalPath}/terms.md"));
-            yield return new(ResolveLegal(input.ModelRoot, terms), $"{LegalPath}/terms.md");
+            yield return PlanLegal(input, legalDocuments, terms, "terms.md");
         }
 
         if (privacy is not null)
         {
             environment.Add(new($"{Onboarding}Legal__PrivacyPolicy", $"{LegalPath}/privacy.md"));
-            yield return new(ResolveLegal(input.ModelRoot, privacy), $"{LegalPath}/privacy.md");
+            yield return PlanLegal(input, legalDocuments, privacy, "privacy.md");
         }
     }
 
-    static string ResolveLegal(string root, string path)
+    static ContainerMount PlanLegal(RunStackInput input, List<LegalDocument> documents, string path, string name)
     {
-        var resolved = Path.GetFullPath(Path.Combine(root, path));
-        return File.Exists(resolved) && resolved.StartsWith(Path.GetFullPath(root), StringComparison.Ordinal)
-            ? resolved
-            : throw new InvalidOperationException($"The legal terms file '{path}' does not exist under '{root}'");
+        var document = new LegalDocument(input.ModelRoot, path, $"ante/legal/{name}");
+        document.RequireSource();
+        documents.Add(document);
+        return new(Path.Combine(input.RunDirectory, "ante", "legal", name), $"{LegalPath}/{name}");
     }
 }
