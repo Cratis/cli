@@ -14,7 +14,14 @@ internal sealed record SecretStore(SecretsProviderKind Kind, Uri? Endpoint, stri
         _ => new(spec.Kind, null, string.Empty, string.Empty, specification ?? spec.Text)
     };
 
-    public bool CanRemove(ConfigEntry previous, ConfigEntry next, SecretStore target)
+    /// <summary>
+    /// Whether <paramref name="previous"/> can be deleted without removing an object a live reference still addresses.
+    /// </summary>
+    /// <param name="previous">The entry that is no longer referenced by its own key.</param>
+    /// <param name="live">Every entry that is live in the target store, whatever key holds it.</param>
+    /// <param name="target">The store holding the live entries.</param>
+    /// <returns>True only when the previous object is established to be separate from every live one.</returns>
+    public bool CanRemove(ConfigEntry previous, IEnumerable<ConfigEntry> live, SecretStore target)
     {
         if (Kind != target.Kind)
         {
@@ -32,7 +39,13 @@ internal sealed record SecretStore(SecretsProviderKind Kind, Uri? Endpoint, stri
             return false;
         }
 
-        return Mount != target.Mount || Namespace != target.Namespace || previous != next;
+        if (!string.Equals(Mount, target.Mount, StringComparison.OrdinalIgnoreCase) || !string.Equals(Namespace, target.Namespace, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Same backend, mount and namespace: the path is the object identity, and it is compared case-insensitively to stay conservative.
+        return !live.Any(entry => entry.Kind == previous.Kind && string.Equals(entry.Value, previous.Value, StringComparison.OrdinalIgnoreCase));
     }
 
     public string? KeptWarning(string key, ConfigEntry entry, SecretStore target) => this == target
