@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using Cratis.Cli.Commands.Render;
+using Cratis.Templating;
 
 namespace Cratis.Cli.Extensions.Verification.Frontend;
 
@@ -99,7 +100,7 @@ internal sealed class FrontendWorkspace : IDisposable
 
     static void RejectLink(FileSystemInfo item)
     {
-        if (item.Attributes.HasFlag(FileAttributes.ReparsePoint) || item.LinkTarget is not null)
+        if (FileSystemLinks.IsLink(item))
         {
             throw new InvalidDataException("Symbolic links are not supported in the frontend package.");
         }

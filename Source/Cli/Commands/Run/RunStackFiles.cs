@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
 using Cratis.Cli.Commands.Render;
+using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Run;
 
@@ -46,7 +47,7 @@ public static partial class RunStackFiles
     public static async Task Write(string runDirectory, RunStackPlan plan, CancellationToken cancellationToken)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(runDirectory));
-        if (Attributes(root) is not { } attributes || !IsPlainDirectory(attributes))
+        if (Attributes(root) is not { } attributes || !IsPlainDirectory(root, attributes))
         {
             throw new InvalidOperationException("The run folder must be a directory without a link.");
         }
@@ -109,7 +110,7 @@ public static partial class RunStackFiles
         var mail = Destination(projectRoot, ".cratis/local/mail");
         EnsureMailDirectories([cratis, local, mail], create: true);
         EnsureMailDirectories([cratis, local, mail], create: false);
-        if (Attributes(Path.Combine(projectRoot, ".gitignore")) is { } ignore && ignore.HasFlag(FileAttributes.ReparsePoint)) throw MailPathRejected();
+        if (FileSystemLinks.IsLink(Path.Combine(projectRoot, ".gitignore"))) throw MailPathRejected();
         Cratis.Environments.ProjectEnvironments.ForProject(projectRoot).EnsureLocalIgnored();
         return mail;
     }
@@ -168,7 +169,7 @@ public static partial class RunStackFiles
 
         foreach (var directory in ancestors)
         {
-            if (Attributes(directory) is { } attributes && !IsPlainDirectory(attributes))
+            if (Attributes(directory) is { } attributes && !IsPlainDirectory(directory, attributes))
             {
                 throw new InvalidOperationException("Run directories cannot use links or existing files.");
             }
@@ -183,7 +184,7 @@ public static partial class RunStackFiles
         {
             if (Attributes(path) is { } attributes)
             {
-                if (!IsPlainDirectory(attributes)) throw MailPathRejected();
+                if (!IsPlainDirectory(path, attributes)) throw MailPathRejected();
             }
             else if (create)
             {
@@ -206,8 +207,8 @@ public static partial class RunStackFiles
 
     static InvalidOperationException MailPathRejected() => new("The onboarding mail folder and its parent folders must be directories without links.");
 
-    static bool IsPlainDirectory(FileAttributes attributes) =>
-        (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;
+    static bool IsPlainDirectory(string path, FileAttributes attributes) =>
+        attributes.HasFlag(FileAttributes.Directory) && !FileSystemLinks.IsLink(path);
 
     static FileAttributes? Attributes(string path)
     {

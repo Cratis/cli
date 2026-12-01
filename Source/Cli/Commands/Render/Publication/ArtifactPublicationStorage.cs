@@ -4,6 +4,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Cratis.Stage.Contracts.Rendering;
+using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Render.Publication;
 
@@ -171,6 +172,5 @@ internal static class ArtifactPublicationStorage
         }
     }
 
-    static bool IsExistingLink(string path) =>
-        (File.Exists(path) || Directory.Exists(path)) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+    static bool IsExistingLink(string path) => FileSystemLinks.IsLink(path);
 }

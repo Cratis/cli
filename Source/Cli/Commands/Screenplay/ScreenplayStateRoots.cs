@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Templating;
+
 namespace Cratis.Cli.Commands.Screenplay;
 
 /// <summary>
@@ -87,8 +89,6 @@ internal static class ScreenplayStateRoots
     /// Checks whether a path is a link; a missing path is a valid answer and never authorizes following one.
     /// </summary>
     /// <param name="path">The path to check.</param>
-    /// <returns><see langword="true"/> when the path is a symbolic link or reparse point.</returns>
-    static bool IsLink(string path) =>
-        (File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null) &&
-        File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+    /// <returns><see langword="true"/> when the path is a symbolic link, junction or mount point.</returns>
+    static bool IsLink(string path) => FileSystemLinks.IsLink(path);
 }

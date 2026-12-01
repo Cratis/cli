@@ -94,13 +94,11 @@ internal sealed class PackageStorePath(DirectoryInfo root)
     static void RefuseLink(FileSystemInfo entry)
     {
         entry.Refresh();
-        if (entry.LinkTarget is not null || IsReparsePoint(entry))
+        if (FileSystemLinks.IsLink(entry))
         {
             throw new TemplatePackageAcquisitionError("package directories must not contain links.");
         }
     }
-
-    static bool IsReparsePoint(FileSystemInfo entry) => (File.Exists(entry.FullName) || Directory.Exists(entry.FullName)) && File.GetAttributes(entry.FullName).HasFlag(FileAttributes.ReparsePoint);
 
     static string ResolveRoot(DirectoryInfo root)
     {
@@ -110,7 +108,7 @@ internal sealed class PackageStorePath(DirectoryInfo root)
         {
             current = Path.Combine(current, component);
             var info = new DirectoryInfo(current);
-            if (info.LinkTarget is not null || IsReparsePoint(info))
+            if (FileSystemLinks.IsLink(info))
             {
                 current = info.ResolveLinkTarget(returnFinalTarget: true)?.FullName
                     ?? throw new TemplatePackageAcquisitionError("package store root could not be resolved.");
