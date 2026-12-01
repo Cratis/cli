@@ -9,6 +9,9 @@ public class a_vault_move : a_temp_project
 {
     protected const string Key = "smtp:password";
     protected const string Value = "fixture-value";
+    protected const string OtherKey = "smtp:user";
+    protected const string OtherValue = "other-fixture-value";
+    protected string _sharedLocation;
     protected ProjectEnvironment _environment;
     protected VaultStorage _vault;
     protected string _resolved;
@@ -37,6 +40,13 @@ public class a_vault_move : a_temp_project
         _environment = ProjectEnvironment.CreateWithVaultProvider(_environments, "production", provider, PassphraseSources.Fixed("p"), CreateProvider, null, null);
         await _environment.SetAsync(Key, Value, secret: true);
         _originalLocation = _vault.Values.Keys.Single();
+    }
+
+    protected async Task PointKeyAtAnotherKeysEntry()
+    {
+        await _environment.SetAsync(OtherKey, OtherValue, secret: true);
+        _sharedLocation = _vault.Values.Keys.Single(location => location != _originalLocation);
+        _environment.Document.Config[Key] = _environment.Document.Config[OtherKey];
     }
 
     protected async Task Move(string provider)
