@@ -21,6 +21,9 @@ internal static class ArtifactPublicationRecovery
         }
 
         Validate(journal);
+
+        // Refuse before any restore: an unidentified entry must leave every file and the manifest as found.
+        ArtifactPublicationStorage.VerifyControl(destination, journal);
         if (journal.ManifestPublished || !journal.BackupsComplete)
         {
             ArtifactPublicationStorage.Cleanup(destination, journal);

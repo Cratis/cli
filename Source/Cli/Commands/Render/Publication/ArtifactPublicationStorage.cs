@@ -16,6 +16,7 @@ internal static class ArtifactPublicationStorage
     public const string StagingDirectoryName = "staging";
     public const string BackupDirectoryName = "backup";
     const string TemporarySuffix = ".tmp";
+    const string LegacyTemporarySuffix = ".new";
 
     static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -167,13 +168,42 @@ internal static class ArtifactPublicationStorage
     /// </summary>
     /// <param name="destination">The publication destination.</param>
     /// <param name="journal">The journal identifying the transaction's entries, or null when only the ignore file is identified.</param>
-    /// <exception cref="UnsafeArtifactPublication">The control directory is a link or holds an entry the journal does not identify.</exception>
     public static void Cleanup(string destination, ArtifactPublicationJournal? journal)
+    {
+        var verified = VerifyControl(destination, journal);
+        if (verified is null)
+        {
+            return;
+        }
+
+        var (control, files, directories) = verified.Value;
+
+        foreach (var file in files)
+        {
+            File.Delete(file);
+        }
+
+        foreach (var directory in directories.OrderByDescending(_ => _.Length))
+        {
+            Directory.Delete(directory);
+        }
+
+        Directory.Delete(control);
+    }
+
+    /// <summary>
+    /// Checks that every entry in the control directory is identified by the journal, without changing anything.
+    /// </summary>
+    /// <param name="destination">The publication destination.</param>
+    /// <param name="journal">The journal identifying the transaction's entries, or null when only the ignore file is identified.</param>
+    /// <returns>The control directory with its identified files and directories, or null when there is no control directory.</returns>
+    /// <exception cref="UnsafeArtifactPublication">The control directory is a link or holds an entry the journal does not identify.</exception>
+    public static (string Control, List<string> Files, List<string> Directories)? VerifyControl(string destination, ArtifactPublicationJournal? journal)
     {
         var control = ControlPath(destination);
         if (!Directory.Exists(control))
         {
-            return;
+            return null;
         }
 
         if (IsExistingLink(control))
@@ -181,7 +211,8 @@ internal static class ArtifactPublicationStorage
             throw new UnsafeArtifactPublication($"Publication path '{control}' is a symbolic link or reparse point.");
         }
 
-        var known = new HashSet<string>(StringComparer.Ordinal)
+        // Matching is case-insensitive: on a case-insensitive file system, folders that differ only in case share one directory.
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             Path.Combine(control, ".gitignore"),
             JournalPath(destination)
@@ -200,7 +231,7 @@ internal static class ArtifactPublicationStorage
         }
 
         var prefix = $"{Path.GetFullPath(control)}{Path.DirectorySeparatorChar}";
-        if (known.Any(_ => !Path.GetFullPath(_).StartsWith(prefix, StringComparison.Ordinal)))
+        if (known.Any(_ => !Path.GetFullPath(_).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
         {
             throw new UnsafeArtifactPublication("The publication journal names a path outside the control directory.");
         }
@@ -212,27 +243,17 @@ internal static class ArtifactPublicationStorage
         {
             var isDirectory = Directory.Exists(entry);
             var identified = !IsExistingLink(entry) && (isDirectory
-                ? roots.Contains(entry) || known.Any(_ => _.StartsWith($"{entry}{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-                : known.Contains(entry) || IsOwnTemporary(entry, known));
+                ? roots.Contains(entry, StringComparer.OrdinalIgnoreCase) || known.Any(_ => _.StartsWith($"{entry}{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                : known.Contains(entry) || IsOwnTemporary(entry, known, journal is not null));
             if (!identified)
             {
-                throw new UnsafeArtifactPublication($"The .cratis-render control directory contains '{Path.GetRelativePath(control, entry)}', which no publication journal identifies. Remove it manually to continue.");
+                throw new UnsafeArtifactPublication($"The .cratis-render control directory at '{control}' holds entries no publication journal identifies (first: '{Path.GetRelativePath(control, entry)}'). Nothing was changed; check its contents, then remove the directory to continue.");
             }
 
             (isDirectory ? directories : files).Add(entry);
         }
 
-        foreach (var file in files)
-        {
-            File.Delete(file);
-        }
-
-        foreach (var directory in directories.OrderByDescending(_ => _.Length))
-        {
-            Directory.Delete(directory);
-        }
-
-        Directory.Delete(control);
+        return (control, files, directories);
     }
 
     public static void EnsureSafePath(string destination, string relativePath)
@@ -270,9 +291,17 @@ internal static class ArtifactPublicationStorage
         return null;
     }
 
-    static bool IsOwnTemporary(string entry, HashSet<string> known)
+    static bool IsOwnTemporary(string entry, HashSet<string> known, bool hasJournal)
     {
         var name = Path.GetFileName(entry);
+
+        // An earlier CLI wrote through a deterministic '<file>.new' that a crash could leave behind.
+        if (hasJournal && name.EndsWith(LegacyTemporarySuffix, StringComparison.Ordinal) &&
+            known.Contains(entry[..^LegacyTemporarySuffix.Length]))
+        {
+            return true;
+        }
+
         if (!name.EndsWith(TemporarySuffix, StringComparison.Ordinal) || name.Length < 34 + TemporarySuffix.Length - 1)
         {
             return false;
