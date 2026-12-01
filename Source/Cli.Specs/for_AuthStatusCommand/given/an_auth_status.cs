@@ -14,7 +14,7 @@ public class an_auth_status : a_temp_config_directory
     protected JsonDocument _status = null!;
     protected int _result;
     TextWriter _previousOutput = null!;
-    StringWriter _output = null!;
+    protected StringWriter _output = null!;
     string? _previousEnvironment;
 
     void Establish()
