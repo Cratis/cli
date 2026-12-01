@@ -50,6 +50,37 @@ internal static class ChronicleDiagnosticAddress
         }
     }
 
+    /// <summary>
+    /// Displays a saved login binding, which is stored as a host and port, without any other content.
+    /// </summary>
+    /// <param name="binding">The saved binding, or a connection string.</param>
+    /// <returns>The host and port, or an opaque placeholder when it cannot be determined.</returns>
+    internal static string FormatBinding(string binding)
+    {
+        if (binding.Contains("://", StringComparison.Ordinal))
+        {
+            return Format(binding);
+        }
+
+        if (binding.IndexOfAny(['/', '?', '@', ',']) >= 0)
+        {
+            return ChronicleConnectionString.HiddenConnectionString;
+        }
+
+        var portStart = binding.LastIndexOf(':');
+        if (portStart <= 0 || portStart == binding.Length - 1 || !binding[(portStart + 1)..].All(char.IsAsciiDigit))
+        {
+            return ChronicleConnectionString.HiddenConnectionString;
+        }
+
+        var address = Format($"{DirectScheme}://{binding}");
+        var prefix = $"{DirectScheme}://";
+        var optionsStart = address.IndexOf('?');
+        return address.StartsWith(prefix, StringComparison.Ordinal)
+            ? address[prefix.Length..(optionsStart < 0 ? address.Length : optionsStart)]
+            : ChronicleConnectionString.HiddenConnectionString;
+    }
+
     static Authority? ParseAuthority(string connectionString)
     {
         var schemeEnd = connectionString.IndexOf("://", StringComparison.Ordinal);
