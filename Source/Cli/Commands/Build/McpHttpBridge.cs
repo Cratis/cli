@@ -91,18 +91,26 @@ public sealed class McpHttpBridge : IAsyncDisposable
 
         await _stop.CancelAsync();
         _listener.Close();
+        using var grace = new CancellationTokenSource(_grace);
         try
         {
             // Closing the input can block behind a write the server never reads, so it is bounded like the wait for exit.
-            using var grace = new CancellationTokenSource(_grace);
             await Task.Run(_server.StandardInput.Close, grace.Token).WaitAsync(grace.Token);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or InvalidOperationException or IOException)
+        {
+            // However closing went, whether the server is still running is decided by the wait below.
+        }
+
+        try
+        {
             await _server.WaitForExitAsync(grace.Token);
         }
         catch (OperationCanceledException)
         {
             Kill();
         }
-        catch (Exception exception) when (exception is InvalidOperationException or IOException)
+        catch (InvalidOperationException)
         {
             // The server already exited.
         }
@@ -320,6 +328,8 @@ public sealed class McpHttpBridge : IAsyncDisposable
 
         try
         {
+            // Another write may have made the bridge terminal while this one waited for the lock.
+            ThrowIfTerminal();
             Track(message, answers);
             await WriteLine(message!.ToJsonString(), deadline, timer);
         }
@@ -333,8 +343,8 @@ public sealed class McpHttpBridge : IAsyncDisposable
     {
         try
         {
-            // A pipe the server never drains does not honour cancellation, so the wait is abandoned instead. The stream is then
-            // in an unknown state and the server is treated as gone.
+            // The write itself may not be interrupted by cancellation, so the wait for it is abandoned at the deadline. The
+            // stream is then in an unknown state and the server is treated as gone.
             await Write(line, deadline.Token).WaitAsync(deadline.Token).WithDeadline(timer);
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or ObjectDisposedException)
