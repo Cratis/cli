@@ -39,7 +39,7 @@ internal sealed record SecretStore(SecretsProviderKind Kind, Uri? Endpoint, stri
             return false;
         }
 
-        if (Mount != target.Mount || Namespace != target.Namespace)
+        if (!string.Equals(Mount, target.Mount, StringComparison.OrdinalIgnoreCase) || !string.Equals(Namespace, target.Namespace, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

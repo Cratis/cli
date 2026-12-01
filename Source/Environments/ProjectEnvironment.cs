@@ -151,8 +151,7 @@ public class ProjectEnvironment
         var entry = secret ? await Provider_().StoreAsync(key, value, cancellationToken) : ConfigEntry.Plain(value);
         Document.Config[key] = entry;
         _environments.Save(Name, Document);
-        var stillReferenced = Document.Config.Values.Any(other => other.Kind == ConfigEntryKind.Reference && string.Equals(other.Value, previous?.Value, StringComparison.OrdinalIgnoreCase));
-        if (previous is { Kind: ConfigEntryKind.Reference } && previous != entry && !stillReferenced)
+        if (previous is { Kind: ConfigEntryKind.Reference } && previous != entry && !IsReferenced(previous))
         {
             await Provider_().RemoveAsync(key, previous, cancellationToken);
         }
@@ -172,7 +171,7 @@ public class ProjectEnvironment
         }
 
         _environments.Save(Name, Document);
-        if (entry.Kind == ConfigEntryKind.Reference)
+        if (entry.Kind == ConfigEntryKind.Reference && !IsReferenced(entry))
         {
             await Provider_().RemoveAsync(key, entry, cancellationToken);
         }
@@ -262,6 +261,9 @@ public class ProjectEnvironment
             throw new EnvironmentException("A configuration key must not be empty or contain control characters.");
         }
     }
+
+    bool IsReferenced(ConfigEntry entry) =>
+        Document.Config.Values.Any(other => other.Kind == ConfigEntryKind.Reference && string.Equals(other.Value, entry.Value, StringComparison.OrdinalIgnoreCase));
 
     ISecretsProvider Provider_()
     {
