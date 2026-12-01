@@ -165,6 +165,8 @@ sealed class AiSyncJournal : IDisposable
 
     static string Changed(string path) => $"{path} (changed after an interrupted synchronization; restore or remove it, then run again. To abandon the recovery instead, review the listed files and remove {RelativePath})";
 
+    static bool IsNeither(string? state, AiSyncOperation operation) => state is not null && state != operation.Before && state != operation.After;
+
     static bool IsContained(string? path) =>
         !string.IsNullOrWhiteSpace(path) && !Path.IsPathRooted(path) && path[0] != '/' && path.IndexOfAny(['\\', ':', '\0']) < 0 && !path.Split('/').Contains("..", StringComparer.Ordinal);
 
@@ -239,29 +241,44 @@ sealed class AiSyncJournal : IDisposable
     /// <param name="conflicts">Receives the paths that need the user's attention.</param>
     void RecoverInstructions(AiOwnershipPlan probe, List<string> conflicts)
     {
+        var states = InstructionStates(probe, conflicts);
+        if (conflicts.Count > 0 || states.Count < 2 || states[^1].State == states[^1].Operation.After) return;
+
+        var written = states.Where(entry => entry.Operation.Before is null && entry.State is not null).ToList();
+        if (written.Count == 0) return;
+        if (!SourceIsIntact() || states[^1].State != states[^1].Operation.Before)
+        {
+            conflicts.AddRange(written.Select(entry => Orphaned(entry.Operation.Path)));
+            return;
+        }
+        foreach (var entry in written) _files.DeleteFile(entry.Path);
+        RemoveWhenEmpty(Path.GetDirectoryName(states[0].Path)!);
+    }
+
+    List<(AiSyncOperation Operation, string Path, string? State)> InstructionStates(AiOwnershipPlan probe, List<string> conflicts)
+    {
         var states = new List<(AiSyncOperation Operation, string Path, string? State)>();
         foreach (var operation in Of(InstructionsKind))
         {
             var path = Path.Combine(_project, operation.Path);
             probe.BeforeMutation(path, "recover");
             var state = Current(path);
-            if (state is not null && state != operation.Before && state != operation.After) conflicts.Add(Changed(operation.Path));
+            if (IsNeither(state, operation)) conflicts.Add(Changed(operation.Path));
             states.Add((operation, path, state));
         }
-        if (conflicts.Count > 0 || states.Count < 2 || states[^1].State == states[^1].Operation.After) return;
+        return states;
+    }
 
-        var written = states.Where(entry => entry.Operation.Before is null && entry.State is not null).ToList();
-        if (written.Count == 0) return;
+    bool SourceIsIntact()
+    {
         var source = Of(InstructionsSourceKind).FirstOrDefault();
-        var sourceIntact = source?.Before is not null && Current(AiProjectPaths.Within(_project, source.Path)) == source.Before;
-        if (!sourceIntact || states[^1].State != states[^1].Operation.Before)
-        {
-            conflicts.AddRange(written.Select(entry => Orphaned(entry.Operation.Path)));
-            return;
-        }
-        foreach (var entry in written) _files.DeleteFile(entry.Path);
-        var concerns = Path.GetDirectoryName(states[0].Path);
-        if (!_files.DryRun && Directory.Exists(concerns) && !Directory.EnumerateFileSystemEntries(concerns).Any()) _files.DeleteDirectory(concerns);
+        return source?.Before is not null && Current(AiProjectPaths.Within(_project, source.Path)) == source.Before;
+    }
+
+    void RemoveWhenEmpty(string directory)
+    {
+        if (_files.DryRun || !Directory.Exists(directory) || Directory.EnumerateFileSystemEntries(directory).Any()) return;
+        _files.DeleteDirectory(directory);
     }
 
     void Lock()
