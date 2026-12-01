@@ -56,7 +56,8 @@ jobs:
           $executed = [int]$counts.executed
           $passed = [int]$counts.passed
           Write-Host "Windows ACL specs: $executed executed, $passed passed."
-          $corpus = @($results.TestRun.Results.UnitTestResult | Where-Object { $_.testName -like '*for_AiMcpRegistration.on_windows*' -and $_.outcome -eq 'Passed' }).Count
+          $corpusIds = @($results.TestRun.TestDefinitions.UnitTest | Where-Object { $_.TestMethod.className -like '*.for_AiMcpRegistration.on_windows.*' } | ForEach-Object { $_.id })
+          $corpus = @($results.TestRun.Results.UnitTestResult | Where-Object { $corpusIds -contains $_.testId -and $_.outcome -eq 'Passed' }).Count
           if ($corpus -le 0) { throw 'Expected a positive number of executed corpus MCP Windows ACL specs.' }
           if ($executed -le 0 -or $passed -ne $executed -or $executed -ne [int]$counts.total) {
             throw 'Expected a positive number of Windows ACL specs and no failures or skips.'
