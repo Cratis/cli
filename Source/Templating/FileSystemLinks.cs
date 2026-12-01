@@ -9,9 +9,9 @@ namespace Cratis.Templating;
 /// and Windows junctions and mount points. Other reparse points, such as cloud placeholders from OneDrive Files On-Demand, are not links.
 /// </summary>
 /// <remarks>
-/// The result is a plain <see cref="bool"/> and inspection failures (<see cref="IOException"/>, <see cref="UnauthorizedAccessException"/>) propagate.
-/// Security callers therefore fail closed by simply not catching: an entry that cannot be inspected is never reported as "not a link".
-/// A path that does not exist is not a link.
+/// A path that does not exist, or that cannot be inspected (for example because a parent directory is not searchable), is reported as
+/// not a link. Callers that need to refuse such entries must check existence or access separately; the subsequent file operation on an
+/// entry that cannot be inspected fails in the same way.
 /// </remarks>
 internal static class FileSystemLinks
 {
