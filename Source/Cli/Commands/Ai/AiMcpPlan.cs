@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Cli.Commands.Direct;
+
 namespace Cratis.Cli.Commands.Ai;
 
 /// <summary>
@@ -84,7 +86,40 @@ internal sealed class AiMcpPlan
             var path = AiProjectPaths.Within(_project, root);
             if (!Directory.Exists(path)) operations.CreateDirectory(path);
         }
-        _members.Apply(operations);
+        if (operations.DryRun)
+        {
+            _members.Apply(operations);
+            return;
+        }
+
+        // MCP client files keep their inode and complete access control: they are rewritten in place after
+        // a protected backup, exactly as a direct registration does. Ordinary corpus assets never take this path.
+        Dictionary<string, string> backups = [with(StringComparer.Ordinal)];
+        try
+        {
+            foreach (var relative in _members.Changes.Select(change => change.Path).Distinct(StringComparer.Ordinal))
+            {
+                var file = AiProjectPaths.Within(_project, relative);
+                if (File.Exists(file)) DirectMcpRegistration.BackUpConfiguration(file, backups);
+            }
+            _members.Apply(operations with { PreserveConfigurationProtection = true, ConfigurationBackups = backups });
+        }
+        catch (IOException error) when (error.Message.Contains("may be incomplete", StringComparison.Ordinal))
+        {
+            // The error names the protected backup needed to restore the file, so it is kept.
+            throw;
+        }
+        catch
+        {
+            DeleteBackups(backups);
+            throw;
+        }
+        DeleteBackups(backups);
+    }
+
+    static void DeleteBackups(Dictionary<string, string> backups)
+    {
+        foreach (var backup in backups.Values) File.Delete(backup);
     }
 
     static string LaunchProblem(AiManagedMcpServer entry, IReadOnlyList<AiMcpDescriptor> descriptors)
