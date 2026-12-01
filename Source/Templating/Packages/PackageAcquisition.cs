@@ -51,7 +51,7 @@ internal sealed class PackageAcquisition(PackageStorePath paths, Action<string, 
             var recorded = JsonSerializer.Deserialize<FeedMarker>(File.ReadAllText(marker.FullName))?.Feed;
             return recorded is not null && PackageStorePath.Comparer.Equals(recorded, feedIdentity);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             return false;
         }

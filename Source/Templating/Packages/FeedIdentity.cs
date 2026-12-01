@@ -20,8 +20,12 @@ public static class FeedIdentity
     /// <returns>The canonical identity.</returns>
     public static string Of(NuGetFeed feed)
     {
-        if (!NuGetClient.IsLocalFolder(feed)
-            && Uri.TryCreate(feed.Url, UriKind.Absolute, out var uri)
+        if (NuGetClient.IsLocalFolder(feed))
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(feed.Url));
+        }
+
+        if (Uri.TryCreate(feed.Url, UriKind.Absolute, out var uri)
             && (string.Equals(uri.Scheme, "http", StringComparison.Ordinal) || string.Equals(uri.Scheme, "https", StringComparison.Ordinal)))
         {
             var port = uri.IsDefaultPort ? string.Empty : $":{uri.Port}";
@@ -29,7 +33,9 @@ public static class FeedIdentity
             return $"{uri.Scheme}://{uri.IdnHost.ToLowerInvariant()}{port}/{path}".TrimEnd('/');
         }
 
-        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(feed.Url));
+        // A remote address that cannot be read as an http(s) URL is identified only by a digest of its text,
+        // so nothing it contains is written to the cache.
+        return $"unrecognised:{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(feed.Url)))}";
     }
 
     /// <summary>

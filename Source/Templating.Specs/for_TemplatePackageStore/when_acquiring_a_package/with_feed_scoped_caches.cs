@@ -95,6 +95,14 @@ public class with_feed_scoped_caches : given_a_store
         FeedIdentity.ScopeOf(new NuGetFeed("a", left)).ShouldEqual(FeedIdentity.ScopeOf(new NuGetFeed("b", right)));
 
     [Fact]
+    void should_identify_an_unreadable_remote_address_only_by_a_digest()
+    {
+        var identity = FeedIdentity.Of(new NuGetFeed("f", "https://someone:hidden@[feed.example/v3"));
+        identity.StartsWith("unrecognised:", StringComparison.Ordinal).ShouldBeTrue();
+        identity.ShouldNotContain("hidden");
+    }
+
+    [Fact]
     void should_scope_different_feeds_apart() =>
         FeedIdentity.ScopeOf(new NuGetFeed("a", "https://feed.example/a")).ShouldNotEqual(FeedIdentity.ScopeOf(new NuGetFeed("a", "https://feed.example/b")));
 
