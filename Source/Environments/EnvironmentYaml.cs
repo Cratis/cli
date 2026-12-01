@@ -85,8 +85,7 @@ public static class EnvironmentYaml
 
         var writer = new StringWriter();
         new YamlStream(new YamlDocument(root)).Save(writer, assignAnchors: false);
-        var text = writer.ToString().Replace("...\n", string.Empty, StringComparison.Ordinal).Replace("...\r\n", string.Empty, StringComparison.Ordinal);
-        return text.TrimEnd() + Environment.NewLine;
+        return RemoveDocumentEndMarker(writer.ToString()) + Environment.NewLine;
     }
 
     static YamlMappingNode? ReadRoot(string yaml)
@@ -175,6 +174,21 @@ public static class EnvironmentYaml
 
     static string? Scalar(YamlMappingNode map, string key) =>
         map.Children.TryGetValue(new YamlScalarNode(key), out var node) ? Scalar(node) : null;
+
+    static string RemoveDocumentEndMarker(string text)
+    {
+        const string marker = "...";
+        var trimmed = text.TrimEnd();
+        if (!trimmed.EndsWith(marker, StringComparison.Ordinal))
+        {
+            return trimmed;
+        }
+
+        var lineStart = trimmed.LastIndexOf('\n') + 1;
+        return lineStart > 0 && trimmed.Length - lineStart == marker.Length
+            ? trimmed[..lineStart].TrimEnd()
+            : trimmed;
+    }
 
     static YamlScalarNode Plain(string value)
     {
