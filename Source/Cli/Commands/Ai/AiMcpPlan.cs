@@ -92,16 +92,20 @@ internal sealed class AiMcpPlan
             return;
         }
 
-        // MCP client files keep their inode and complete access control: they are rewritten in place after
-        // a protected backup, exactly as a direct registration does. Ordinary corpus assets never take this path.
+        ApplyPreservingProtection(operations);
+    }
+
+    /// <summary>
+    /// Rewrites existing MCP client files in place after a protected backup, exactly as a direct registration does,
+    /// so they keep their inode and complete access control. Ordinary corpus assets never take this path.
+    /// </summary>
+    /// <param name="operations">The file operations, which are not a dry run.</param>
+    void ApplyPreservingProtection(AiFileOperations operations)
+    {
         Dictionary<string, string> backups = [with(StringComparer.Ordinal)];
         try
         {
-            foreach (var relative in _members.Changes.Select(change => change.Path).Distinct(StringComparer.Ordinal))
-            {
-                var file = AiProjectPaths.Within(_project, relative);
-                if (File.Exists(file)) DirectMcpRegistration.BackUpConfiguration(file, backups);
-            }
+            BackUpExistingFiles(backups);
             _members.Apply(operations with { PreserveConfigurationProtection = true, CreateNewConfigurationFilesPrivately = false, ConfigurationBackups = backups });
         }
         catch (AiConfigurationIncomplete)
@@ -115,6 +119,17 @@ internal sealed class AiMcpPlan
             throw;
         }
         DeleteBackups(backups);
+    }
+
+    /// <summary>Makes a protected backup of every planned MCP client file that already exists.</summary>
+    /// <param name="backups">The backups made so far, keyed by configuration path.</param>
+    void BackUpExistingFiles(Dictionary<string, string> backups)
+    {
+        foreach (var relative in _members.Changes.Select(change => change.Path).Distinct(StringComparer.Ordinal))
+        {
+            var file = AiProjectPaths.Within(_project, relative);
+            if (File.Exists(file)) DirectMcpRegistration.BackUpConfiguration(file, backups);
+        }
     }
 
     /// <summary>Removes backups best effort; a leftover protected backup must neither mask a failure nor abort a finished sync.</summary>
