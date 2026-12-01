@@ -22,7 +22,8 @@ internal static class ChildProcess
 {
     internal const int TailLimit = 1024 * 1024;
 
-    static readonly TimeSpan _drainGrace = TimeSpan.FromMilliseconds(250);
+    // Generous enough that a loaded machine still delivers the final output; it only elapses when a descendant holds a pipe.
+    static readonly TimeSpan _drainGrace = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// Starts the process, drains its redirected streams concurrently with the wait and returns the result.
