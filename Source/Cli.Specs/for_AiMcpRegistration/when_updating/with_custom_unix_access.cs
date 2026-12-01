@@ -13,7 +13,8 @@ public class with_custom_unix_access : given.a_screenplay_corpus
     string _acl = string.Empty;
     UnixFileMode _mode;
     string _alias = string.Empty;
-    string _uninstalledAcl = string.Empty;
+    string _aliasAfterInstall = string.Empty;
+    string _aclAfterInstall = string.Empty;
 
     void Establish()
     {
@@ -33,12 +34,13 @@ public class with_custom_unix_access : given.a_screenplay_corpus
     {
         if (OperatingSystem.IsWindows()) return;
         Install();
-        _uninstalledAcl = unix_acl_tools.Entries(_path);
+        _aliasAfterInstall = File.ReadAllText(_alias);
+        _aclAfterInstall = unix_acl_tools.Entries(_path);
         AiCorpusSynchronizer.Uninstall(_project);
     }
 
-    [unix_acl_tools.Fact] void should_keep_the_existing_file_identity() => File.ReadAllText(_alias).ShouldContain("other");
-    [unix_acl_tools.Fact] void should_not_widen_or_drop_the_access_entries_on_install() => _uninstalledAcl.ShouldEqual(_acl);
+    [unix_acl_tools.Fact] void should_rewrite_the_same_inode_in_place() => _aliasAfterInstall.ShouldContain("screenplay");
+    [unix_acl_tools.Fact] void should_not_widen_or_drop_the_access_entries_on_install() => _aclAfterInstall.ShouldEqual(_acl);
     [unix_acl_tools.Fact] void should_not_widen_or_drop_the_access_entries_on_uninstall() => unix_acl_tools.Entries(_path).ShouldEqual(_acl);
     [unix_acl_tools.Fact] void should_keep_the_mode() => File.GetUnixFileMode(_path).ShouldEqual(_mode);
     [unix_acl_tools.Fact] void should_leave_no_backup_behind() => Directory.GetFiles(_project, "*.bak").ShouldBeEmpty();

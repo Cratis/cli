@@ -102,9 +102,9 @@ internal sealed class AiMcpPlan
                 var file = AiProjectPaths.Within(_project, relative);
                 if (File.Exists(file)) DirectMcpRegistration.BackUpConfiguration(file, backups);
             }
-            _members.Apply(operations with { PreserveConfigurationProtection = true, ConfigurationBackups = backups });
+            _members.Apply(operations with { PreserveConfigurationProtection = true, CreateNewConfigurationFilesPrivately = false, ConfigurationBackups = backups });
         }
-        catch (IOException error) when (error.Message.Contains("may be incomplete", StringComparison.Ordinal))
+        catch (AiConfigurationIncomplete)
         {
             // The error names the protected backup needed to restore the file, so it is kept.
             throw;
@@ -117,9 +117,21 @@ internal sealed class AiMcpPlan
         DeleteBackups(backups);
     }
 
+    /// <summary>Removes backups best effort; a leftover protected backup must neither mask a failure nor abort a finished sync.</summary>
+    /// <param name="backups">The backups keyed by configuration path.</param>
     static void DeleteBackups(Dictionary<string, string> backups)
     {
-        foreach (var backup in backups.Values) File.Delete(backup);
+        foreach (var backup in backups.Values)
+        {
+            try
+            {
+                File.Delete(backup);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Intentionally ignored: the backup stays protected and unreferenced.
+            }
+        }
     }
 
     static string LaunchProblem(AiManagedMcpServer entry, IReadOnlyList<AiMcpDescriptor> descriptors)
