@@ -1,0 +1,319 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Cratis.Cli.Commands.Ai;
+
+/// <summary>
+/// Records what a synchronization intends to change before it changes anything, so an interrupted run can be retried.
+/// The ownership manifest is written last; until then this journal is the only evidence that a file on disk was put
+/// there by the CLI. It holds paths and content hashes only, never configuration values.
+/// </summary>
+sealed class AiSyncJournal : IDisposable
+{
+    internal const string RelativePath = ".cratis/ai.journal.json";
+    internal const string LockPath = ".cratis/ai.journal.lock";
+    internal const int CurrentVersion = 1;
+    const string FileKind = "file";
+    const string IntegrationKind = "integration";
+    const string InstructionsKind = "instructions";
+    const string McpKind = "mcp";
+    static readonly JsonSerializerOptions _serializerOptions = new() { WriteIndented = true };
+    readonly string _project;
+    readonly AiFileOperations _files;
+    List<AiSyncOperation> _operations = [];
+    FileStream? _lock;
+
+    AiSyncJournal(string project, AiFileOperations files)
+    {
+        _project = project;
+        _files = files;
+    }
+
+    /// <summary>Gets whether an earlier synchronization left its journal behind.</summary>
+    internal bool Pending { get; private set; }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (_lock is null) return;
+        var path = _lock.Name;
+
+        // An open file cannot be removed on Windows, and removing it first elsewhere keeps a late opener off this lock.
+        if (!OperatingSystem.IsWindows()) TryDelete(path);
+        _lock.Dispose();
+        _lock = null;
+        if (OperatingSystem.IsWindows()) TryDelete(path);
+    }
+
+    /// <summary>Takes the synchronization lock and reads the journal an interrupted run left behind.</summary>
+    /// <param name="project">The physical project root.</param>
+    /// <param name="files">The file operations; a dry run neither locks nor writes.</param>
+    /// <returns>The journal.</returns>
+    internal static AiSyncJournal Open(string project, AiFileOperations files)
+    {
+        var journal = new AiSyncJournal(project, files);
+        try
+        {
+            // A project without a .cratis directory has nothing to recover; it is locked once the first write is certain.
+            if (!files.DryRun && Directory.Exists(Path.Combine(project, ".cratis"))) journal.Lock();
+            journal.Read();
+            return journal;
+        }
+        catch
+        {
+            journal.Dispose();
+            throw;
+        }
+    }
+
+    internal static AiSyncOperation Managed(string destination, string source, string? before, string? after) => new(FileKind, destination, before, after, source);
+
+    internal static AiSyncOperation Integration(AiManagedIntegration integration) => new(IntegrationKind, integration.Path, null, null, Integration: integration);
+
+    internal static IEnumerable<AiSyncOperation> Mcp(IEnumerable<AiManagedMcpServer> installed) => installed
+        .GroupBy(entry => entry.Path, StringComparer.Ordinal)
+        .Select(file => new AiSyncOperation(McpKind, file.Key, null, null, Members: [.. file.Select(entry => new AiSyncMember(entry.Harness, entry.Collection, entry.Id))]));
+
+    /// <summary>Describes the project instructions migration; the destination is last because it is written last.</summary>
+    /// <param name="project">The physical project root.</param>
+    /// <param name="migration">The planned migration, if any.</param>
+    /// <returns>The intended writes.</returns>
+    internal static IEnumerable<AiSyncOperation> Instructions(string project, AiProjectInstructions.Migration? migration)
+    {
+        if (migration is null) yield break;
+        var destination = migration.Destination.FullName;
+        if (migration.Index is null)
+        {
+            if (!AiCorpusSynchronizer.PathExists(destination)) yield return Instruction(project, destination, AiCorpusSynchronizer.Hash(File.ReadAllBytes(migration.Source.FullName)));
+            yield break;
+        }
+        foreach (var section in migration.Sections) yield return Instruction(project, section.Path.FullName, AiCorpusSynchronizer.Hash(section.Content));
+        yield return Instruction(project, destination, AiCorpusSynchronizer.Hash(migration.Index));
+    }
+
+    /// <summary>
+    /// Folds the completed operations of an interrupted run into the recorded ownership. An operation is complete only
+    /// when the path holds exactly what the journal expected; content that merely equals the corpus is never adopted.
+    /// </summary>
+    /// <param name="recorded">The ownership manifest on disk.</param>
+    /// <returns>The recovered ownership, and the paths changed since the interruption.</returns>
+    internal AiSyncRecovery Recover(AiInstallationManifest recorded)
+    {
+        if (!Pending) return new(recorded, [], 0);
+        var project = new DirectoryInfo(_project);
+        AiOwnershipPlan.Create(project, new(recorded, [], []), _files, []);
+        var journaled = new AiInstallationManifest(
+            "journal",
+            [.. Of(FileKind).Select(operation => new AiManagedFile(operation.Source!, operation.Path, (operation.After ?? operation.Before)!))],
+            [.. Of(IntegrationKind).Select(operation => operation.Integration!)]);
+        var probe = AiOwnershipPlan.Create(project, new(journaled, [], []), _files, []);
+        var conflicts = new List<string>();
+        var files = recorded.Files.ToDictionary(file => file.Destination, StringComparer.Ordinal);
+        var recovered = 0;
+        foreach (var operation in Of(FileKind).Where(operation => probe.Previous.Files.Any(file => file.Destination == operation.Path)))
+        {
+            var state = File.Exists(probe.FilePath(operation.Path)) ? AiCorpusSynchronizer.Hash(probe.ReadFileBytes(operation.Path)) : null;
+            if (state != operation.After)
+            {
+                if (state is not null && state != operation.Before) conflicts.Add(Changed(operation.Path));
+                continue;
+            }
+            if (state is null) files.Remove(operation.Path);
+            else files[operation.Path] = new(operation.Source!, operation.Path, state);
+            recovered++;
+        }
+
+        var integrations = (recorded.Integrations ?? []).ToDictionary(integration => integration.Path, StringComparer.Ordinal);
+        foreach (var integration in (probe.Previous.Integrations ?? []).Where(probe.Matches))
+        {
+            integrations[integration.Path] = integration;
+            recovered++;
+        }
+
+        var servers = (recorded.McpServers ?? []).ToList();
+        recovered += RecoverMcp(servers);
+        var instructions = InstructionStates(probe, conflicts);
+        if (conflicts.Count == 0) RollBackInstructions(instructions);
+        return new(recorded with { Files = [.. files.Values.OrderBy(file => file.Destination, StringComparer.Ordinal)], Integrations = [.. integrations.Values], McpServers = servers }, conflicts, recovered);
+    }
+
+    /// <summary>Persists the intent of this run before its first write.</summary>
+    /// <param name="operations">Every change the run intends to make.</param>
+    /// <exception cref="AiMcpConfigurationInvalid">When another synchronization left a journal while this one was planned.</exception>
+    internal void Begin(IEnumerable<AiSyncOperation> operations)
+    {
+        if (_files.DryRun) return;
+        if (_lock is null)
+        {
+            Lock();
+            if (File.Exists(AiProjectPaths.Within(_project, RelativePath))) throw Refused("appeared while this synchronization was being planned");
+        }
+        _operations = [.. operations];
+        _files.Journal = this;
+        Save();
+    }
+
+    /// <summary>Records the exact content an MCP client file is about to receive; the content itself is not kept.</summary>
+    /// <param name="path">The file about to be written.</param>
+    /// <param name="content">The content about to be written.</param>
+    internal void BeforeWrite(string path, string content)
+    {
+        var relative = Relative(_project, path);
+        var index = _operations.FindIndex(operation => operation.Kind == McpKind && operation.Path == relative);
+        if (index < 0) return;
+        _operations[index] = _operations[index] with { Before = Current(path), After = AiCorpusSynchronizer.Hash(content) };
+        Save();
+    }
+
+    /// <summary>Removes the journal; call only once the ownership manifest is durable.</summary>
+    internal void Complete()
+    {
+        _files.Journal = null;
+        Pending = false;
+        var path = AiProjectPaths.Within(_project, RelativePath);
+        if (File.Exists(path)) _files.DeleteFile(path);
+    }
+
+    static AiSyncOperation Instruction(string project, string path, string after) => new(InstructionsKind, Relative(project, path), Current(path), after);
+
+    static string Relative(string project, string path) => Path.GetRelativePath(project, path).Replace(Path.DirectorySeparatorChar, '/');
+
+    static string? Current(string path) => File.Exists(path) ? AiCorpusSynchronizer.Hash(File.ReadAllBytes(path)) : null;
+
+    static string Changed(string path) => $"{path} (changed after an interrupted synchronization; restore or remove it, then run again)";
+
+    static AiMcpConfigurationInvalid Refused(string reason) => new($"The AI synchronization journal {RelativePath} {reason}. It records an interrupted synchronization and was kept; run again with a CLI that understands it.");
+
+    static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // A leftover lock file is harmless: it is only held while a synchronization runs.
+        }
+    }
+
+    IEnumerable<AiSyncOperation> Of(string kind) => _operations.Where(operation => operation.Kind == kind);
+
+    int RecoverMcp(List<AiManagedMcpServer> servers)
+    {
+        var recovered = 0;
+        foreach (var operation in Of(McpKind).Where(operation => operation.After is not null && Current(AiProjectPaths.Within(_project, operation.Path)) == operation.After))
+        {
+            var members = new AiMcpMembers(_project);
+            foreach (var member in operation.Members ?? [])
+            {
+                if (members.Get(operation.Path, member.Collection, member.Id) is not JsonObject installed) continue;
+                servers.RemoveAll(server => server.Path == operation.Path && server.Collection == member.Collection && server.Id == member.Id);
+                servers.Add(new(member.Harness, operation.Path, member.Collection, member.Id, installed.DeepClone().AsObject()));
+                recovered++;
+            }
+        }
+        return recovered;
+    }
+
+    List<(AiSyncOperation Operation, string Path, string? State)> InstructionStates(AiOwnershipPlan probe, List<string> conflicts)
+    {
+        var states = new List<(AiSyncOperation Operation, string Path, string? State)>();
+        foreach (var operation in Of(InstructionsKind))
+        {
+            if (!AiProjectInstructions.IsProjectOwned(operation.Path)) throw AiOwnershipPlan.Invalid("journal", operation.Path);
+            var path = Path.Combine(_project, operation.Path);
+            probe.BeforeMutation(path, "recover");
+            var state = Current(path);
+            if (state is not null && state != operation.Before && state != operation.After) conflicts.Add(Changed(operation.Path));
+            states.Add((operation, path, state));
+        }
+        return states;
+    }
+
+    /// <summary>
+    /// Removes the concern files of a split that never replaced the instructions, so the split is planned afresh from
+    /// the untouched source. Only files that did not exist before and hold exactly the journaled content are removed.
+    /// </summary>
+    /// <param name="instructions">The journaled instruction writes and what is on disk now.</param>
+    void RollBackInstructions(List<(AiSyncOperation Operation, string Path, string? State)> instructions)
+    {
+        if (instructions.Count < 2 || instructions[^1].State == instructions[^1].Operation.After) return;
+        foreach (var entry in instructions.Where(entry => entry.Operation.Before is null && entry.State is not null && entry.State == entry.Operation.After))
+        {
+            _files.DeleteFile(entry.Path);
+        }
+        var concerns = Path.GetDirectoryName(instructions[0].Path);
+        if (!_files.DryRun && Directory.Exists(concerns) && !Directory.EnumerateFileSystemEntries(concerns).Any()) _files.DeleteDirectory(concerns);
+    }
+
+    void Lock()
+    {
+        var path = AiProjectPaths.Within(_project, LockPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            _lock = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            throw new AiMcpConfigurationInvalid($"Another 'cratis ai' synchronization holds {LockPath}. Wait for it to finish, then run again.");
+        }
+    }
+
+    void Read()
+    {
+        var path = AiProjectPaths.Within(_project, RelativePath);
+        if (!File.Exists(path)) return;
+        int version;
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            version = root.ValueKind == JsonValueKind.Object && root.TryGetProperty(nameof(AiSyncJournalDocument.Version), out var value) && value.TryGetInt32(out var number) ? number : 0;
+            if (version == CurrentVersion) _operations = [.. root.Deserialize<AiSyncJournalDocument>()?.Operations ?? []];
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentNullException or InvalidOperationException)
+        {
+            throw Refused("could not be read");
+        }
+        if (version != CurrentVersion) throw Refused($"has version {version}, which this CLI does not understand");
+        Pending = true;
+    }
+
+    void Save()
+    {
+        var path = AiProjectPaths.Within(_project, RelativePath);
+        _files.CreateDirectoryFor(path);
+        _files.WriteAllTextAtomically(path, JsonSerializer.Serialize(new AiSyncJournalDocument(CurrentVersion, _operations), _serializerOptions));
+    }
+}
+
+/// <summary>The persisted journal.</summary>
+/// <param name="Version">The format version; an unknown version is refused, never interpreted.</param>
+/// <param name="Operations">The intended changes.</param>
+sealed record AiSyncJournalDocument(int Version, IReadOnlyList<AiSyncOperation> Operations);
+
+/// <summary>One intended change.</summary>
+/// <param name="Kind">What is changed: a managed file, a harness link, a project instructions file, or an MCP client file.</param>
+/// <param name="Path">The managed destination for a file, otherwise the path relative to the project.</param>
+/// <param name="Before">The content hash before the change; null when absent.</param>
+/// <param name="After">The content hash expected after the change; null when removed or not yet known.</param>
+/// <param name="Source">The corpus source of a managed file.</param>
+/// <param name="Integration">The harness link to own.</param>
+/// <param name="Members">The MCP members to own, by name only.</param>
+sealed record AiSyncOperation(string Kind, string Path, string? Before, string? After, string? Source = null, AiManagedIntegration? Integration = null, IReadOnlyList<AiSyncMember>? Members = null);
+
+/// <summary>The identity of an MCP member the run installs; its value is never journaled.</summary>
+/// <param name="Harness">The native harness adapter.</param>
+/// <param name="Collection">The server collection.</param>
+/// <param name="Id">The member name.</param>
+sealed record AiSyncMember(string Harness, string Collection, string Id);
+
+/// <summary>What an interrupted run is known to have completed.</summary>
+/// <param name="Manifest">The recorded ownership with the completed operations folded in.</param>
+/// <param name="Conflicts">Paths that hold neither the content from before the run nor the content it intended.</param>
+/// <param name="Recovered">How many completed operations were found.</param>
+sealed record AiSyncRecovery(AiInstallationManifest Manifest, IReadOnlyList<string> Conflicts, int Recovered);

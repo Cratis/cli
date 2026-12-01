@@ -48,6 +48,16 @@ sealed class AiCorpusInstaller(
         .Where(file => AiCorpusFileModes.Change(file.Path, file.Content, file.Source) is { } mode && AiCorpusFileModes.Adds(file.Path, mode) && !AiCorpusFileModes.CanChange(file.Path))
         .Select(file => $"{file.Destination} (it must become executable, but its file mode cannot be changed here; another user may own it, or the file system may refuse mode changes)")];
 
+    /// <summary>Describes every file and link change before any is made, with the content each path holds now and afterward.</summary>
+    /// <returns>The intended changes, for the synchronization journal.</returns>
+    internal IEnumerable<AiSyncOperation> PlannedOperations() =>
+    [
+        .. desired.Values.Select(asset => AiSyncJournal.Managed(asset.Destination, asset.Source, CurrentHash(asset.Destination), AiCorpusSynchronizer.Hash(MarkedContent(asset)))),
+        .. previous.Files.Where(file => !desired.ContainsKey(file.Destination) && File.Exists(ManagedPath(file.Destination)))
+            .Select(file => AiSyncJournal.Managed(file.Destination, file.Source, CurrentHash(file.Destination), null)),
+        .. integrations.Values.Where(plan => !IsUserOwned(plan)).Select(AiSyncJournal.Integration)
+    ];
+
     internal (List<AiManagedFile> Files, List<AiManagedIntegration> Integrations) Apply()
     {
         var files = InstallAssets();
@@ -59,6 +69,8 @@ sealed class AiCorpusInstaller(
     static string MarkedContent(AiCorpusAsset asset) => AiCorpusMarker.Add(asset.Source, asset.Path, File.ReadAllText(asset.Path));
 
     string ManagedPath(string destination) => ownership.FilePath(destination);
+
+    string? CurrentHash(string destination) => File.Exists(ManagedPath(destination)) ? AiCorpusSynchronizer.Hash(ownership.ReadFileBytes(destination)) : null;
 
     List<AiManagedFile> InstallAssets()
     {

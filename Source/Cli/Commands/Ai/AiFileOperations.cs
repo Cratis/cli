@@ -33,6 +33,9 @@ public sealed record AiFileOperations(bool DryRun)
 
     internal AiOwnershipPlan? Ownership { get; set; }
 
+    /// <summary>Gets or sets the journal told what an MCP client file is about to receive.</summary>
+    internal AiSyncJournal? Journal { get; set; }
+
     internal Action<string, string>? ObserveDestination { get; init; }
 
     internal Action<string, UnixFileMode>? SetReplacementUnixFileMode { get; init; }
@@ -157,6 +160,7 @@ public sealed record AiFileOperations(bool DryRun)
     {
         Guard(path, "write");
         if (DryRun) return;
+        Journal?.BeforeWrite(path, content);
         if (PreserveConfigurationProtection && File.Exists(path))
         {
             var mayHaveWritten = false;
