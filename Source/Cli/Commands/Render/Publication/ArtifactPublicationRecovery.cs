@@ -21,9 +21,12 @@ internal static class ArtifactPublicationRecovery
         }
 
         Validate(journal);
+
+        // Refuse before any restore: an unidentified entry must leave every file and the manifest as found.
+        ArtifactPublicationStorage.VerifyControl(destination, journal);
         if (journal.ManifestPublished || !journal.BackupsComplete)
         {
-            ArtifactPublicationStorage.Cleanup(destination);
+            ArtifactPublicationStorage.Cleanup(destination, journal);
             return true;
         }
 
@@ -41,7 +44,7 @@ internal static class ArtifactPublicationRecovery
         }
 
         RestoreManifest(destination, journal.PreviousManifestJson);
-        ArtifactPublicationStorage.Cleanup(destination);
+        ArtifactPublicationStorage.Cleanup(destination, journal);
         return true;
     }
 
@@ -57,7 +60,8 @@ internal static class ArtifactPublicationRecovery
             throw new UnsafeArtifactPublication("An unmanaged .cratis-render control directory already exists.");
         }
 
-        ArtifactPublicationStorage.Cleanup(destination);
+        // Without a journal nothing but the ignore file is identified; any other entry is refused, never deleted.
+        ArtifactPublicationStorage.Cleanup(destination, null);
         return true;
     }
 
