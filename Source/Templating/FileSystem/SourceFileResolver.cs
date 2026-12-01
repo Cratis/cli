@@ -48,7 +48,7 @@ public static class SourceFileResolver
             }
 
             var (include, exclude, copyOnly, renames) = EffectiveRules(source, scope);
-            var sourceRoot = Path.GetFullPath(Path.Combine(templateRoot, source.Source));
+            var sourceRoot = TemplateRoot.Resolve(templateRoot, source.Source, "source");
             if (!Directory.Exists(sourceRoot))
             {
                 continue;
@@ -61,6 +61,7 @@ public static class SourceFileResolver
                 {
                     continue;
                 }
+                TemplateRoot.EnsureContained(templateRoot, file, "source file");
                 planned.Add(new PlannedFile(
                     relative,
                     sourceRoot,

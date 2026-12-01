@@ -248,7 +248,7 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
         {
             return text;
         }
-        var includePath = Path.Combine(templateRoot, operation.IncludePath);
+        var includePath = TemplateRoot.Resolve(templateRoot, operation.IncludePath, "include path");
         if (!File.Exists(includePath))
         {
             throw new InvalidTemplateManifest($"include operation references missing file '{operation.IncludePath}'.");
