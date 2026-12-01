@@ -22,8 +22,12 @@ internal static class ChildProcess
 {
     internal const int TailLimit = 1024 * 1024;
 
+    static readonly TimeSpan _drainGrace = TimeSpan.FromMilliseconds(250);
+
     /// <summary>
     /// Starts the process, drains its redirected streams concurrently with the wait and returns the result.
+    /// A descendant that keeps a pipe open after the process ends cannot hold the caller: after a short
+    /// grace the drains are abandoned and what was captured so far is returned.
     /// </summary>
     /// <param name="startInfo">The process to start.</param>
     /// <param name="cancellationToken">Cancels the run; the process tree is killed and awaited first.</param>
@@ -36,51 +40,91 @@ internal static class ChildProcess
             return null;
         }
 
-        var output = startInfo.RedirectStandardOutput ? Drain(process.StandardOutput) : Task.FromResult(string.Empty);
-        var error = startInfo.RedirectStandardError ? Drain(process.StandardError) : Task.FromResult(string.Empty);
+        var output = new TailBuffer();
+        var error = new TailBuffer();
+        var drains = Task.WhenAll(
+            startInfo.RedirectStandardOutput ? Drain(process.StandardOutput, output) : Task.CompletedTask,
+            startInfo.RedirectStandardError ? Drain(process.StandardError, error) : Task.CompletedTask);
         try
         {
             await process.WaitForExitAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {
-            await Terminate(process, output, error);
+            Kill(process);
+            await process.WaitForExitAsync(CancellationToken.None);
+            await Settle(drains);
             throw;
         }
 
-        await Task.WhenAll(output, error);
-        return new ChildProcessResult(process.ExitCode, await output, await error);
+        await Settle(drains);
+        return new ChildProcessResult(process.ExitCode, output.ToString(), error.ToString());
     }
 
-    static async Task Terminate(Process process, Task output, Task error)
+    static void Kill(Process process)
     {
         try
         {
             process.Kill(entireProcessTree: true);
         }
-        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
         {
-            // The process already exited.
+            // The process already exited, or part of its tree could not be killed; cancellation still wins.
         }
-
-        await process.WaitForExitAsync(CancellationToken.None);
-        await Task.WhenAll(output, error);
     }
 
-    static async Task<string> Drain(StreamReader reader)
+    static async Task Settle(Task drains)
     {
-        var tail = new StringBuilder();
-        var buffer = new char[4096];
-        int read;
-        while ((read = await reader.ReadAsync(buffer)) > 0)
+        try
         {
-            tail.Append(buffer, 0, read);
-            if (tail.Length > TailLimit * 2)
+            await drains.WaitAsync(_drainGrace);
+        }
+        catch (TimeoutException)
+        {
+            // A descendant outside the process tree still holds the pipe; keep what was captured.
+        }
+    }
+
+    static async Task Drain(StreamReader reader, TailBuffer tail)
+    {
+        var buffer = new char[4096];
+        try
+        {
+            int read;
+            while ((read = await reader.ReadAsync(buffer)) > 0)
             {
-                tail.Remove(0, tail.Length - TailLimit);
+                tail.Append(buffer, read);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
+        {
+            // The pipe was closed while draining; the tail captured so far stands.
+        }
+    }
+
+    sealed class TailBuffer
+    {
+        readonly StringBuilder _text = new();
+        readonly object _lock = new();
+
+        public void Append(char[] buffer, int count)
+        {
+            lock (_lock)
+            {
+                _text.Append(buffer, 0, count);
+                if (_text.Length > TailLimit * 2)
+                {
+                    _text.Remove(0, _text.Length - TailLimit);
+                }
             }
         }
 
-        return tail.Length > TailLimit ? tail.ToString(tail.Length - TailLimit, TailLimit) : tail.ToString();
+        public override string ToString()
+        {
+            lock (_lock)
+            {
+                return _text.Length > TailLimit ? _text.ToString(_text.Length - TailLimit, TailLimit) : _text.ToString();
+            }
+        }
     }
 }

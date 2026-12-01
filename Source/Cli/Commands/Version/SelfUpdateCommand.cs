@@ -6,6 +6,7 @@ using Cratis.Cli.Commands.Build;
 using Cratis.Cli.Commands.ReleaseNotes;
 using Cratis.Cli.Commands.Run;
 using Cratis.Cli.Templates;
+using Cratis.Templating.PostActions;
 
 namespace Cratis.Cli.Commands.Version;
 
@@ -202,9 +203,10 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             return completed?.ExitCode == ExitCodes.Success;
         }
 
+        // Install and update processes run to completion: killing one mid-install could leave a broken install.
         async Task<int?> RunProcess(ProcessStartInfo? processStartInfo)
         {
-            var completed = processStartInfo is null ? null : await ChildProcess.Run(processStartInfo, cancellationToken);
+            var completed = processStartInfo is null ? null : await ChildProcess.Run(processStartInfo, CancellationToken.None);
             if (completed is null)
             {
                 return ReportProcessNotStarted();

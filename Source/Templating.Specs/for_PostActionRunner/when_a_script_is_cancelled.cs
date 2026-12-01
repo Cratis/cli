@@ -9,6 +9,8 @@ namespace Cratis.Templating.Specs.for_PostActionRunner;
 
 public class when_a_script_is_cancelled : a_runner
 {
+    public static bool NonWindows => !OperatingSystem.IsWindows();
+
     Exception? _exception;
     TimeSpan _elapsed;
 
@@ -28,7 +30,7 @@ public class when_a_script_is_cancelled : a_runner
                 }),
                 ResultFor(Path.GetTempPath()),
                 ScriptPolicy.Allow,
-                cancellation.Token);
+                cancellation.Token).WaitAsync(TimeSpan.FromSeconds(10));
         }
         catch (Exception exception)
         {
@@ -38,7 +40,7 @@ public class when_a_script_is_cancelled : a_runner
         _elapsed = stopwatch.Elapsed;
     }
 
-    [Fact] void should_surface_the_cancellation() => (_exception is OperationCanceledException).ShouldBeTrue();
+    [Fact(Skip = "Requires a Unix shell.", SkipUnless = nameof(NonWindows))] void should_surface_the_cancellation() => (_exception is OperationCanceledException).ShouldBeTrue();
 
-    [Fact] void should_return_once_the_process_tree_is_gone() => (_elapsed < TimeSpan.FromSeconds(30)).ShouldBeTrue();
+    [Fact(Skip = "Requires a Unix shell.", SkipUnless = nameof(NonWindows))] void should_return_once_the_process_tree_is_gone() => (_elapsed < TimeSpan.FromSeconds(30)).ShouldBeTrue();
 }

@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Cratis.Templating;
+using Cratis.Templating.PostActions;
 using NuGet.Versioning;
 
 namespace Cratis.Cli;
