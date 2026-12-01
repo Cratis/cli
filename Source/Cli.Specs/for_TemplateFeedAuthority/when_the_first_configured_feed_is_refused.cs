@@ -16,10 +16,8 @@ public class when_the_first_configured_feed_is_refused : given.a_feed
         _root = Directory.CreateTempSubdirectory("cratis-feeds-").FullName;
         var config = new XElement("configuration",
             new XElement("packageSources",
-                Entry("first", new Uri(HttpOrigin, "index.json").AbsoluteUri),
-                Entry("next", new Uri(HttpOrigin, "later/index.json").AbsoluteUri)),
-            new XElement("packageSourceCredentials",
-                new XElement("first", Entry("Username", "sample-user"), Entry("ClearTextPassword", "sample-key"))));
+                Entry("first", new UriBuilder(HttpOrigin) { UserName = "sample-user", Path = "index.json" }.Uri.AbsoluteUri),
+                Entry("next", new Uri(HttpOrigin, "later/index.json").AbsoluteUri)));
         config.Save(Path.Combine(_root, "nuget.config"));
     }
 
