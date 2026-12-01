@@ -36,19 +36,19 @@ public sealed class StageOwnership : IDisposable
     }
 
     /// <summary>
+    /// Gets the arguments to start Docker with, extended so the container it creates can be identified.
+    /// </summary>
+    public IReadOnlyList<string> Arguments { get; }
+
+    /// <summary>
     /// How long confirming removal may take in total. It is its own budget, independent of the cancelled start.
     /// </summary>
-    public static TimeSpan CleanupTimeout { get; set; } = TimeSpan.FromSeconds(20);
+    internal static TimeSpan CleanupTimeout { get; set; } = TimeSpan.FromSeconds(20);
 
     /// <summary>
     /// How long a creation that was in flight is given to show up before it is treated as never having happened.
     /// </summary>
-    public static TimeSpan SettleTimeout { get; set; } = TimeSpan.FromSeconds(5);
-
-    /// <summary>
-    /// Gets the arguments to start Docker with, extended so the container it creates can be identified.
-    /// </summary>
-    public IReadOnlyList<string> Arguments { get; }
+    internal static TimeSpan SettleTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Prepares the tracking for one start.
@@ -99,19 +99,8 @@ public sealed class StageOwnership : IDisposable
 
         var started = Stopwatch.GetTimestamp();
         var id = await Resolve(creationPending, started);
-        if (id is null) return _settled || Unresolved(_name, "its creation could not be ruled out");
-
-        while (Remaining(started, CleanupTimeout) > TimeSpan.Zero)
-        {
-            await DockerCli.Query(StageContainer.BuildRemoveArguments(id), Remaining(started, CleanupTimeout));
-            var exists = await DockerCli.Query(StageContainer.BuildExistsArguments(id), Remaining(started, CleanupTimeout));
-            if (exists.Succeeded && string.IsNullOrWhiteSpace(exists.Output)) return true;
-
-            var pause = Remaining(started, CleanupTimeout);
-            if (pause > TimeSpan.Zero) await Task.Delay(pause < StageReadiness.PollInterval ? pause : StageReadiness.PollInterval, CancellationToken.None);
-        }
-
-        return Unresolved(id, "it could not be confirmed removed");
+        if (id is null) return _settled || Unidentified();
+        return await RemoveConfirmed(id, started) || Unresolved(id, "it could not be confirmed removed");
     }
 
     /// <inheritdoc/>
@@ -129,9 +118,30 @@ public sealed class StageOwnership : IDisposable
 
     static TimeSpan Remaining(long started, TimeSpan within) => within - Stopwatch.GetElapsedTime(started);
 
+    static async Task<bool> RemoveConfirmed(string id, long started)
+    {
+        while (Remaining(started, CleanupTimeout) > TimeSpan.Zero)
+        {
+            await DockerCli.Query(StageContainer.BuildRemoveArguments(id), Remaining(started, CleanupTimeout));
+            var exists = await DockerCli.Query(StageContainer.BuildExistsArguments(id), Remaining(started, CleanupTimeout));
+            if (exists.Succeeded && string.IsNullOrWhiteSpace(exists.Output)) return true;
+
+            var pause = Remaining(started, CleanupTimeout);
+            if (pause > TimeSpan.Zero) await Task.Delay(pause < StageReadiness.PollInterval ? pause : StageReadiness.PollInterval, CancellationToken.None);
+        }
+
+        return false;
+    }
+
     bool Unresolved(string identity, string reason)
     {
         Console.Error.WriteLine($"Stage container {identity} (name {_name}): {reason}. Run 'docker rm -f {identity}' and check 'docker ps -a'.");
+        return false;
+    }
+
+    bool Unidentified()
+    {
+        Console.Error.WriteLine($"Stage container for '{_name}': its creation could not be ruled out. Find it with 'docker ps -a --no-trunc --filter label={StageContainer.OperationLabel}={_operation}' and remove it by id.");
         return false;
     }
 
