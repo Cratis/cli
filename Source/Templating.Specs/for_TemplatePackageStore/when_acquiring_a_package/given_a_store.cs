@@ -24,6 +24,15 @@ public class given_a_store : Specification
         PublishPackage("Test.Pkg", "1.1.0");
     }
 
+    protected string ScopeRoot(NuGetFeed feed) => Path.Combine(StoreRoot, FeedIdentity.ScopeOf(feed));
+
+    protected string SeedCache(NuGetFeed feed, string id, string version, string? marker = null)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(ScopeRoot(feed), id, version)).FullName;
+        File.WriteAllText(Path.Combine(directory, ".cratis-complete"), marker ?? System.Text.Json.JsonSerializer.Serialize(new { Feed = FeedIdentity.Of(feed) }));
+        return directory;
+    }
+
     protected void PublishPackage(string id, string version)
     {
         using var stream = File.Create(Path.Combine(FeedRoot, $"{id}.{version}.nupkg"));

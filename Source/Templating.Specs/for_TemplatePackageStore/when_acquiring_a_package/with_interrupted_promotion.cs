@@ -25,8 +25,8 @@ public class with_interrupted_promotion : given_a_store
         Directory.Move(destination, backup);
         var stage = Directory.CreateDirectory(Path.Combine(StoreRoot, $".cratis-stage-{key}-{Guid.NewGuid():N}")).FullName;
         var unrelated = Directory.CreateDirectory(Path.Combine(StoreRoot, ".cratis-stage-other")).FullName;
-        var unavailable = new NuGetFeed("offline", Path.Combine(FeedRoot, "missing"));
-        (await Store.Acquire(unavailable, "Test.Pkg", "1.0.0")).ShouldEqual(destination);
+        File.Delete(Path.Combine(FeedRoot, "Test.Pkg.1.0.0.nupkg"));
+        (await Store.Acquire(Feed, "Test.Pkg", "1.0.0")).ShouldEqual(destination);
         File.Exists(Path.Combine(destination, ".cratis-complete")).ShouldBeTrue();
         Directory.Exists(backup).ShouldBeFalse();
         Directory.Exists(stage).ShouldBeFalse();

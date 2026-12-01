@@ -11,12 +11,17 @@ public class with_validated_store_paths : Specification
 {
     string _root = null!;
     string _storeRoot = null!;
+    string _scope = null!;
+    NuGetFeed _feed = null!;
     TemplatePackageSource _source = null!;
 
     void Establish()
     {
         _root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "cratis-source-specs", Guid.NewGuid().ToString("N"))).FullName;
         _storeRoot = Directory.CreateDirectory(Path.Combine(_root, "store")).FullName;
+        File.WriteAllText(Path.Combine(_root, "nuget.config"), $"<configuration><packageSources><clear/><add key=\"local\" value=\"{Path.Combine(_root, "feed")}\"/></packageSources></configuration>");
+        _feed = NuGetConfig.DiscoverFeeds(_root)[0];
+        _scope = Path.Combine(_storeRoot, FeedIdentity.ScopeOf(_feed));
         _source = new TemplatePackageSource(_storeRoot, _root);
     }
 
@@ -25,7 +30,7 @@ public class with_validated_store_paths : Specification
     [InlineData("Test.Pkg", "../../outside")]
     void should_treat_invalid_catalog_tokens_as_not_acquired(string id, string version)
     {
-        var outside = Directory.CreateDirectory(Path.GetFullPath(Path.Combine(_storeRoot, id, version))).FullName;
+        var outside = Directory.CreateDirectory(Path.GetFullPath(Path.Combine(_scope, id, version))).FullName;
         File.WriteAllText(Path.Combine(outside, ".cratis-complete"), string.Empty);
         _source.FindAcquired(id, version).ShouldBeNull();
         _source.AcquiredVersions(id).ShouldBeEmpty();
@@ -40,26 +45,29 @@ public class with_validated_store_paths : Specification
     {
         var outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
         await File.WriteAllTextAsync(Path.Combine(outside, ".cratis-complete"), string.Empty, TestContext.Current.CancellationToken);
-        var destination = Directory.CreateDirectory(Path.Combine(_storeRoot, "Test.Pkg", "1.0.0")).FullName;
-        await File.WriteAllTextAsync(Path.Combine(destination, ".cratis-complete"), string.Empty, TestContext.Current.CancellationToken);
+        var destination = Directory.CreateDirectory(Path.Combine(_scope, "Test.Pkg", "1.0.0")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(destination, ".cratis-complete"), System.Text.Json.JsonSerializer.Serialize(new { Feed = FeedIdentity.Of(_feed) }), TestContext.Current.CancellationToken);
         CreateLink(linkedPart, destination, outside);
         var store = new TemplatePackageStore(_storeRoot);
-        var error = await Catch.Exception(() => store.Acquire(new NuGetFeed("unused", outside), "Test.Pkg", "1.0.0"));
+        var error = await Catch.Exception(() => store.Acquire(_feed, "Test.Pkg", "1.0.0"));
         error.ShouldBeOfExactType<TemplatePackageAcquisitionError>();
         _source.FindAcquired("Test.Pkg", "1.0.0").ShouldBeNull();
         _source.AcquiredVersions("Test.Pkg").ShouldBeEmpty();
     }
 
     [Fact]
-    void should_recognize_valid_legacy_caches_and_ignore_invalid_version_names()
+    void should_recognize_caches_from_the_configured_feed_and_ignore_invalid_version_names_and_legacy_entries()
     {
         foreach (var version in new[] { "1.0.0+build.7", "not-a-version" })
         {
-            var directory = Directory.CreateDirectory(Path.Combine(_storeRoot, "Test.Pkg", version)).FullName;
-            File.WriteAllText(Path.Combine(directory, ".cratis-complete"), "legacy");
+            var directory = Directory.CreateDirectory(Path.Combine(_scope, "Test.Pkg", version)).FullName;
+            File.WriteAllText(Path.Combine(directory, ".cratis-complete"), System.Text.Json.JsonSerializer.Serialize(new { Feed = FeedIdentity.Of(_feed) }));
         }
+        var legacy = Directory.CreateDirectory(Path.Combine(_storeRoot, "Test.Pkg", "9.9.9")).FullName;
+        File.WriteAllText(Path.Combine(legacy, ".cratis-complete"), "legacy");
         _source.AcquiredVersions("Test.Pkg").ShouldContainOnly("1.0.0+build.7");
-        _source.FindAcquired("Test.Pkg", "1.0.0+build.7").ShouldEqual(Path.Combine(_storeRoot, "Test.Pkg", "1.0.0+build.7"));
+        _source.FindAcquired("Test.Pkg", "1.0.0+build.7").ShouldEqual(Path.Combine(_scope, "Test.Pkg", "1.0.0+build.7"));
+        _source.FindAcquired("Test.Pkg", "9.9.9").ShouldBeNull();
     }
 
     static void CreateLink(string linkedPart, string destination, string outside)
