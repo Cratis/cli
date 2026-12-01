@@ -19,6 +19,9 @@ public sealed record AiFileOperations(bool DryRun)
     /// <summary>Gets whether Direct MCP client writes retain an existing inode and its complete protection.</summary>
     internal bool PreserveConfigurationProtection { get; init; }
 
+    /// <summary>Gets whether a configuration file that does not exist yet is created with restrictive access.</summary>
+    internal bool CreateNewConfigurationFilesPrivately { get; init; } = true;
+
     /// <summary>Gets the protected backups to name if a Direct configuration rewrite fails.</summary>
     internal IReadOnlyDictionary<string, string>? ConfigurationBackups { get; init; }
 
@@ -162,18 +165,17 @@ public sealed record AiFileOperations(bool DryRun)
                 if (original is null) throw new IOException("No planned original configuration was supplied.");
                 AiConfigurationFile.Write(path, content, System.Text.Encoding.UTF8.GetBytes(original), beforeReplace, BeforeConfigurationOpen, WriteConfigurationContent, () => mayHaveWritten = true);
             }
-            catch (IOException error)
+            catch (Exception error) when (mayHaveWritten && ConfigurationBackups?.ContainsKey(path) == true)
             {
-                if (mayHaveWritten && ConfigurationBackups?.ContainsKey(path) == true)
-                {
-                    throw new IOException($"Direct MCP configuration '{path}' may be incomplete. Verify that the path still names the original file and is not a link before restoring the content of backup '{ConfigurationBackups[path]}' into the existing file. {error.Message}", error);
-                }
-                if (mayHaveWritten) throw;
+                throw new AiConfigurationIncomplete($"Direct MCP configuration '{path}' may be incomplete. Verify that the path still names the original file and is not a link before restoring the content of backup '{ConfigurationBackups[path]}' into the existing file. {error.Message}", error);
+            }
+            catch (IOException error) when (!mayHaveWritten)
+            {
                 throw new IOException($"Direct MCP configuration '{path}' was refused; nothing was written. Review the current file and retry; do not overwrite concurrent changes. {error.Message}", error);
             }
             return;
         }
-        ReplaceTextAtomically(path, content, beforeReplace, PreserveConfigurationProtection);
+        ReplaceTextAtomically(path, content, beforeReplace, PreserveConfigurationProtection && CreateNewConfigurationFilesPrivately);
     }
 
     void ReplaceTextAtomically(string path, string content, Action? beforeReplace, bool preserveConfigurationProtection)

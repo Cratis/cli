@@ -12,6 +12,9 @@ on:
       - 'Source/Cli.Specs/Cli.Specs.csproj'
       - 'Source/Cli.Specs/for_PrivateConfigurationReplacement/**'
       - 'Source/Cli.Specs/for_DesktopMcp/given/windows_only.cs'
+      - 'Source/Cli.Specs/for_AiMcpRegistration/**'
+      - 'Source/Cli/Commands/Ai/**'
+      - 'Source/Cli/Commands/Direct/DirectMcpRegistration.cs'
       - 'global.json'
       - '*.props'
       - '*.targets'
@@ -46,13 +49,16 @@ jobs:
         shell: pwsh
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'windows-private-configuration.trx'
-          dotnet Source/Cli.Specs/bin/Release/net11.0/Cratis.Cli.Specs.dll -filterVSTest 'FullyQualifiedName~for_PrivateConfigurationReplacement.on_windows.' -result-trx $report
+          dotnet Source/Cli.Specs/bin/Release/net11.0/Cratis.Cli.Specs.dll -filterVSTest 'FullyQualifiedName~for_PrivateConfigurationReplacement.on_windows.|FullyQualifiedName~for_AiMcpRegistration.on_windows.' -result-trx $report
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$results = Get-Content -LiteralPath $report -Raw
           $counts = $results.TestRun.ResultSummary.Counters
           $executed = [int]$counts.executed
           $passed = [int]$counts.passed
           Write-Host "Windows ACL specs: $executed executed, $passed passed."
+          $corpusIds = @($results.TestRun.TestDefinitions.UnitTest | Where-Object { $_.TestMethod.className -like '*.for_AiMcpRegistration.on_windows.*' } | ForEach-Object { $_.id })
+          $corpus = @($results.TestRun.Results.UnitTestResult | Where-Object { $corpusIds -contains $_.testId -and $_.outcome -eq 'Passed' }).Count
+          if ($corpus -le 0) { throw 'Expected a positive number of executed corpus MCP Windows ACL specs.' }
           if ($executed -le 0 -or $passed -ne $executed -or $executed -ne [int]$counts.total) {
             throw 'Expected a positive number of Windows ACL specs and no failures or skips.'
           }
