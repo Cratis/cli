@@ -13,11 +13,7 @@ internal sealed class ProjectEnvironmentFiles(string projectRoot)
 {
     readonly string _prefix = Path.EndsInDirectorySeparator(projectRoot) ? projectRoot : projectRoot + Path.DirectorySeparatorChar;
 
-    internal static bool IsLink(FileSystemInfo entry)
-    {
-        var attributes = entry.Attributes;
-        return (attributes != (FileAttributes)(-1) && attributes.HasFlag(FileAttributes.ReparsePoint)) || entry.LinkTarget is not null;
-    }
+    internal static bool IsLink(FileSystemInfo entry) => entry.LinkTarget is not null;
 
     internal void Check(string path)
     {
