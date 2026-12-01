@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Cli.Commands.Direct;
+
 namespace Cratis.Cli.Commands.Ai;
 
 /// <summary>
@@ -84,7 +86,30 @@ internal sealed class AiMcpPlan
             var path = AiProjectPaths.Within(_project, root);
             if (!Directory.Exists(path)) operations.CreateDirectory(path);
         }
-        _members.Apply(operations);
+        if (operations.DryRun)
+        {
+            _members.Apply(operations);
+            return;
+        }
+
+        ApplyPreservingProtection(operations);
+    }
+
+    /// <summary>Removes backups best effort; a leftover protected backup must neither mask a failure nor abort a finished sync.</summary>
+    /// <param name="backups">The backups keyed by configuration path.</param>
+    static void DeleteBackups(Dictionary<string, string> backups)
+    {
+        foreach (var backup in backups.Values)
+        {
+            try
+            {
+                File.Delete(backup);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Intentionally ignored: the backup stays protected and unreferenced.
+            }
+        }
     }
 
     static string LaunchProblem(AiManagedMcpServer entry, IReadOnlyList<AiMcpDescriptor> descriptors)
@@ -100,6 +125,43 @@ internal sealed class AiMcpPlan
         if (settings?.Enabled == false) return $"MCP {id} is disabled but still registered; run 'cratis ai update'.";
         var root = settings?.Root;
         return root is not null && !Directory.Exists(AiProjectPaths.Within(project, root)) ? $"MCP model directory missing: {root}" : null;
+    }
+
+    /// <summary>
+    /// Rewrites existing MCP client files in place after a protected backup, exactly as a direct registration does,
+    /// so they keep their inode and complete access control. Ordinary corpus assets never take this path.
+    /// </summary>
+    /// <param name="operations">The file operations, which are not a dry run.</param>
+    void ApplyPreservingProtection(AiFileOperations operations)
+    {
+        Dictionary<string, string> backups = [with(StringComparer.Ordinal)];
+        try
+        {
+            BackUpExistingFiles(backups);
+            _members.Apply(operations with { PreserveConfigurationProtection = true, CreateNewConfigurationFilesPrivately = false, ConfigurationBackups = backups });
+        }
+        catch (AiConfigurationIncomplete)
+        {
+            // The error names the protected backup needed to restore the file, so it is kept.
+            throw;
+        }
+        catch
+        {
+            DeleteBackups(backups);
+            throw;
+        }
+        DeleteBackups(backups);
+    }
+
+    /// <summary>Makes a protected backup of every planned MCP client file that already exists.</summary>
+    /// <param name="backups">The backups made so far, keyed by configuration path.</param>
+    void BackUpExistingFiles(Dictionary<string, string> backups)
+    {
+        foreach (var relative in _members.Changes.Select(change => change.Path).Distinct(StringComparer.Ordinal))
+        {
+            var file = AiProjectPaths.Within(_project, relative);
+            if (File.Exists(file)) DirectMcpRegistration.BackUpConfiguration(file, backups);
+        }
     }
 
     List<AiManagedMcpServer> PlanServer(AiMcpDescriptor descriptor, AiConfiguration configuration, IReadOnlyList<string> previousExtensions, bool hasPiBridge)
