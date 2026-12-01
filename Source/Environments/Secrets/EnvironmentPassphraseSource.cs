@@ -12,18 +12,27 @@ public class EnvironmentPassphraseSource(IPassphraseSource? fallback = null, boo
 {
     /// <inheritdoc/>
     public string GetPassphrase() =>
-        Read(PassphraseSources.PassphraseVariable, PassphraseSources.PassphraseFileVariable) ??
+        Read(PassphraseSources.PassphraseVariable, PassphraseSources.PassphraseFileVariable, rejectEmpty: false) ??
         fallback?.GetPassphrase() ??
         throw new EnvironmentException($"No passphrase available. Set {PassphraseSources.PassphraseVariable} or {PassphraseSources.PassphraseFileVariable}, or run interactively.");
 
     /// <inheritdoc/>
     public string GetNewPassphrase() =>
-        Read(PassphraseSources.NewPassphraseVariable, PassphraseSources.NewPassphraseFileVariable) ??
-        (newFallsBackToCurrent ? Read(PassphraseSources.PassphraseVariable, PassphraseSources.PassphraseFileVariable) : null) ??
+        Read(PassphraseSources.NewPassphraseVariable, PassphraseSources.NewPassphraseFileVariable, rejectEmpty: true) ??
+        (newFallsBackToCurrent ? Read(PassphraseSources.PassphraseVariable, PassphraseSources.PassphraseFileVariable, rejectEmpty: true) : null) ??
         fallback?.GetNewPassphrase() ??
         throw new EnvironmentException($"No new passphrase available. Set {PassphraseSources.NewPassphraseVariable} or {PassphraseSources.NewPassphraseFileVariable}, or run interactively.");
 
-    static string? Read(string variable, string fileVariable)
+    /// <summary>
+    /// Reads a passphrase variable, or the file it names with trailing line endings removed.
+    /// A file that is empty never falls through to another source. When <paramref name="rejectEmpty"/> is false the empty content is returned, so a store created with an empty passphrase can still be opened and rotated.
+    /// </summary>
+    /// <param name="variable">The variable holding the passphrase.</param>
+    /// <param name="fileVariable">The variable naming the file.</param>
+    /// <param name="rejectEmpty">True to refuse an empty file.</param>
+    /// <returns>The passphrase, or null when neither variable is set.</returns>
+    /// <exception cref="EnvironmentException">Thrown when the file does not exist, or is empty and <paramref name="rejectEmpty"/> is true.</exception>
+    static string? Read(string variable, string fileVariable, bool rejectEmpty)
     {
         var direct = Environment.GetEnvironmentVariable(variable);
         if (!string.IsNullOrEmpty(direct))
@@ -42,6 +51,12 @@ public class EnvironmentPassphraseSource(IPassphraseSource? fallback = null, boo
             throw new EnvironmentException($"{fileVariable} points to a file that does not exist: {file}");
         }
 
-        return File.ReadAllText(file).TrimEnd('\r', '\n');
+        var content = File.ReadAllText(file).TrimEnd('\r', '\n');
+        if (rejectEmpty && content.Length == 0)
+        {
+            throw new EnvironmentException($"{fileVariable} points to a file that is empty: {file}");
+        }
+
+        return content;
     }
 }

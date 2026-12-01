@@ -21,6 +21,7 @@ public class PassphraseSecretsProvider(EnvironmentDocument document, IPassphrase
     const string CheckContext = "\0check";
 
     byte[]? _key;
+    bool _emptyPassphrase;
 
     /// <summary>
     /// Prepares a document for the passphrase provider: a fresh random salt, the KDF parameters and the verification value.
@@ -28,19 +29,45 @@ public class PassphraseSecretsProvider(EnvironmentDocument document, IPassphrase
     /// </summary>
     /// <param name="document">The document to prepare.</param>
     /// <param name="passphrase">The new passphrase.</param>
-    /// <param name="kdf">Optional KDF parameters, defaulting to <see cref="KdfParameters.Default"/>.</param>
+    /// <param name="kdf">Ignored. New data is always written with <see cref="KdfParameters.Default"/>.</param>
+    /// <exception cref="EnvironmentException">Thrown when the passphrase is empty.</exception>
     public static void Initialize(EnvironmentDocument document, string passphrase, KdfParameters? kdf = null)
     {
+        if (string.IsNullOrEmpty(passphrase))
+        {
+            throw new EnvironmentException("The passphrase must not be empty.");
+        }
+
         document.SecretsProvider = EnvironmentDocument.PassphraseProvider;
-        document.Kdf = kdf ?? KdfParameters.Default;
+        document.Kdf = KdfParameters.Default;
         document.EncryptionSalt = Convert.ToBase64String(RandomNumberGenerator.GetBytes(SaltSize));
         var key = Derive(passphrase, document);
         document.EncryptionCheck = Encrypt(key, CheckPlaintext, CheckContext);
     }
 
     /// <inheritdoc/>
-    public Task<ConfigEntry> StoreAsync(string key, string value, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ConfigEntry(ConfigEntryKind.Secure, Encrypt(Key(), value, key)));
+    public Task<ConfigEntry> StoreAsync(string key, string value, CancellationToken cancellationToken = default)
+    {
+        ValidateParameters(document);
+        if (document.Kdf!.Iterations < KdfParameters.Default.Iterations)
+        {
+            throw new EnvironmentException("The environment uses a lower key derivation cost than the current default, so it can be read but not written. Upgrade it with: cratis env change-passphrase");
+        }
+
+        var encrypted = Encrypt(Key(), value, key);
+        if (_emptyPassphrase)
+        {
+            throw new EnvironmentException("The environment passphrase is empty, so it can be read but not written. Change it to a non-empty passphrase with: cratis env change-passphrase");
+        }
+
+        return Task.FromResult(new ConfigEntry(ConfigEntryKind.Secure, encrypted));
+    }
+
+    /// <summary>
+    /// Verifies the passphrase against the verification value in the document.
+    /// </summary>
+    /// <exception cref="InvalidPassphraseException">Thrown when the passphrase is wrong.</exception>
+    public void VerifyPassphrase() => Key();
 
     /// <inheritdoc/>
     public Task<string> ResolveAsync(string key, ConfigEntry entry, CancellationToken cancellationToken = default)
@@ -63,7 +90,7 @@ public class PassphraseSecretsProvider(EnvironmentDocument document, IPassphrase
     /// <inheritdoc/>
     public Task RemoveAsync(string key, ConfigEntry entry, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-    static byte[] Derive(string passphrase, EnvironmentDocument document)
+    static byte[] ValidateParameters(EnvironmentDocument document)
     {
         if (document.EncryptionSalt is null || document.Kdf is null)
         {
@@ -75,7 +102,29 @@ public class PassphraseSecretsProvider(EnvironmentDocument document, IPassphrase
             throw new EnvironmentException($"The key derivation algorithm '{document.Kdf.Algorithm}' is not supported by this version.");
         }
 
-        var salt = Convert.FromBase64String(document.EncryptionSalt);
+        var iterations = document.Kdf.Iterations;
+        if (iterations < KdfParameters.LegacyMinimumIterations || iterations > KdfParameters.MaximumIterations)
+        {
+            throw new EnvironmentException($"The key derivation iteration count {iterations} is outside the supported range {KdfParameters.LegacyMinimumIterations} to {KdfParameters.MaximumIterations}.");
+        }
+
+        var salt = new byte[SaltSize + 3];
+        if (!Convert.TryFromBase64String(document.EncryptionSalt, salt, out var written) || written != SaltSize)
+        {
+            throw new EnvironmentException($"The environment encryption salt must be {SaltSize} bytes encoded as base64.");
+        }
+
+        return salt[..SaltSize];
+    }
+
+    static byte[] Derive(string passphrase, EnvironmentDocument document)
+    {
+        if (document.EncryptionSalt is null || document.Kdf is null)
+        {
+            throw new EnvironmentException("The environment has no encryption salt or key derivation parameters. Recreate it with: cratis env init <name>");
+        }
+
+        var salt = ValidateParameters(document);
         return Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(passphrase), salt, document.Kdf.Iterations, HashAlgorithmName.SHA256, KeySize);
     }
 
@@ -114,7 +163,8 @@ public class PassphraseSecretsProvider(EnvironmentDocument document, IPassphrase
             return _key;
         }
 
-        var key = Derive(passphrase.GetPassphrase(), document);
+        var passphraseValue = passphrase.GetPassphrase();
+        var key = Derive(passphraseValue, document);
         if (document.EncryptionCheck is null)
         {
             throw new EnvironmentException("The environment has no passphrase verification value. Recreate it with: cratis env init <name>");
@@ -132,6 +182,7 @@ public class PassphraseSecretsProvider(EnvironmentDocument document, IPassphrase
             throw new InvalidPassphraseException();
         }
 
+        _emptyPassphrase = passphraseValue.Length == 0;
         return _key = key;
     }
 }
