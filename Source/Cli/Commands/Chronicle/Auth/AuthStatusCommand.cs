@@ -32,8 +32,8 @@ public class AuthStatusCommand : AsyncCommand<ChronicleSettings>
             LoggedInUser = ctx.LoggedInUser,
             ClientId = ctx.ClientId,
             HasClientSecret = !string.IsNullOrWhiteSpace(ctx.ClientSecret),
-            Server = ctx.Server,
-            TokenServer = ctx.TokenServer,
+            Server = ctx.Server is null ? null : ChronicleDiagnosticAddress.Format(ctx.Server),
+            TokenServer = ctx.TokenServer is null ? null : ChronicleDiagnosticAddress.FormatBinding(ctx.TokenServer),
             LoginMatchesServer = loginMatchesServer
         };
 
