@@ -13,5 +13,5 @@ public class and_an_interrupted_synchronization_is_retried : given.a_synchroniza
     [Fact] void should_own_the_asset_written_before_the_interruption() => InstalledManifest.ShouldContain("agents/screenplay-modeler.md");
     [Fact] void should_leave_nothing_modified() => AiCorpusSynchronizer.Status(_project).ModifiedFiles.ShouldBeEmpty();
     [Fact] void should_remove_the_journal() => File.Exists(Journal).ShouldBeFalse();
-    [Fact] void should_release_the_lock() => File.Exists(Path.Combine(_project, ".cratis", "ai.journal.lock")).ShouldBeFalse();
+    [Fact] void should_not_report_the_leftover_lock_file() => AiCorpusSynchronizer.Synchronize(_project, _corpus, Configuration).Conflicts.ShouldBeEmpty();
 }

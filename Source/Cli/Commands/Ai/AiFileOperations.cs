@@ -152,6 +152,15 @@ public sealed record AiFileOperations(bool DryRun)
     /// <param name="original">The exact original UTF-8 content, including any BOM.</param>
     internal void WriteAllTextAtomically(string path, string content, Action? beforeReplace, string? original) => WriteAllTextAtomicallyCore(path, content, beforeReplace, original);
 
+    /// <summary>Writes a file only its owner can read, for synchronization state that describes the project.</summary>
+    /// <param name="path">The file to write.</param>
+    /// <param name="content">The new content.</param>
+    internal void WritePrivateTextAtomically(string path, string content)
+    {
+        Guard(path, "write");
+        if (!DryRun) ReplaceTextAtomically(path, content, null, true);
+    }
+
     internal void Observe(string operation, string path) => ObserveDestination?.Invoke(operation, path);
 
     void Guard(string path, string operation) => Ownership?.BeforeMutation(path, operation);
