@@ -22,7 +22,9 @@ internal static class ChildProcess
 {
     internal const int TailLimit = 1024 * 1024;
 
-    // Generous enough that a loaded machine still delivers the final output; it only elapses when a descendant holds a pipe.
+    /// <summary>
+    /// Generous enough that a loaded machine still delivers the final output; it only elapses when a descendant holds a pipe.
+    /// </summary>
     static readonly TimeSpan _drainGrace = TimeSpan.FromSeconds(2);
 
     /// <summary>
