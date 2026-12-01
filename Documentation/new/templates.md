@@ -197,11 +197,14 @@ Repository-level `NuGet.Config` can add or override feeds. If the CLI finds one 
 casing) from the working directory up to the filesystem root, including along the
 symlink-resolved path, it uses **all** template feeds without credentials. It also uses
 feeds anonymously if it cannot verify the config files or their search paths. The CLI
-warns once when it ignores credentials configured in a user or machine config.
+warns once per run when it ignores a `packageSourceCredentials` section in any config,
+including a repository or ancestor config. It does not read credentials from repository configs.
 
 For an authenticated template feed in CI, remove the repository NuGet config and define
 both the HTTPS source and its `packageSourceCredentials` entry with a `%TOKEN%` password
-in the same user config (`~/.nuget/NuGet/NuGet.Config`, outside the checkout). Set `TOKEN`
+in the same user config, outside the checkout: `%APPDATA%\NuGet\NuGet.Config` on Windows, or
+`~/.nuget/NuGet/NuGet.Config` on Linux and macOS. On Windows the CLI also still reads
+`%USERPROFILE%\.nuget\NuGet\NuGet.Config` at lower precedence. Set `TOKEN`
 from your CI secret store. The user or machine config must not be inside the invocation
 directory or source tree, even through a symlink. The CLI looks for `.git`, `.hg`, `.jj`,
 or `.svn` in ancestor directories to identify the source tree.

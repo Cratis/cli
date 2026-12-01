@@ -25,7 +25,7 @@ static class NuGetConfigPaths
         Unverifiable
     }
 
-    internal static Discovery Discover(string workingDirectory, string userConfig, string? machineConfig, string? shellWorkingDirectory)
+    internal static Discovery Discover(string workingDirectory, IEnumerable<string?> trustedConfigs, string? shellWorkingDirectory)
     {
         var logical = GetLogicalPath(workingDirectory);
         var physical = logical is null ? null : ResolvePhysicalPath(logical);
@@ -36,7 +36,7 @@ static class NuGetConfigPaths
         var resolvedRoots = markedRoots.Select(root => ResolvePhysicalPath(root)).ToArray();
         var roots = invocationPaths.Concat(markedRoots).Concat(resolvedRoots.OfType<string>()).Distinct().ToArray();
         var repositoryFiles = scans.Select(scan => scan.Config).OfType<string>().Select(path => new Candidate(path, ConfigLevel.Repository));
-        var trustedFiles = new[] { userConfig, machineConfig }.OfType<string>().Select(path => InspectTrustedPath(path, roots)).ToArray();
+        var trustedFiles = trustedConfigs.OfType<string>().Select(path => InspectTrustedPath(path, roots)).ToArray();
         var block = scans.Any(scan => scan.HasConfig) ? CredentialBlock.RepositoryConfig : CredentialBlock.None;
         if (block == CredentialBlock.None && !IsVerified(physical, scans, resolvedRoots, trustedFiles))
         {
