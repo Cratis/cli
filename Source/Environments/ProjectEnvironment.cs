@@ -64,7 +64,7 @@ public class ProjectEnvironment
     /// <param name="name">The environment name.</param>
     /// <param name="providerSpec">The secrets provider specification, defaulting to the passphrase provider.</param>
     /// <param name="passphrase">The passphrase source; asked for a new passphrase only by the passphrase provider.</param>
-    /// <param name="kdf">Optional key derivation parameters.</param>
+    /// <param name="kdf">Ignored. New environments are always written with the current default key derivation cost.</param>
     /// <param name="keyVault">Optional Key Vault access.</param>
     /// <param name="vaultHandler">Ignored. HashiCorp Vault requests use the provider's own transport with redirects disabled.</param>
     /// <returns>The new, saved environment.</returns>
@@ -218,9 +218,14 @@ public class ProjectEnvironment
             throw new EnvironmentException("Only environments using the passphrase secrets provider have a passphrase.");
         }
 
+        if (Provider_() is PassphraseSecretsProvider current)
+        {
+            current.VerifyPassphrase();
+        }
+
         var newPassphrase = _passphrase.GetNewPassphrase();
         var target = new EnvironmentDocument { SecretsProvider = EnvironmentDocument.PassphraseProvider };
-        PassphraseSecretsProvider.Initialize(target, newPassphrase, Document.Kdf);
+        PassphraseSecretsProvider.Initialize(target, newPassphrase);
         return await MoveAsync(target, PassphraseSources.Fixed(newPassphrase), cancellationToken);
     }
 
