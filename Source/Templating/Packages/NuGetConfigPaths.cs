@@ -190,7 +190,7 @@ static class NuGetConfigPaths
             return null;
         }
 
-        if (!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+        if (!FileSystemLinks.IsLink(path))
         {
             return path;
         }

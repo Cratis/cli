@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.Json;
+using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Ai;
 
@@ -125,10 +126,8 @@ sealed class AiOwnershipPlan
 
     static void RequireNoLinks(FileSystemInfo path)
     {
-        if (path.LinkTarget is not null || IsReparsePoint(path)) throw Invalid("linked route", path.FullName);
+        if (FileSystemLinks.IsLink(path)) throw Invalid("linked route", path.FullName);
     }
-
-    static bool IsReparsePoint(FileSystemInfo path) => AiCorpusSynchronizer.PathExists(path.FullName) && File.GetAttributes(path.FullName).HasFlag(FileAttributes.ReparsePoint);
 
     static bool IsCanonical(string? path) =>
         !string.IsNullOrWhiteSpace(path) && path.IsNormalized() && !HasInvalidCharacters(path) && !path.Split('/').Any(InvalidComponent);

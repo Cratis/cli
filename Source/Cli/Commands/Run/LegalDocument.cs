@@ -30,6 +30,8 @@ internal sealed partial record LegalDocument(string ModelRoot, string Source, st
             using var root = OpenRoot(rootPath);
             if (root.IsInvalid) throw Rejected();
             handle = WorkspaceFile.Open(path, cancellationToken);
+
+            // Handle-based check on the opened file, so any reparse point is rejected rather than only links.
             if (OperatingSystem.IsWindows() && File.GetAttributes(handle).HasFlag(FileAttributes.ReparsePoint)) throw Rejected();
             if (!IsBelow(OpenedPath(root), OpenedPath(handle)) || !WorkspaceFile.HasSingleLink(handle, cancellationToken)) throw Rejected();
             return new FileStream(handle, FileAccess.Read, bufferSize: 4096, isAsync: OperatingSystem.IsWindows());

@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using Cratis.Templating;
 using NuGet.Versioning;
 
 namespace Cratis.Cli;
@@ -598,7 +599,7 @@ public static class CliUpdate
         return IsRealFile(executable) ? executable : null;
     }
 
-    static bool IsRealFile(FileInfo file) => file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint);
+    static bool IsRealFile(FileInfo file) => file.Exists && !FileSystemLinks.IsLink(file);
 
     static bool IsInstalledDirectory(string path)
     {
@@ -607,7 +608,7 @@ public static class CliUpdate
     }
 
     static bool IsRealDirectory(DirectoryInfo? directory) =>
-        directory is { Exists: true } && !directory.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        directory is { Exists: true } && !FileSystemLinks.IsLink(directory);
 
     static bool IsDotNetToolPath(string? path) =>
         !string.IsNullOrWhiteSpace(path) &&

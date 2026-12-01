@@ -95,7 +95,7 @@ public class TemplateInstantiator
             if (inferred)
             {
                 ValidateInferredOutputRoot(invocationRoot, outputRoot, name);
-                if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint) || directory.LinkTarget is not null)
+                if (FileSystemLinks.IsLink(directory))
                 {
                     throw new InvalidTemplateManifest($"The inferred output directory '{outputRoot}' must not be a link or reparse point.");
                 }

@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Templating;
+
 namespace Cratis.Cli.Commands.Ai.Testing;
 
 internal sealed class AiTestWorkspace : IDisposable
@@ -25,11 +27,11 @@ internal sealed class AiTestWorkspace : IDisposable
 
     static void Copy(string source, string target)
     {
-        if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidOperationException("Fixture input cannot contain symbolic links.");
+        if (FileSystemLinks.IsLink(source)) throw new InvalidOperationException("Fixture input cannot contain symbolic links.");
         Directory.CreateDirectory(target);
         foreach (var file in Directory.GetFiles(source))
         {
-            if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidOperationException("Fixture input cannot contain symbolic links.");
+            if (FileSystemLinks.IsLink(file)) throw new InvalidOperationException("Fixture input cannot contain symbolic links.");
             File.Copy(file, System.IO.Path.Combine(target, System.IO.Path.GetFileName(file)));
         }
         foreach (var directory in Directory.GetDirectories(source)) Copy(directory, System.IO.Path.Combine(target, System.IO.Path.GetFileName(directory)));
