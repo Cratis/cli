@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using Cratis.Cli.Commands.LlmContext;
+using Cratis.Environments;
 
 namespace Cratis.Cli.Commands.Init;
 
@@ -52,6 +53,18 @@ public class InitCommand : AsyncCommand<InitSettings>
             return ExitCodes.Success;
         }
 
+        // Keep the per-user environment selection (.cratis/local) out of version control.
+        bool ignoreUpdated;
+        try
+        {
+            ignoreUpdated = ProjectEnvironments.ForProject(basePath).EnsureLocalIgnored();
+        }
+        catch (EnvironmentException ex)
+        {
+            OutputFormatter.WriteError(format, ex.Message, "Use a local .gitignore file in the project directory.", ExitCodes.ValidationErrorCode);
+            return ExitCodes.ValidationError;
+        }
+
         // Step 1: Generate CHRONICLE.md
         string llmJson;
 
@@ -78,10 +91,9 @@ public class InitCommand : AsyncCommand<InitSettings>
             allActions.Add(existed ? "Overwrote CHRONICLE.md" : "Created CHRONICLE.md");
         }
 
-        // Keep the per-user environment selection (.cratis/local) out of version control.
-        if (Cratis.Environments.ProjectEnvironments.ForProject(basePath).EnsureLocalIgnored())
+        if (ignoreUpdated)
         {
-            allActions.Add($"Added {Cratis.Environments.ProjectEnvironments.LocalIgnoreEntry} to .gitignore");
+            allActions.Add($"Added {ProjectEnvironments.LocalIgnoreEntry} to .gitignore");
         }
 
         // Step 2: Determine which AI tools to configure

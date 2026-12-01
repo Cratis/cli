@@ -1,8 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace Cratis.Environments;
 
 /// <summary>
@@ -20,7 +18,13 @@ public class ProjectEnvironments
     /// </summary>
     public const string LocalIgnoreEntry = ".cratis/local/";
 
-    ProjectEnvironments(string projectRoot) => ProjectRoot = projectRoot;
+    readonly ProjectEnvironmentFiles _files;
+
+    ProjectEnvironments(string projectRoot)
+    {
+        ProjectRoot = projectRoot;
+        _files = new(projectRoot);
+    }
 
     /// <summary>
     /// Gets the project root: the folder that holds <c language="csharp">.cratis</c>.
@@ -36,6 +40,8 @@ public class ProjectEnvironments
     /// Gets the path of the per-user selection file.
     /// </summary>
     public string SelectionFile => Path.Combine(ProjectRoot, ".cratis", "local", "selected-environment");
+
+    string IgnoreFile => Path.Combine(ProjectRoot, ".gitignore");
 
     /// <summary>
     /// Creates the environments of a known project root.
@@ -57,7 +63,7 @@ public class ProjectEnvironments
         for (var directory = new DirectoryInfo(full); directory is not null; directory = directory.Parent)
         {
             var isHome = string.Equals(directory.FullName.TrimEnd(Path.DirectorySeparatorChar), home.TrimEnd(Path.DirectorySeparatorChar), StringComparison.Ordinal);
-            if (!isHome && Directory.Exists(Path.Combine(directory.FullName, ".cratis")))
+            if (!isHome && HasProjectMarker(directory))
             {
                 return new(directory.FullName);
             }
@@ -86,16 +92,42 @@ public class ProjectEnvironments
     /// </summary>
     /// <param name="name">The environment name.</param>
     /// <returns>True when its file exists.</returns>
-    public bool Exists(string name) => File.Exists(PathFor(name));
+    public bool Exists(string name)
+    {
+        var path = PathFor(name);
+        _files.Check(path);
+        return File.Exists(path);
+    }
 
     /// <summary>
     /// Lists the environment names, sorted.
     /// </summary>
     /// <returns>The names.</returns>
-    public IReadOnlyList<string> List() =>
-        Directory.Exists(EnvironmentsDirectory)
-            ? [.. Directory.EnumerateFiles(EnvironmentsDirectory, "*.yaml").Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(EnvironmentName.IsValid).Order(StringComparer.Ordinal)]
-            : [];
+    public IReadOnlyList<string> List()
+    {
+        _files.Check(EnvironmentsDirectory);
+        if (!Directory.Exists(EnvironmentsDirectory))
+        {
+            return [];
+        }
+
+        var names = new List<string>();
+        foreach (var path in Directory.EnumerateFileSystemEntries(EnvironmentsDirectory, "*.yaml"))
+        {
+            var name = Path.GetFileNameWithoutExtension(path);
+            if (EnvironmentName.IsValid(name))
+            {
+                _files.Check(path);
+                if (File.Exists(path))
+                {
+                    names.Add(name);
+                }
+            }
+        }
+
+        names.Sort(StringComparer.Ordinal);
+        return names;
+    }
 
     /// <summary>
     /// Loads the document of an environment.
@@ -105,8 +137,8 @@ public class ProjectEnvironments
     /// <exception cref="EnvironmentNotFoundException">Thrown when the environment does not exist.</exception>
     public EnvironmentDocument Load(string name)
     {
-        var path = PathFor(name);
-        return File.Exists(path) ? EnvironmentYaml.Parse(File.ReadAllText(path)) : throw new EnvironmentNotFoundException(name);
+        var text = _files.ReadText(PathFor(name)) ?? throw new EnvironmentNotFoundException(name);
+        return EnvironmentYaml.Parse(text);
     }
 
     /// <summary>
@@ -114,14 +146,7 @@ public class ProjectEnvironments
     /// </summary>
     /// <param name="name">The environment name.</param>
     /// <param name="document">The document.</param>
-    public void Save(string name, EnvironmentDocument document)
-    {
-        var path = PathFor(name);
-        Directory.CreateDirectory(EnvironmentsDirectory);
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(temporary, EnvironmentYaml.Write(document), new UTF8Encoding(false));
-        File.Move(temporary, path, overwrite: true);
-    }
+    public void Save(string name, EnvironmentDocument document) => _files.WriteText(PathFor(name), EnvironmentYaml.Write(document));
 
     /// <summary>
     /// Deletes an environment file. A selection of that environment is cleared.
@@ -130,16 +155,16 @@ public class ProjectEnvironments
     /// <returns>True when a file was deleted.</returns>
     public bool Delete(string name)
     {
-        var path = PathFor(name);
-        if (!File.Exists(path))
+        if (!Exists(name))
         {
             return false;
         }
 
-        File.Delete(path);
-        if (string.Equals(ReadSelection(), name, StringComparison.Ordinal))
+        var clearSelection = string.Equals(ReadSelection(), name, StringComparison.Ordinal);
+        _files.Delete(PathFor(name));
+        if (clearSelection)
         {
-            File.Delete(SelectionFile);
+            _files.Delete(SelectionFile);
         }
 
         return true;
@@ -151,10 +176,10 @@ public class ProjectEnvironments
     /// <param name="name">The environment name.</param>
     public void Select(string name)
     {
-        EnvironmentName.Validate(name);
-        Directory.CreateDirectory(Path.GetDirectoryName(SelectionFile)!);
-        File.WriteAllText(SelectionFile, name + Environment.NewLine, new UTF8Encoding(false));
+        _files.Check(PathFor(name));
+        _files.Check(SelectionFile);
         EnsureLocalIgnored();
+        _files.WriteText(SelectionFile, name + Environment.NewLine);
     }
 
     /// <summary>
@@ -187,8 +212,7 @@ public class ProjectEnvironments
     /// <returns>True when the file was changed.</returns>
     public bool EnsureLocalIgnored()
     {
-        var path = Path.Combine(ProjectRoot, ".gitignore");
-        var existing = File.Exists(path) ? File.ReadAllText(path) : string.Empty;
+        var existing = _files.ReadText(IgnoreFile) ?? string.Empty;
         var covered = existing.Split('\n').Select(line => line.Trim().TrimEnd('/')).Any(line => string.Equals(line, ".cratis/local", StringComparison.Ordinal) || string.Equals(line, "/.cratis/local", StringComparison.Ordinal) || string.Equals(line, ".cratis/local/*", StringComparison.Ordinal));
         if (covered)
         {
@@ -196,18 +220,19 @@ public class ProjectEnvironments
         }
 
         var prefix = existing.Length == 0 || existing.EndsWith('\n') ? string.Empty : Environment.NewLine;
-        File.AppendAllText(path, $"{prefix}{LocalIgnoreEntry}{Environment.NewLine}");
+        _files.AppendText(IgnoreFile, $"{prefix}{LocalIgnoreEntry}{Environment.NewLine}");
         return true;
+    }
+
+    static bool HasProjectMarker(DirectoryInfo directory)
+    {
+        var marker = new DirectoryInfo(Path.Combine(directory.FullName, ".cratis"));
+        return marker.Exists || ProjectEnvironmentFiles.IsLink(marker);
     }
 
     string? ReadSelection()
     {
-        if (!File.Exists(SelectionFile))
-        {
-            return null;
-        }
-
-        var text = File.ReadAllText(SelectionFile).Trim();
-        return text.Length > 0 ? text : null;
+        var text = _files.ReadText(SelectionFile)?.Trim();
+        return string.IsNullOrEmpty(text) ? null : text;
     }
 }
