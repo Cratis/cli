@@ -33,6 +33,7 @@ public static class SourceFileResolver
     /// <param name="templateRoot">Absolute path of the template root.</param>
     /// <param name="scope">Resolved symbol values for modifier conditions.</param>
     /// <returns>The planned files.</returns>
+    /// <exception cref="InvalidTemplateManifest">A source or file leaves the template directory, or its links cannot be resolved.</exception>
     public static IReadOnlyList<PlannedFile> Plan(
         TemplateConfig manifest,
         string templateRoot,
@@ -54,20 +55,27 @@ public static class SourceFileResolver
                 continue;
             }
 
-            foreach (var file in EnumerateFiles(sourceRoot))
+            try
             {
-                var relative = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
-                if (!Matches(relative, include, exclude))
+                foreach (var file in EnumerateFiles(sourceRoot))
                 {
-                    continue;
+                    var relative = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
+                    if (!Matches(relative, include, exclude))
+                    {
+                        continue;
+                    }
+                    TemplateRoot.EnsureContained(templateRoot, file, "source file");
+                    planned.Add(new PlannedFile(
+                        relative,
+                        sourceRoot,
+                        source.Target,
+                        copyOnly.Exists(glob => GlobMatcher.Matches(relative, glob)),
+                        renames));
                 }
-                TemplateRoot.EnsureContained(templateRoot, file, "source file");
-                planned.Add(new PlannedFile(
-                    relative,
-                    sourceRoot,
-                    source.Target,
-                    copyOnly.Exists(glob => GlobMatcher.Matches(relative, glob)),
-                    renames));
+            }
+            catch (IOException error) when (error is not (FileNotFoundException or DirectoryNotFoundException))
+            {
+                throw TemplateRoot.LinkLoop("source", sourceRoot, error);
             }
         }
         return planned;

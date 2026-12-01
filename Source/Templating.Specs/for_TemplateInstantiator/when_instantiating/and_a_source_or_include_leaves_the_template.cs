@@ -127,4 +127,56 @@ public class and_a_source_or_include_leaves_the_template : an_instantiator
         output = Instantiate(root, IncludeManifest("sub/frag.txt"), NewOutput());
         File.ReadAllText(Path.Combine(output, "a.txt")).ShouldEqual("a fragment");
     }
+
+    [Fact]
+    void should_write_nothing_when_a_later_file_has_an_include_that_escapes()
+    {
+        var root = TemplateInside(string.Empty);
+        File.WriteAllText(Path.Combine(root, "z.txt"), "z @@X@@");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(root)!, "secret.txt"), "outside");
+        const string manifest = "{ \"name\": \"Spec\", \"shortName\": \"spec\", \"sources\": [ { \"include\": [\"*.txt\"] } ], \"specialCustomOperations\": { \"z.txt\": { \"operations\": [ { \"type\": \"include\", \"configuration\": { \"include\": \"../secret.txt\", \"token\": \"@@X@@\" } } ] } } }";
+        var output = NewOutput();
+        Catch.Exception(() => Instantiate(root, manifest, output)).ShouldBeOfExactType<InvalidTemplateManifest>();
+        (Directory.Exists(output) ? Directory.GetFiles(output, "*", SearchOption.AllDirectories) : []).ShouldBeEmpty();
+    }
+
+    [Fact]
+    void should_refuse_an_include_that_is_a_link_pointing_outside()
+    {
+        var root = TemplateInside(string.Empty);
+        var outside = CreateOutsideFolder();
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(root, "sub", "linked-fragment.txt"), Path.Combine(outside, "secret.txt"));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            return;
+        }
+
+        var output = NewOutput();
+        Catch.Exception(() => Instantiate(root, IncludeManifest("sub/linked-fragment.txt"), output)).ShouldBeOfExactType<InvalidTemplateManifest>();
+        (Directory.Exists(output) ? Directory.GetFiles(output, "*", SearchOption.AllDirectories) : []).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    void should_report_a_link_loop_as_an_invalid_manifest(bool loopInSource)
+    {
+        var root = TemplateInside(string.Empty);
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(root, "sub", "loop"), Path.Combine(root, "sub"));
+            File.CreateSymbolicLink(Path.Combine(root, "sub", "self.txt"), Path.Combine(root, "sub", "self.txt"));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            return;
+        }
+
+        var manifest = loopInSource ? SourceManifest(".") : IncludeManifest("sub/self.txt");
+        var output = NewOutput();
+        Catch.Exception(() => Instantiate(root, manifest, output)).ShouldBeOfExactType<InvalidTemplateManifest>();
+    }
 }

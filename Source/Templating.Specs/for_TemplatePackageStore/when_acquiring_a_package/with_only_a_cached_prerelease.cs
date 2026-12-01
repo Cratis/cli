@@ -9,8 +9,9 @@ public class with_only_a_cached_prerelease : given_a_store
 {
     void Establish()
     {
-        var cached = Directory.CreateDirectory(Path.Combine(StoreRoot, "Test.Pkg", "2.0.0-beta")).FullName;
-        File.WriteAllText(Path.Combine(cached, ".cratis-complete"), string.Empty);
+        SeedCache(Feed, "Test.Pkg", "2.0.0-beta");
+        SeedCache(new NuGetFeed("offline", Path.Combine(FeedRoot, "missing")), "Test.Pkg", "2.0.0-beta");
+        SeedCache(new NuGetFeed("offline", "https://feed.example/v3/index.json"), "Test.Pkg", "2.0.0-beta");
     }
 
     [Fact]
