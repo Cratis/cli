@@ -16,7 +16,7 @@ public class and_a_file_was_edited_after_an_interruption : given.a_synchronizati
 
     void Because() => _result = AiCorpusSynchronizer.Synchronize(_project, _corpus, Configuration, force: true);
 
-    [Fact] void should_report_the_edited_file() => _result.Conflicts.Single().ShouldStartWith("agents/screenplay-modeler.md");
+    [Fact] void should_report_the_edited_file() => _result.Conflicts.Single().StartsWith("agents/screenplay-modeler.md ", StringComparison.Ordinal).ShouldBeTrue();
     [Fact] void should_leave_the_edit_untouched_even_when_forced() => File.ReadAllText(FirstAsset).ShouldEqual(Edited);
     [Fact] void should_not_change_other_files() => (_result.Actions.Count == 0 && !File.Exists(Installed("general.md"))).ShouldBeTrue();
     [Fact] void should_keep_the_journal() => File.ReadAllText(Journal).ShouldEqual(_journal);
