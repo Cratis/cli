@@ -18,8 +18,11 @@ namespace Cratis.Cli.Commands.Build;
 /// </summary>
 public sealed class McpHttpBridge : IAsyncDisposable
 {
+    static readonly TimeSpan _grace = TimeSpan.FromSeconds(2);
     readonly HttpListener _listener = new();
     readonly ConcurrentDictionary<string, TaskCompletionSource<string>> _waiting = new();
+    readonly Lock _state = new();
+    readonly ConcurrentDictionary<Task, byte> _answering = new();
     readonly SemaphoreSlim _writing = new(1, 1);
     readonly CancellationTokenSource _stop = new();
     readonly Process _server;
@@ -27,6 +30,7 @@ public sealed class McpHttpBridge : IAsyncDisposable
     readonly Task _serving;
     readonly Task _reading;
     readonly BridgeRequestBodies _bodies;
+    IOException? _terminal;
 
     McpHttpBridge(Process server, int port, string token, BridgeRequestBodies bodies)
     {
@@ -42,6 +46,8 @@ public sealed class McpHttpBridge : IAsyncDisposable
 
     /// <summary>Gets the address the server is served at.</summary>
     public string Url { get; }
+
+    internal bool HasPendingRequests => !_waiting.IsEmpty;
 
     /// <summary>
     /// Starts the local server and serves it.
@@ -71,25 +77,53 @@ public sealed class McpHttpBridge : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        await _stop.CancelAsync();
-        _listener.Close();
+        Terminate(new IOException("The MCP bridge was disposed."));
+
+        // Let the requests that were waiting say so to the agent before the connections go.
         try
         {
-            _server.StandardInput.Close();
-            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await Task.WhenAll(_answering.Keys).WaitAsync(_grace, TimeProvider.System);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            // Whatever is still answering is cut off below.
+        }
+
+        await _stop.CancelAsync();
+        _listener.Close();
+        using var grace = new CancellationTokenSource(_grace);
+        try
+        {
+            // Closing the input can block behind a write the server never reads, so it is bounded like the wait for exit.
+            await Task.Run(_server.StandardInput.Close, grace.Token).WaitAsync(grace.Token);
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or InvalidOperationException or IOException)
+        {
+            // However closing went, whether the server is still running is decided by the wait below.
+        }
+
+        try
+        {
             await _server.WaitForExitAsync(grace.Token);
         }
         catch (OperationCanceledException)
         {
-            _server.Kill(entireProcessTree: true);
+            Kill();
         }
         catch (InvalidOperationException)
         {
             // The server already exited.
         }
 
-        foreach (var waiting in _waiting.Values) waiting.TrySetCanceled();
-        await Task.WhenAll(_serving, _reading).ContinueWith(_ => { }, TaskScheduler.Default);
+        try
+        {
+            await Task.WhenAll(_serving, _reading).WaitAsync(_grace, TimeProvider.System);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            Kill();
+        }
+
         _server.Dispose();
         _writing.Dispose();
         _stop.Dispose();
@@ -113,6 +147,19 @@ public sealed class McpHttpBridge : IAsyncDisposable
 
     async Task Read()
     {
+        try
+        {
+            await ReadLines();
+        }
+        finally
+        {
+            // End of output, a failed read and a stopped server all end the same way: nobody waiting now or later is left hanging.
+            Terminate(new IOException("The MCP server stopped."));
+        }
+    }
+
+    async Task ReadLines()
+    {
         while (await _server.StandardOutput.ReadLineAsync(_stop.Token).AsTask().ContinueWith(task => task.IsCompletedSuccessfully ? task.Result : null, TaskScheduler.Default) is { } line)
         {
             JsonNode? message;
@@ -128,8 +175,31 @@ public sealed class McpHttpBridge : IAsyncDisposable
             // Only responses go back; what the server sends on its own (logging, progress) has no request waiting for it.
             if (message?["method"] is null) Complete(IdOf(message), line);
         }
+    }
 
-        foreach (var waiting in _waiting.Values) waiting.TrySetException(new IOException("The MCP server stopped."));
+    void Terminate(IOException reason)
+    {
+        TaskCompletionSource<string>[] pending;
+        lock (_state)
+        {
+            _terminal ??= reason;
+            pending = [.. _waiting.Values];
+            _waiting.Clear();
+        }
+
+        foreach (var waiting in pending) waiting.TrySetException(_terminal);
+    }
+
+    void Kill()
+    {
+        try
+        {
+            _server.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The server already exited.
+        }
     }
 
     void Complete(string? id, string response)
@@ -151,7 +221,9 @@ public sealed class McpHttpBridge : IAsyncDisposable
                 return;
             }
 
-            _ = Task.Run(() => Answer(context));
+            var answering = Task.Run(() => Answer(context));
+            _answering.TryAdd(answering, 0);
+            _ = answering.ContinueWith(done => _answering.TryRemove(done, out _), TaskScheduler.Default);
         }
     }
 
@@ -182,7 +254,11 @@ public sealed class McpHttpBridge : IAsyncDisposable
 
             await _bodies.Run(context, body => AnswerPost(response, body), _stop.Token);
         }
-        catch (Exception exception) when (exception is IOException or OperationCanceledException or System.Text.Json.JsonException or HttpListenerException)
+        catch (TimeoutException)
+        {
+            BridgeRequestBodies.Refuse(response, HttpStatusCode.GatewayTimeout);
+        }
+        catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException or System.Text.Json.JsonException or HttpListenerException)
         {
             BridgeRequestBodies.Refuse(response, HttpStatusCode.BadGateway);
         }
@@ -218,33 +294,93 @@ public sealed class McpHttpBridge : IAsyncDisposable
     {
         var node = JsonNode.Parse(body);
         var messages = node is JsonArray batch ? [.. batch] : new List<JsonNode?> { node };
-        var answers = new List<Task<string>>();
-        foreach (var message in messages)
+        var answers = new List<(string Id, TaskCompletionSource<string> Waiting)>();
+        try
         {
-            await _writing.WaitAsync(_stop.Token);
-            try
-            {
-                Track(message, answers);
-                await _server.StandardInput.WriteLineAsync(message!.ToJsonString().AsMemory(), _stop.Token);
-                await _server.StandardInput.FlushAsync(_stop.Token);
-            }
-            finally
-            {
-                _writing.Release();
-            }
+            foreach (var message in messages) await Send(message, answers);
+            if (answers.Count == 0) return null;
+            using var timer = new CancellationTokenSource(_bodies.ResponseDeadline, _bodies.Clock);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, timer.Token);
+            var lines = await Task.WhenAll(answers.Select(answer => answer.Waiting.Task)).WaitAsync(deadline.Token).WithDeadline(timer);
+            return node is JsonArray ? $"[{string.Join(',', lines)}]" : lines[0];
         }
-
-        if (answers.Count == 0) return null;
-        var lines = await Task.WhenAll(answers);
-        return node is JsonArray ? $"[{string.Join(',', lines)}]" : lines[0];
+        catch
+        {
+            // Whatever ended this request, nothing it registered stays behind for a later one to trip over.
+            foreach (var (id, waiting) in answers) _waiting.TryRemove(new KeyValuePair<string, TaskCompletionSource<string>>(id, waiting));
+            throw;
+        }
     }
 
-    void Track(JsonNode? message, List<Task<string>> answers)
+    async Task Send(JsonNode? message, List<(string Id, TaskCompletionSource<string> Waiting)> answers)
+    {
+        using var timer = new CancellationTokenSource(_bodies.WriteDeadline, _bodies.Clock);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, timer.Token);
+        ThrowIfTerminal();
+        try
+        {
+            await _writing.WaitAsync(deadline.Token).WithDeadline(timer);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            throw new IOException("The MCP bridge was disposed.");
+        }
+
+        try
+        {
+            // Another write may have made the bridge terminal while this one waited for the lock.
+            ThrowIfTerminal();
+            Track(message, answers);
+            await WriteLine(message!.ToJsonString(), deadline, timer);
+        }
+        finally
+        {
+            _writing.Release();
+        }
+    }
+
+    async Task WriteLine(string line, CancellationTokenSource deadline, CancellationTokenSource timer)
+    {
+        try
+        {
+            // The write itself may not be interrupted by cancellation, so the wait for it is abandoned at the deadline. The
+            // stream is then in an unknown state and the server is treated as gone.
+            await Write(line, deadline.Token).WaitAsync(deadline.Token).WithDeadline(timer);
+        }
+        catch (Exception exception) when (exception is IOException or TimeoutException or ObjectDisposedException)
+        {
+            Terminate(new IOException("The MCP server stopped accepting requests.", exception));
+            throw;
+        }
+    }
+
+    async Task Write(string line, CancellationToken cancellationToken)
+    {
+        await _server.StandardInput.WriteLineAsync(line.AsMemory(), cancellationToken);
+        await _server.StandardInput.FlushAsync(cancellationToken);
+    }
+
+    void ThrowIfTerminal()
+    {
+        lock (_state)
+        {
+            if (_terminal is not null) throw new IOException(_terminal.Message, _terminal);
+        }
+    }
+
+    void Track(JsonNode? message, List<(string Id, TaskCompletionSource<string> Waiting)> answers)
     {
         if (message?["method"] is null) return;
         if (IdOf(message) is not { } id) return;
         var waiting = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_waiting.TryAdd(id, waiting)) throw new IOException("Duplicate MCP request id.");
-        answers.Add(waiting.Task);
+
+        // Registering and the terminal transition exclude each other, so a waiter is either completed by it or never added.
+        lock (_state)
+        {
+            if (_terminal is not null) throw new IOException(_terminal.Message, _terminal);
+            if (!_waiting.TryAdd(id, waiting)) throw new IOException("Duplicate MCP request id.");
+        }
+
+        answers.Add((id, waiting));
     }
 }
