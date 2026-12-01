@@ -245,7 +245,12 @@ sealed class AiSyncJournal : IDisposable
         if (conflicts.Count > 0 || states.Count < 2 || states[^1].State == states[^1].Operation.After) return;
 
         var written = states.Where(entry => entry.Operation.Before is null && entry.State is not null).ToList();
-        if (written.Count == 0) return;
+        if (written.Count == 0)
+        {
+            // An empty concerns folder left behind would stop the split from ever being planned again.
+            RemoveWhenEmpty(Path.GetDirectoryName(states[0].Path)!);
+            return;
+        }
         if (!SourceIsIntact() || states[^1].State != states[^1].Operation.Before)
         {
             conflicts.AddRange(written.Select(entry => Orphaned(entry.Operation.Path)));
