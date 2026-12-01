@@ -57,20 +57,24 @@ public class TemplatePackageStore(string storeRoot, NuGetClient? client = null)
     }
 
     /// <summary>
-    /// Lists the valid, complete versions and directories whose acquired cache trees are safe to reuse.
+    /// Lists the valid, complete versions and directories acquired from a feed whose cache trees are safe to reuse.
+    /// Only packages recorded as acquired from the same feed identity are listed.
     /// </summary>
+    /// <param name="feed">The feed the packages were acquired from.</param>
     /// <param name="packageId">The package id.</param>
-    /// <returns>The version-to-directory map, empty for an absent, invalid or unsafe package cache.</returns>
-    public IReadOnlyDictionary<string, string> AcquiredPackages(string packageId)
+    /// <returns>The version-to-directory map, empty for an absent, invalid, unsafe or differently-sourced package cache.</returns>
+    public IReadOnlyDictionary<string, string> AcquiredPackages(NuGetFeed feed, string packageId)
     {
         try
         {
             PackageVersion.ValidateId(packageId);
-            var directory = _paths.Child(packageId);
+            var scope = FeedIdentity.ScopeOf(feed);
+            var identity = FeedIdentity.Of(feed);
+            var directory = _paths.Child(Path.Combine(scope, packageId));
             return Directory.Exists(directory)
                 ? Directory.EnumerateDirectories(directory)
-                    .Where(path => PackageVersion.IsValid(Path.GetFileName(path)) && new PackageAcquisition(_paths).IsComplete(new DirectoryInfo(path)))
-                    .ToDictionary(path => Path.GetFileName(path), path => Path.Combine(StoreRoot, packageId, Path.GetFileName(path)))
+                    .Where(path => PackageVersion.IsValid(Path.GetFileName(path)) && new PackageAcquisition(_paths).IsComplete(new DirectoryInfo(path), identity))
+                    .ToDictionary(path => Path.GetFileName(path), path => Path.Combine(StoreRoot, scope, packageId, Path.GetFileName(path)))
                 : [];
         }
         catch (TemplatePackageAcquisitionError)
@@ -78,6 +82,15 @@ public class TemplatePackageStore(string storeRoot, NuGetClient? client = null)
             return new Dictionary<string, string>();
         }
     }
+
+    /// <summary>
+    /// Lists acquired packages without a feed scope. Packages are cached per feed, so nothing is ever reported.
+    /// </summary>
+    /// <param name="packageId">The package id.</param>
+    /// <returns>An empty map.</returns>
+    [Obsolete("Packages are cached per feed; use AcquiredPackages(NuGetFeed, string).")]
+    public IReadOnlyDictionary<string, string> AcquiredPackages(string packageId) =>
+        new Dictionary<string, string>();
 
     /// <summary>
     /// Acquires a package from a feed into the store, or resolves an already-cached copy. Local
@@ -92,11 +105,15 @@ public class TemplatePackageStore(string storeRoot, NuGetClient? client = null)
     {
         PackageVersion.ValidateId(packageId);
         PackageVersion.Validate(version);
-        var packageRoot = _paths.Child(Path.Combine(packageId, version));
-        await new PackageAcquisition(_paths).Acquire(new DirectoryInfo(packageRoot), () => NuGetClient.IsLocalFolder(feed)
-            ? Task.FromResult(NuGetClient.OpenLocalPackage(feed, packageId, version))
-            : _client.DownloadPackage(feed, packageId, version));
-        return Path.Combine(StoreRoot, packageId, version);
+        var scope = FeedIdentity.ScopeOf(feed);
+        var packageRoot = _paths.Child(Path.Combine(scope, packageId, version));
+        await new PackageAcquisition(_paths).Acquire(
+            new DirectoryInfo(packageRoot),
+            () => NuGetClient.IsLocalFolder(feed)
+                ? Task.FromResult(NuGetClient.OpenLocalPackage(feed, packageId, version))
+                : _client.DownloadPackage(feed, packageId, version),
+            feedIdentity: FeedIdentity.Of(feed));
+        return Path.Combine(StoreRoot, scope, packageId, version);
     }
 
     /// <summary>
@@ -126,8 +143,8 @@ public class TemplatePackageStore(string storeRoot, NuGetClient? client = null)
     }
 
     /// <summary>
-    /// Resolves the version of a package that satisfies the catalogue constraint, preferring cached versions
-    /// so a cached package resolves offline. Local folder feeds resolve from their .nupkg file names.
+    /// Resolves the version of a package that satisfies the catalogue constraint, preferring versions cached from the same
+    /// feed so a package resolves offline from that feed's cache only. Local folder feeds resolve from their .nupkg file names.
     /// </summary>
     /// <param name="feed">The feed.</param>
     /// <param name="packageId">The package id.</param>
@@ -143,7 +160,7 @@ public class TemplatePackageStore(string storeRoot, NuGetClient? client = null)
             return versionPrefix;
         }
 
-        var cached = AcquiredPackages(packageId).Keys.ToArray();
+        var cached = AcquiredPackages(feed, packageId).Keys.ToArray();
         var stable = cached.Where(version => !PackageVersion.IsPrerelease(version)).ToArray();
         if (stable.Length > 0) return PackageVersion.SelectLatest(stable, preserveSpelling: true);
         if (cached.Length == 0) return await _client.GetLatestVersion(feed, packageId);

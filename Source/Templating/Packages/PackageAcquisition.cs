@@ -4,23 +4,27 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Cratis.Templating.Packages;
+
+internal sealed record FeedMarker(string Feed);
 
 internal sealed class PackageAcquisition(PackageStorePath paths, Action<string, string>? moveDirectory = null)
 {
     static readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(PackageStorePath.Comparer);
     readonly Action<string, string> _move = moveDirectory ?? Directory.Move;
 
-    internal bool IsComplete(DirectoryInfo destination)
+    internal bool IsComplete(DirectoryInfo destination, string? feedIdentity = null)
     {
         paths.CheckTree(destination);
         var marker = new FileInfo(Path.Combine(destination.FullName, ".cratis-complete"));
         paths.Check(marker);
-        return marker.Exists;
+        if (!marker.Exists) return false;
+        return feedIdentity is null || MarkerBelongsTo(marker, feedIdentity);
     }
 
-    internal async Task<string> Acquire(DirectoryInfo destination, Func<Task<Stream>> open, bool replace = false)
+    internal async Task<string> Acquire(DirectoryInfo destination, Func<Task<Stream>> open, bool replace = false, string? feedIdentity = null)
     {
         paths.Check(destination);
         var gate = _locks.GetOrAdd(destination.FullName, _ => new SemaphoreSlim(1));
@@ -31,12 +35,25 @@ internal sealed class PackageAcquisition(PackageStorePath paths, Action<string, 
             Directory.CreateDirectory(paths.Root);
             await using var lease = await Lock(destination).ConfigureAwait(false);
             Recover(destination);
-            if (!replace && IsComplete(destination)) return destination.FullName;
-            return await Stage(destination, open).ConfigureAwait(false);
+            if (!replace && IsComplete(destination, feedIdentity)) return destination.FullName;
+            return await Stage(destination, open, feedIdentity).ConfigureAwait(false);
         }
         finally
         {
             gate.Release();
+        }
+    }
+
+    static bool MarkerBelongsTo(FileInfo marker, string feedIdentity)
+    {
+        try
+        {
+            var recorded = JsonSerializer.Deserialize<FeedMarker>(File.ReadAllText(marker.FullName))?.Feed;
+            return recorded is not null && PackageStorePath.Comparer.Equals(recorded, feedIdentity);
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 
@@ -46,7 +63,7 @@ internal sealed class PackageAcquisition(PackageStorePath paths, Action<string, 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
     }
 
-    async Task<string> Stage(DirectoryInfo destination, Func<Task<Stream>> open)
+    async Task<string> Stage(DirectoryInfo destination, Func<Task<Stream>> open, string? feedIdentity)
     {
         var staging = new DirectoryInfo(paths.Child($".cratis-stage-{Key(destination)}-{Guid.NewGuid():N}"));
         try
@@ -57,7 +74,7 @@ internal sealed class PackageAcquisition(PackageStorePath paths, Action<string, 
             TemplatePackageStore.DiscoverTemplates(staging.FullName);
             var marker = new FileInfo(Path.Combine(staging.FullName, ".cratis-complete"));
             paths.Check(marker);
-            await File.WriteAllTextAsync(marker.FullName, string.Empty).ConfigureAwait(false);
+            await File.WriteAllTextAsync(marker.FullName, feedIdentity is null ? string.Empty : JsonSerializer.Serialize(new FeedMarker(feedIdentity))).ConfigureAwait(false);
             Commit(staging, destination);
             return destination.FullName;
         }
