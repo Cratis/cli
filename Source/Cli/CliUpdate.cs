@@ -233,7 +233,7 @@ public static class CliUpdate
                 return output is null ? null : ParseBrewListVersion(output);
             }
         }
-        catch
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
             return null;
         }
@@ -447,15 +447,8 @@ public static class CliUpdate
 
     static async Task<string?> ReadInstalledVersionOutput(ProcessStartInfo startInfo, CancellationToken cancellationToken)
     {
-        using var process = Process.Start(startInfo);
-        if (process is null)
-        {
-            return null;
-        }
-
-        var stdout = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        return process.ExitCode == 0 ? stdout : null;
+        var completed = await ChildProcess.Run(startInfo, cancellationToken);
+        return completed is { ExitCode: 0 } ? completed.Output : null;
     }
 
     static Task WritePackageConfig(string directory)

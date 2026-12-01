@@ -188,7 +188,7 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
                     return;
                 }
             }
-            catch
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 // Falls through to the releases page.
             }
@@ -198,31 +198,21 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
 
         async Task<bool> RunNotesProcess(ProcessStartInfo startInfo)
         {
-            using var process = Process.Start(startInfo);
-            if (process is null)
-            {
-                return false;
-            }
-
-            await process.WaitForExitAsync(cancellationToken);
-            return process.ExitCode == ExitCodes.Success;
+            var completed = await ChildProcess.Run(startInfo, cancellationToken);
+            return completed?.ExitCode == ExitCodes.Success;
         }
 
         async Task<int?> RunProcess(ProcessStartInfo? processStartInfo)
         {
-            using var process = processStartInfo is null ? null : Process.Start(processStartInfo);
-            if (process is null)
+            var completed = processStartInfo is null ? null : await ChildProcess.Run(processStartInfo, cancellationToken);
+            if (completed is null)
             {
                 return ReportProcessNotStarted();
             }
 
-            var stdout = await process.StandardOutput.ReadToEndAsync();
-            var stderr = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode != 0)
+            if (completed.ExitCode != 0)
             {
-                var errorMessage = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+                var errorMessage = !string.IsNullOrWhiteSpace(completed.Error) ? completed.Error.Trim() : completed.Output.Trim();
                 OutputFormatter.WriteError(format, $"Update failed: {errorMessage}", errorCode: ExitCodes.ServerErrorCode);
                 return ExitCodes.ServerError;
             }
