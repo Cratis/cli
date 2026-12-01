@@ -10,12 +10,16 @@ namespace Cratis.Cli.Commands.Build;
 /// <param name="maximumBytes">Maximum encoded request body size.</param>
 /// <param name="concurrentRequests">Maximum number of admitted POSTs.</param>
 /// <param name="readDeadline">Time to finish reading the body.</param>
-/// <param name="clock">Time source for the read deadline.</param>
+/// <param name="clock">Time source for the deadlines.</param>
+/// <param name="writeDeadline">Time to take the write lock and hand a message to the server.</param>
+/// <param name="responseDeadline">Time for the server to answer a request.</param>
 internal sealed class BridgeRequestBodies(
     int maximumBytes = BridgeRequestBodies.MaximumBodyBytes,
     int concurrentRequests = BridgeRequestBodies.MaximumConcurrentRequests,
     TimeSpan? readDeadline = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    TimeSpan? writeDeadline = null,
+    TimeSpan? responseDeadline = null)
 {
     /// <summary>Matches Kestrel's default MaxRequestBodySize: a memory bound, not a protocol limit.</summary>
     internal const int MaximumBodyBytes = 30_000_000;
@@ -26,8 +30,20 @@ internal sealed class BridgeRequestBodies(
     /// <summary>Maximum time to finish reading a request body.</summary>
     internal static readonly TimeSpan ReadDeadline = TimeSpan.FromMinutes(2);
 
+    /// <summary>Maximum time to take the write lock and hand a message to the server.</summary>
+    internal static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>Maximum time for the server to answer a request; tool calls can run long, so this is generous.</summary>
+    internal static readonly TimeSpan ResponseTimeout = TimeSpan.FromMinutes(10);
+
     readonly Lock _admissions = new();
     int _available = concurrentRequests;
+
+    internal TimeSpan WriteDeadline => writeDeadline ?? WriteTimeout;
+
+    internal TimeSpan ResponseDeadline => responseDeadline ?? ResponseTimeout;
+
+    internal TimeProvider Clock => clock ?? TimeProvider.System;
 
     internal static void Refuse(HttpListenerResponse response, HttpStatusCode status)
     {
