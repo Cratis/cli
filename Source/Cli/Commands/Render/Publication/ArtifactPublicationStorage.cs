@@ -15,6 +15,7 @@ internal static class ArtifactPublicationStorage
     public const string JournalFileName = "journal.json";
     public const string StagingDirectoryName = "staging";
     public const string BackupDirectoryName = "backup";
+    const string TemporarySuffix = ".tmp";
 
     static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -92,33 +93,146 @@ internal static class ArtifactPublicationStorage
 
     public static void WriteDurable(string path, ReadOnlySpan<byte> bytes)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = $"{path}.new";
-        using (var stream = new FileStream(
-                   temporary,
-                   FileMode.Create,
-                   FileAccess.Write,
-                   FileShare.None,
-                   4096,
-                   FileOptions.WriteThrough))
-        {
-            stream.Write(bytes);
-            stream.Flush(true);
-        }
+        var directory = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(directory);
 
-        File.Move(temporary, path, true);
+        // An exclusive, randomly named sibling: a file that already exists next to the target is never touched.
+        var temporary = Path.Combine(directory, $"{Path.GetFileName(path)}.{Guid.NewGuid():N}{TemporarySuffix}");
+        var created = false;
+        try
+        {
+            using (var stream = new FileStream(
+                       temporary,
+                       FileMode.CreateNew,
+                       FileAccess.Write,
+                       FileShare.None,
+                       4096,
+                       FileOptions.WriteThrough))
+            {
+                created = true;
+                stream.Write(bytes);
+                stream.Flush(true);
+            }
+
+            File.Move(temporary, path, true);
+            created = false;
+        }
+        finally
+        {
+            if (created)
+            {
+                File.Delete(temporary);
+            }
+        }
     }
 
     public static void CopyAtomic(string source, string destination) =>
         WriteDurable(destination, File.ReadAllBytes(source));
 
-    public static void Cleanup(string destination)
+    /// <summary>
+    /// Creates the control directory holding the journal. The directory is prepared in an exclusively owned sibling and
+    /// published with one rename, so the control path is only ever created by this transaction and never adopted.
+    /// </summary>
+    /// <param name="destination">The publication destination.</param>
+    /// <param name="journalJson">The serialized journal that names every path the transaction may stage.</param>
+    /// <exception cref="UnsafeArtifactPublication">A control directory already exists.</exception>
+    public static void CreateControlDirectory(string destination, string journalJson)
     {
         var control = ControlPath(destination);
-        if (Directory.Exists(control))
+        if (Directory.Exists(control) || File.Exists(control) || IsExistingLink(control))
         {
-            Directory.Delete(control, true);
+            throw new UnsafeArtifactPublication("A .cratis-render control directory already exists and was not created by this publication.");
         }
+
+        Directory.CreateDirectory(destination);
+        var sibling = Path.Combine(destination, $"{ControlDirectoryName}.{Guid.NewGuid():N}{TemporarySuffix}");
+        Directory.CreateDirectory(sibling);
+        try
+        {
+            File.WriteAllText(Path.Combine(sibling, ".gitignore"), "*\n", new UTF8Encoding(false));
+            WriteDurable(Path.Combine(sibling, JournalFileName), journalJson);
+            Directory.Move(sibling, control);
+        }
+        finally
+        {
+            if (Directory.Exists(sibling))
+            {
+                Directory.Delete(sibling, true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Removes the control directory, but only the entries the journal identifies. Anything else refuses the removal untouched.
+    /// </summary>
+    /// <param name="destination">The publication destination.</param>
+    /// <param name="journal">The journal identifying the transaction's entries, or null when only the ignore file is identified.</param>
+    /// <exception cref="UnsafeArtifactPublication">The control directory is a link or holds an entry the journal does not identify.</exception>
+    public static void Cleanup(string destination, ArtifactPublicationJournal? journal)
+    {
+        var control = ControlPath(destination);
+        if (!Directory.Exists(control))
+        {
+            return;
+        }
+
+        if (IsExistingLink(control))
+        {
+            throw new UnsafeArtifactPublication($"Publication path '{control}' is a symbolic link or reparse point.");
+        }
+
+        var known = new HashSet<string>(StringComparer.Ordinal)
+        {
+            Path.Combine(control, ".gitignore"),
+            JournalPath(destination)
+        };
+        foreach (var operation in journal?.Operations ?? [])
+        {
+            if (operation.Kind == ArtifactOperationKind.Write)
+            {
+                known.Add(StagingPath(destination, operation.Path));
+            }
+
+            if (operation.HadPrevious)
+            {
+                known.Add(BackupPath(destination, operation.Path));
+            }
+        }
+
+        var prefix = $"{Path.GetFullPath(control)}{Path.DirectorySeparatorChar}";
+        if (known.Any(_ => !Path.GetFullPath(_).StartsWith(prefix, StringComparison.Ordinal)))
+        {
+            throw new UnsafeArtifactPublication("The publication journal names a path outside the control directory.");
+        }
+
+        var roots = new[] { StagingDirectoryName, BackupDirectoryName }.Select(_ => Path.Combine(control, _)).ToArray();
+        var files = new List<string>();
+        var directories = new List<string>();
+        foreach (var entry in Directory.EnumerateFileSystemEntries(control, "*", SearchOption.AllDirectories))
+        {
+            var isDirectory = Directory.Exists(entry);
+            var identified = !IsExistingLink(entry) && (isDirectory
+                ? roots.Contains(entry) || known.Any(_ => _.StartsWith($"{entry}{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+                : known.Contains(entry) || IsOwnTemporary(entry, known));
+            if (!identified)
+            {
+                throw new UnsafeArtifactPublication($"The .cratis-render control directory contains '{Path.GetRelativePath(control, entry)}', which no publication journal identifies. Remove it manually to continue.");
+            }
+
+            (isDirectory ? directories : files).Add(entry);
+        }
+
+        foreach (var file in files)
+        {
+            File.Delete(file);
+        }
+
+        foreach (var directory in directories.OrderByDescending(_ => _.Length))
+        {
+            Directory.Delete(directory);
+        }
+
+        Directory.Delete(control);
     }
 
     public static void EnsureSafePath(string destination, string relativePath)
@@ -154,6 +268,21 @@ internal static class ArtifactPublicationStorage
         }
 
         return null;
+    }
+
+    static bool IsOwnTemporary(string entry, HashSet<string> known)
+    {
+        var name = Path.GetFileName(entry);
+        if (!name.EndsWith(TemporarySuffix, StringComparison.Ordinal) || name.Length < 34 + TemporarySuffix.Length - 1)
+        {
+            return false;
+        }
+
+        var stem = name[..^TemporarySuffix.Length];
+        var token = stem[^32..];
+        return stem[^33] == '.' &&
+            token.All(Uri.IsHexDigit) &&
+            known.Contains(Path.Combine(Path.GetDirectoryName(entry)!, stem[..^33]));
     }
 
     static string PathFor(string root, string relativePath) =>
