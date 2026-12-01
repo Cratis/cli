@@ -14,7 +14,8 @@ public class with_detach_cancelled_while_creating : given.a_serving_stage
         if (OperatingSystem.IsWindows()) return;
         await File.WriteAllTextAsync(Path.Combine(_tools, "docker"),
             $"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{_dockerArguments}'\n" +
-            $"case \"$1\" in\nrun) : > '{Path.Combine(_tools, "creating")}'; read stopped < '{Path.Combine(_tools, "stop-pipe")}' ;;\nstop) exit 0 ;;\nps) exit 0 ;;\nesac\n");
+            $"case \"$1\" in\nrun) prev=; for a; do if [ \"$prev\" = --cidfile ]; then printf 'created-id' > \"$a\"; fi; prev=$a; done; : > '{Path.Combine(_tools, "creating")}'; read stopped < '{Path.Combine(_tools, "stop-pipe")}' ;;\n" +
+            $"rm) : > '{Path.Combine(_tools, "removed")}' ;;\nps) if [ -e '{Path.Combine(_tools, "removed")}' ]; then exit 0; fi; printf 'created-id\\n' ;;\nesac\n");
     }
 
     async Task Because()
@@ -33,7 +34,7 @@ public class with_detach_cancelled_while_creating : given.a_serving_stage
 
     [Unix.Fact] void should_cancel_during_creation() => _cancelledDuringCreation.ShouldBeTrue();
     [Unix.Fact] void should_end_cleanly() => _result.ShouldEqual(ExitCodes.Success);
-    [Unix.Fact] void should_stop_the_container_it_may_have_created() => DockerArguments.Count(argument => argument == "stop").ShouldEqual(1);
+    [Unix.Fact] void should_remove_the_container_it_may_have_created() => DockerArguments.Count(argument => argument == "rm").ShouldEqual(1);
     [Unix.Fact] void should_not_follow_logs() => DockerArguments.ShouldNotContain("logs");
-    [Unix.Fact] void should_stop_by_the_created_name() => DockerArguments[DockerArguments.ToList().IndexOf("stop") + 1].ShouldEqual(DockerArguments[DockerArguments.ToList().IndexOf("--name") + 1]);
+    [Unix.Fact] void should_remove_by_the_created_id() => DockerArguments[DockerArguments.ToList().IndexOf("rm") + 2].ShouldEqual("created-id");
 }

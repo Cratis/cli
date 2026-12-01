@@ -24,15 +24,33 @@ public static class StageSandboxes
     }
 
     /// <summary>
-    /// Asks Docker to stop a sandbox and waits for it to be gone.
+    /// Asks Docker to stop a sandbox and waits until Docker confirms it is gone.
     /// </summary>
     /// <param name="name">The name of the sandbox.</param>
-    /// <param name="within">How long to wait for it to go away.</param>
-    /// <returns>True when the sandbox went away in time.</returns>
+    /// <param name="within">The total time for the stop and the confirmation; every Docker call is limited to what remains of it.</param>
+    /// <returns>True only when a query that succeeded showed the sandbox absent in time.</returns>
     public static async Task<bool> Stop(string name, TimeSpan within)
     {
-        await DockerCli.Run(StageContainer.BuildStopArguments(name));
-        return await StoppedWithin(name, within);
+        var started = Stopwatch.GetTimestamp();
+        var stopAccepted = false;
+
+        while (Remaining(started, within) > TimeSpan.Zero)
+        {
+            if (!stopAccepted)
+            {
+                stopAccepted = (await DockerCli.Query(StageContainer.BuildStopArguments(name), Remaining(started, within))).Succeeded;
+            }
+
+            if (await Absent(name, Remaining(started, within)))
+            {
+                return true;
+            }
+
+            var pause = Remaining(started, within);
+            if (pause > TimeSpan.Zero) await Task.Delay(pause < StageReadiness.PollInterval ? pause : StageReadiness.PollInterval, CancellationToken.None);
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -40,24 +58,30 @@ public static class StageSandboxes
     /// </summary>
     /// <param name="name">The name of the sandbox.</param>
     /// <param name="within">How long to wait.</param>
-    /// <returns>True when the sandbox went away in time.</returns>
+    /// <returns>True when a successful query showed the sandbox gone in time; a failed or unavailable Docker never counts.</returns>
     public static async Task<bool> StoppedWithin(string name, TimeSpan within)
     {
-        var deadline = Stopwatch.GetTimestamp();
+        var started = Stopwatch.GetTimestamp();
 
-        while (Stopwatch.GetElapsedTime(deadline) < within)
+        while (Remaining(started, within) > TimeSpan.Zero)
         {
-            if (!await IsRunning(name))
+            if (await Absent(name, Remaining(started, within)))
             {
                 return true;
             }
 
-            await Task.Delay(StageReadiness.PollInterval, CancellationToken.None);
+            var pause = Remaining(started, within);
+            if (pause > TimeSpan.Zero) await Task.Delay(pause < StageReadiness.PollInterval ? pause : StageReadiness.PollInterval, CancellationToken.None);
         }
 
-        return !await IsRunning(name);
+        return false;
     }
 
-    static async Task<bool> IsRunning(string name) =>
-        StageContainer.IsRunningFrom(await DockerCli.Run(StageContainer.BuildIsRunningArguments(name)));
+    static TimeSpan Remaining(long started, TimeSpan within) => within - Stopwatch.GetElapsedTime(started);
+
+    static async Task<bool> Absent(string name, TimeSpan within)
+    {
+        var result = await DockerCli.Query(StageContainer.BuildIsRunningArguments(name), within);
+        return result.Succeeded && !StageContainer.IsRunningFrom(result.Output);
+    }
 }
