@@ -95,6 +95,38 @@ internal sealed class AiMcpPlan
         ApplyPreservingProtection(operations);
     }
 
+    /// <summary>Removes backups best effort; a leftover protected backup must neither mask a failure nor abort a finished sync.</summary>
+    /// <param name="backups">The backups keyed by configuration path.</param>
+    static void DeleteBackups(Dictionary<string, string> backups)
+    {
+        foreach (var backup in backups.Values)
+        {
+            try
+            {
+                File.Delete(backup);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Intentionally ignored: the backup stays protected and unreferenced.
+            }
+        }
+    }
+
+    static string LaunchProblem(AiManagedMcpServer entry, IReadOnlyList<AiMcpDescriptor> descriptors)
+    {
+        if (entry.Id == "screenplay") return "managed MCP launch differs from 'cratis screenplay mcp'";
+        return descriptors.Any(descriptor => descriptor.Id == entry.Id)
+            ? "managed MCP launch differs from the corpus descriptor"
+            : "managed MCP launch: descriptor no longer present";
+    }
+
+    static string? RootProblem(string project, string id, AiMcpConfiguration? settings)
+    {
+        if (settings?.Enabled == false) return $"MCP {id} is disabled but still registered; run 'cratis ai update'.";
+        var root = settings?.Root;
+        return root is not null && !Directory.Exists(AiProjectPaths.Within(project, root)) ? $"MCP model directory missing: {root}" : null;
+    }
+
     /// <summary>
     /// Rewrites existing MCP client files in place after a protected backup, exactly as a direct registration does,
     /// so they keep their inode and complete access control. Ordinary corpus assets never take this path.
@@ -130,38 +162,6 @@ internal sealed class AiMcpPlan
             var file = AiProjectPaths.Within(_project, relative);
             if (File.Exists(file)) DirectMcpRegistration.BackUpConfiguration(file, backups);
         }
-    }
-
-    /// <summary>Removes backups best effort; a leftover protected backup must neither mask a failure nor abort a finished sync.</summary>
-    /// <param name="backups">The backups keyed by configuration path.</param>
-    static void DeleteBackups(Dictionary<string, string> backups)
-    {
-        foreach (var backup in backups.Values)
-        {
-            try
-            {
-                File.Delete(backup);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                // Intentionally ignored: the backup stays protected and unreferenced.
-            }
-        }
-    }
-
-    static string LaunchProblem(AiManagedMcpServer entry, IReadOnlyList<AiMcpDescriptor> descriptors)
-    {
-        if (entry.Id == "screenplay") return "managed MCP launch differs from 'cratis screenplay mcp'";
-        return descriptors.Any(descriptor => descriptor.Id == entry.Id)
-            ? "managed MCP launch differs from the corpus descriptor"
-            : "managed MCP launch: descriptor no longer present";
-    }
-
-    static string? RootProblem(string project, string id, AiMcpConfiguration? settings)
-    {
-        if (settings?.Enabled == false) return $"MCP {id} is disabled but still registered; run 'cratis ai update'.";
-        var root = settings?.Root;
-        return root is not null && !Directory.Exists(AiProjectPaths.Within(project, root)) ? $"MCP model directory missing: {root}" : null;
     }
 
     List<AiManagedMcpServer> PlanServer(AiMcpDescriptor descriptor, AiConfiguration configuration, IReadOnlyList<string> previousExtensions, bool hasPiBridge)
