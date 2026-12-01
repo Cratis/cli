@@ -33,9 +33,29 @@ internal static class TemplateRoot
     /// <exception cref="InvalidTemplateManifest">The path leaves the template root.</exception>
     public static void EnsureContained(string templateRoot, string fullPath, string description)
     {
-        if (!OutputRoot.Contains(templateRoot, fullPath))
+        bool contained;
+        try
+        {
+            contained = OutputRoot.Contains(templateRoot, fullPath);
+        }
+        catch (IOException error) when (error is not (FileNotFoundException or DirectoryNotFoundException))
+        {
+            throw LinkLoop(description, fullPath, error);
+        }
+
+        if (!contained)
         {
             throw new InvalidTemplateManifest($"{description} '{fullPath}' resolves outside the template directory '{templateRoot}'.");
         }
     }
+
+    /// <summary>
+    /// Builds the error for a template source whose links cannot be resolved or enumerated, such as a link loop.
+    /// </summary>
+    /// <param name="description">What was being resolved, used in the error message.</param>
+    /// <param name="path">The path being resolved.</param>
+    /// <param name="error">The underlying file system error.</param>
+    /// <returns>The manifest error to throw.</returns>
+    public static InvalidTemplateManifest LinkLoop(string description, string path, IOException error) =>
+        new($"{description} '{path}' cannot be resolved because its links form a loop or cannot be followed: {error.Message}");
 }

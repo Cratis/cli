@@ -57,6 +57,7 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
         var guids = BuildGuidReplacements(manifest);
         var rendered = new List<RenderedFile>();
         var plan = SourceFileResolver.Plan(manifest, templateRoot, symbols);
+        ValidateIncludePaths(manifest, templateRoot);
         HashSet<string> createdDirectories = [with(StringComparer.Ordinal)];
 
         foreach (var file in plan)
@@ -236,6 +237,19 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
         return string.Join('\n', lines.Where(line =>
             !line.TrimStart().StartsWith(begin, StringComparison.Ordinal)
             && !line.TrimStart().StartsWith(end, StringComparison.Ordinal)));
+    }
+
+    static void ValidateIncludePaths(TemplateConfig manifest, string templateRoot)
+    {
+        // Every include is checked before any output is written, so a template with an include
+        // that leaves the template directory produces no files.
+        foreach (var operation in manifest.GlobalCustomOperations.Concat(manifest.SpecialCustomOperations.Values.SelectMany(operations => operations)))
+        {
+            if (operation.Type == CustomOperationType.Include && operation.Token is not null && operation.IncludePath is not null)
+            {
+                TemplateRoot.Resolve(templateRoot, operation.IncludePath, "include path");
+            }
+        }
     }
 
     static string ApplyInclude(
