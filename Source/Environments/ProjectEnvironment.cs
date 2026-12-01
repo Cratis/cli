@@ -151,7 +151,8 @@ public class ProjectEnvironment
         var entry = secret ? await Provider_().StoreAsync(key, value, cancellationToken) : ConfigEntry.Plain(value);
         Document.Config[key] = entry;
         _environments.Save(Name, Document);
-        if (previous is { Kind: ConfigEntryKind.Reference } && previous != entry)
+        var stillReferenced = Document.Config.Values.Any(other => other.Kind == ConfigEntryKind.Reference && string.Equals(other.Value, previous?.Value, StringComparison.OrdinalIgnoreCase));
+        if (previous is { Kind: ConfigEntryKind.Reference } && previous != entry && !stillReferenced)
         {
             await Provider_().RemoveAsync(key, previous, cancellationToken);
         }
@@ -313,9 +314,10 @@ public class ProjectEnvironment
     {
         SecretsRemoved = 0;
         List<string> warnings = [];
+        var live = Document.Config.Values.Where(entry => entry.Kind == ConfigEntryKind.Reference).ToArray();
         foreach (var (key, entry) in previous.Config.Where(pair => pair.Value.Kind == ConfigEntryKind.Reference))
         {
-            if (previousStore.CanRemove(entry, Document.Config[key], _store!))
+            if (previousStore.CanRemove(entry, live, _store!))
             {
                 await current.RemoveAsync(key, entry, cancellationToken);
                 SecretsRemoved++;
