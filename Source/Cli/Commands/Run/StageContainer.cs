@@ -48,6 +48,11 @@ public static class StageContainer
     public const string NamePrefix = "cratis-stage-";
 
     /// <summary>
+    /// The label that ties a container to the start that created it.
+    /// </summary>
+    public const string OperationLabel = "cratis.stage.operation";
+
+    /// <summary>
     /// The tag used when none is asked for: the Stage release this CLI renders with.
     /// </summary>
     /// <remarks>
@@ -156,6 +161,29 @@ public static class StageContainer
     /// asked for, and it can exit while the container keeps running.
     /// </remarks>
     public static bool IsRunningFrom(string output) => !string.IsNullOrWhiteSpace(output);
+
+    /// <summary>
+    /// Builds the argument list for stopping and removing one container by its identifier.
+    /// </summary>
+    /// <param name="id">The identifier of the container.</param>
+    /// <returns>The ordered argument list to pass to the <c language="csharp">docker</c> executable.</returns>
+    public static IReadOnlyList<string> BuildRemoveArguments(string id) => ["rm", "-f", id];
+
+    /// <summary>
+    /// Builds the argument list for asking Docker whether a container exists in any state, by identifier.
+    /// </summary>
+    /// <param name="id">The identifier of the container.</param>
+    /// <returns>The ordered argument list to pass to the <c language="csharp">docker</c> executable.</returns>
+    public static IReadOnlyList<string> BuildExistsArguments(string id) =>
+        ["ps", "-a", "--quiet", "--no-trunc", "--filter", $"id={id}"];
+
+    /// <summary>
+    /// Builds the argument list for finding the containers created by one start, by the label it was given.
+    /// </summary>
+    /// <param name="operation">The identifier of the start.</param>
+    /// <returns>The ordered argument list to pass to the <c language="csharp">docker</c> executable.</returns>
+    public static IReadOnlyList<string> BuildFindByOperationArguments(string operation) =>
+        ["ps", "-a", "--quiet", "--no-trunc", "--filter", $"label={OperationLabel}={operation}"];
 
     internal static IReadOnlyList<string> BuildRunArguments(StageRunOptions options) =>
         BuildRun(options, options.SampleDataFile is null ? MountPath : $"{MountPath}/model", []);
