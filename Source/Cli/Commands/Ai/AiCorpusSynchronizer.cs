@@ -72,7 +72,16 @@ public static class AiCorpusSynchronizer
         var (force, operations) = execution;
         var dryRun = operations.DryRun;
         projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
-        var recorded = ReadManifest(projectPath);
+        using var journal = AiSyncJournal.Open(projectPath, operations);
+        var recovery = journal.Recover(ReadManifest(projectPath));
+        if (recovery.Conflicts.Count > 0) return new([], DistinctOrdered(recovery.Conflicts));
+        var recorded = recovery.Manifest;
+        if (journal.Pending)
+        {
+            // The recovered ownership is made durable before the journal that proves it is removed.
+            if (recovery.Recovered > 0) WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), recorded, operations);
+            journal.Complete();
+        }
         corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
         var assets = AiCorpusResolver.Resolve(corpusPath, configuration).ToArray();
         AiOwnershipPlan.ValidateSources(corpusPath, assets);
@@ -101,6 +110,8 @@ public static class AiCorpusSynchronizer
 
         installer.Warnings.AddRange(warnings);
         operations.ReportModeWarning = installer.Warnings.Add;
+        if (recovery.Recovered > 0) installer.Actions.Add($"Recovered {recovery.Recovered} completed changes from an interrupted synchronization");
+        journal.Begin([.. installer.PlannedOperations(), .. AiSyncJournal.Instructions(projectPath, projectInstructionsMigration), .. AiSyncJournal.Mcp(mcp.Installed)]);
         AiProjectInstructions.Migrate(new DirectoryInfo(projectPath), projectInstructionsMigration, installer.Actions, operations);
 
         var (installed, installedIntegrations) = installer.Apply();
@@ -118,6 +129,7 @@ public static class AiCorpusSynchronizer
             FileHashVersion = AiInstallationManifest.ByteHashVersion
         };
         WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), manifest, operations);
+        journal.Complete();
         return new(installer.Actions, [], mcp.Unsupported, installer.Warnings);
     }
 
@@ -199,7 +211,7 @@ public static class AiCorpusSynchronizer
         }
     }
 
-    static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    internal static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     static bool MatchesFile(AiOwnershipPlan ownership, AiManagedFile file, bool legacy)
     {

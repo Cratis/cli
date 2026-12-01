@@ -247,7 +247,7 @@ sealed class AiOwnershipPlan
     {
         foreach (var file in _files.Keys) FilePath(file);
         foreach (var integration in _integrations) IntegrationPath(integration);
-        foreach (var path in new[] { ".cratis/ai.json", ".cratis/ai.manifest.json", AiProjectInstructions.RelativePath, ".cratis/ai/rules/project", ".cratis/PROJECT.md", ".ai/PROJECT.md", ".agents/PROJECT.md" }) Route(new FileInfo(Path.Combine(_project.FullName, path)));
+        foreach (var path in new[] { ".cratis/ai.json", ".cratis/ai.manifest.json", AiSyncJournal.RelativePath, AiSyncJournal.LockPath, AiProjectInstructions.RelativePath, ".cratis/ai/rules/project", ".cratis/PROJECT.md", ".ai/PROJECT.md", ".agents/PROJECT.md" }) Route(new FileInfo(Path.Combine(_project.FullName, path)));
     }
 
     void Route(FileSystemInfo path, AiOwnershipPathKind kind = AiOwnershipPathKind.Ancillary)
