@@ -273,7 +273,7 @@ Requires Chronicle 19.29.0 or later. The command prompts for confirmation before
 
 | Flag | Description |
 |---|---|
-| `--no-retry` | Only clear the quarantine; do not start a retry. |
+| `--no-retry` | Do not retry immediately. The partition is retried on its normal retry schedule; use `retry-partition` only to retry now instead of waiting. |
 | `-e, --event-store <NAME>` | Event store. Defaults to the active context's event store, then `default`. |
 | `-n, --namespace <NAME>` | Namespace. Defaults to the active context's namespace, then `Default`. |
 | `--sequence <NAME>` | Event sequence. Defaults to `event-log`. |
