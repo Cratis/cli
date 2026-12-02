@@ -161,6 +161,12 @@ public sealed record AiFileOperations(bool DryRun)
         if (!DryRun) ReplaceTextAtomically(path, content, null, true);
     }
 
+    internal void WriteAllBytesAtomically(string path, byte[] content, Action beforeReplace)
+    {
+        Guard(path, "write");
+        if (!DryRun) ReplaceAtomically(path, stream => stream.Write(content), beforeReplace, preserveConfigurationProtection: false);
+    }
+
     internal void Observe(string operation, string path) => ObserveDestination?.Invoke(operation, path);
 
     void Guard(string path, string operation) => Ownership?.BeforeMutation(path, operation);
@@ -191,7 +197,18 @@ public sealed record AiFileOperations(bool DryRun)
         ReplaceTextAtomically(path, content, beforeReplace, PreserveConfigurationProtection && CreateNewConfigurationFilesPrivately);
     }
 
-    void ReplaceTextAtomically(string path, string content, Action? beforeReplace, bool preserveConfigurationProtection)
+    void ReplaceTextAtomically(string path, string content, Action? beforeReplace, bool preserveConfigurationProtection) =>
+        ReplaceAtomically(
+            path,
+            stream =>
+            {
+                using var writer = new StreamWriter(stream, leaveOpen: true);
+                writer.Write(content);
+            },
+            beforeReplace,
+            preserveConfigurationProtection);
+
+    void ReplaceAtomically(string path, Action<FileStream> write, Action? beforeReplace, bool preserveConfigurationProtection)
     {
         var temporary = Path.Join(Path.GetDirectoryName(path), $".cratis-{Guid.NewGuid():N}.tmp");
         try
@@ -199,15 +216,13 @@ public sealed record AiFileOperations(bool DryRun)
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
             if (!OperatingSystem.IsWindows() && preserveConfigurationProtection) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             using (var stream = new FileStream(temporary, options))
-            using (var writer = new StreamWriter(stream))
             {
                 if (!OperatingSystem.IsWindows())
                 {
                     if (preserveConfigurationProtection) AiUnixFileAcl.Clear(stream.SafeFileHandle, "new client file");
                     else if (File.Exists(path)) TryCopyUnixFileMode(path, temporary);
                 }
-                writer.Write(content);
-                writer.Flush();
+                write(stream);
                 stream.Flush(true);
             }
             beforeReplace?.Invoke();
