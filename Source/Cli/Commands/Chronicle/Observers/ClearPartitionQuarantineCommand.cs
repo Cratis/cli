@@ -14,16 +14,17 @@ namespace Cratis.Cli.Commands.Chronicle.Observers;
 /// A partition that exhausted its retry attempts is quarantined individually. <c language="text">retry-partition</c> refuses it and
 /// <c language="text">clear-quarantine</c> only clears the observer-level quarantine, so this is the one way to release it. The kernel
 /// resets the retry budget, keeps the attempt history, and by default starts the retry from the failed sequence number.
+/// With <c language="text">--no-retry</c> it does not retry immediately; the partition is retried on its normal retry schedule.
 /// A retry re-runs the handler, so a side effect that already happened will happen again.
 /// </remarks>
-[LlmDescription("Clears the quarantine of one failed partition of an observer (after it exhausted its retry attempts), resets its retry budget and, unless --no-retry is given, starts a retry from the failed sequence number. A retry re-runs the handler, so side effects that already happened happen again. Requires Chronicle 19.29.0 or later. Prompts for confirmation unless --yes is specified. Exits non-zero when nothing was cleared.")]
+[LlmDescription("Clears the quarantine of one failed partition of an observer (after it exhausted its retry attempts), resets its retry budget and, starts a retry from the failed sequence number. With --no-retry it does not retry immediately; the partition is then retried on its normal retry schedule. A retry re-runs the handler, so side effects that already happened happen again. Requires Chronicle 19.29.0 or later. Prompts for confirmation unless --yes is specified. Exits non-zero when nothing was cleared.")]
 [CommandEffect(CommandEffect.Mutating)]
 [CliCommand("clear-partition-quarantine", "Clear the quarantine of a failed partition", Branch = typeof(ChronicleBranch.Observers), DynamicCompletion = "observers")]
 [CliExample("chronicle", "observers", "clear-partition-quarantine", "550e8400-e29b-41d4-a716-446655440000", "my-partition")]
 [CliExample("chronicle", "observers", "clear-partition-quarantine", "550e8400-e29b-41d4-a716-446655440000", "my-partition", "--no-retry")]
 [LlmOption("<OBSERVER_ID>", "string", "Observer identifier (from 'cratis chronicle observers list') (positional)")]
 [LlmOption("<PARTITION>", "string", "Partition key (typically an event source ID, from 'cratis chronicle failed-partitions list') (positional)")]
-[LlmOption("--no-retry", "bool", "Only clear the quarantine; do not start a retry")]
+[LlmOption("--no-retry", "bool", "Do not retry immediately; the partition is retried on its normal retry schedule")]
 public class ClearPartitionQuarantineCommand : ChronicleCommand<ClearPartitionQuarantineSettings>
 {
     const string MinimumVersion = "19.29.0";
@@ -31,7 +32,7 @@ public class ClearPartitionQuarantineCommand : ChronicleCommand<ClearPartitionQu
     /// <inheritdoc/>
     protected override string GetConfirmationPrompt(ClearPartitionQuarantineSettings settings) =>
         $"Are you sure you want to clear the quarantine of partition '{settings.Partition}' of observer '{settings.ObserverId}'?"
-        + (settings.NoRetry ? string.Empty : " A retry will start and re-run the handler.");
+        + (settings.NoRetry ? " The partition will be retried on its normal retry schedule and re-run the handler." : " A retry will start and re-run the handler.");
 
     /// <inheritdoc/>
     protected override async Task<int> ExecuteCommandAsync(IServices services, ClearPartitionQuarantineSettings settings, string format)
@@ -128,7 +129,7 @@ public class ClearPartitionQuarantineCommand : ChronicleCommand<ClearPartitionQu
 
         if (settings.NoRetry)
         {
-            OutputFormatter.WriteMessage(format, $"Quarantine cleared for {target}; the retry budget was reset and no retry was started. Use 'cratis chronicle observers retry-partition {settings.ObserverId} {settings.Partition}' to retry it.");
+            OutputFormatter.WriteMessage(format, $"Quarantine cleared for {target}; the retry budget was reset and the partition will be retried on its normal retry schedule. To retry now instead of waiting, use 'cratis chronicle observers retry-partition {settings.ObserverId} {settings.Partition}'.");
             return ExitCodes.Success;
         }
 

@@ -69,7 +69,7 @@ not its partitions:
 cratis chronicle observers clear-partition-quarantine <OBSERVER_ID> <PARTITION>
 ```
 
-This resets the retry budget and starts the retry (`--no-retry` only clears). It needs Chronicle 19.29.0
+This resets the retry budget and starts the retry (with `--no-retry` the partition is instead retried on its normal retry schedule). It needs Chronicle 19.29.0
 or later. The retry runs the handler again, so account for side effects it may already have performed.
 
 ## 4. If the state is corrupt, replay instead

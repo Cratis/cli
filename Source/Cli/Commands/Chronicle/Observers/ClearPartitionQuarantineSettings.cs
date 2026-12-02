@@ -9,9 +9,9 @@ namespace Cratis.Cli.Commands.Chronicle.Observers;
 public class ClearPartitionQuarantineSettings : PartitionCommandSettings
 {
     /// <summary>
-    /// Gets or sets a value indicating whether to only clear the quarantine, without starting a retry.
+    /// Gets or sets a value indicating whether to skip the immediate retry and leave the partition to its normal retry schedule.
     /// </summary>
     [CommandOption("--no-retry")]
-    [Description("Only clear the quarantine and reset the retry budget; do not start a retry")]
+    [Description("Clear the quarantine and reset the retry budget without retrying immediately; the partition is retried on its normal retry schedule")]
     public bool NoRetry { get; set; }
 }

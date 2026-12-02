@@ -17,5 +17,5 @@ public class and_clearing_without_retry : given.a_clear_partition_quarantine_com
 
     [Fact] void should_succeed() => _result.ShouldEqual(ExitCodes.Success);
     [Fact] void should_not_request_a_retry() => _observers.Received(1).ClearPartitionQuarantine(Arg.Is<ClearPartitionQuarantineContract>(_ => !_.RetryImmediately), Arg.Any<ProtoBuf.Grpc.CallContext>());
-    [Fact] void should_say_no_retry_was_started() => _output.ToString().ShouldContain("no retry was started");
+    [Fact] void should_say_the_partition_is_retried_on_its_normal_schedule() => _output.ToString().ShouldContain("retried on its normal retry schedule");
 }

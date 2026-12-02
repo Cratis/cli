@@ -313,7 +313,7 @@ Same arguments and options as `replay-partition`, plus:
 
 | Option | Description |
 |--------|-------------|
-| `--no-retry` | Only clear the quarantine; do not start a retry |
+| `--no-retry` | Do not retry immediately; the partition is retried on its normal retry schedule |
 
 #### `observers clear-quarantine`
 
