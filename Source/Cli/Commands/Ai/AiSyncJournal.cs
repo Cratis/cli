@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -14,8 +15,10 @@ namespace Cratis.Cli.Commands.Ai;
 sealed class AiSyncJournal : IDisposable
 {
     internal const string RelativePath = ".cratis/ai.journal.json";
-    internal const string LockPath = ".cratis/ai.journal.lock";
+    internal const string LockPath = $".cratis/{LockFileName}";
     internal const int CurrentVersion = 1;
+    const string LockFileName = "ai.journal.lock";
+    const string IgnorePath = ".cratis/.gitignore";
     const string FileKind = "file";
     const string IntegrationKind = "integration";
     const string InstructionsKind = "instructions";
@@ -184,6 +187,16 @@ sealed class AiSyncJournal : IDisposable
 
     static string Orphaned(string path) => $"{path} (written by an interrupted split of the project instructions, which have changed or are gone since; it may be the only copy and was kept. Restore the instructions, or review it and remove {RelativePath} to abandon the recovery)";
 
+    static bool IsInGitWorkTree(string project)
+    {
+        for (var directory = new DirectoryInfo(project); directory is not null; directory = directory.Parent)
+        {
+            var marker = Path.Combine(directory.FullName, ".git");
+            if (Directory.Exists(marker) || File.Exists(marker)) return true;
+        }
+        return false;
+    }
+
     IEnumerable<AiSyncOperation> Of(string kind) => _operations.Where(operation => operation.Kind == kind);
 
     List<AiManagedFile> RecoverFiles(AiInstallationManifest recorded, AiOwnershipPlan probe, List<string> conflicts, ref int recovered)
@@ -300,6 +313,27 @@ sealed class AiSyncJournal : IDisposable
         {
             throw new AiMcpConfigurationInvalid($"Another 'cratis ai' synchronization holds {LockPath}. Wait for it to finish, then run again.");
         }
+        EnsureLockIgnored();
+    }
+
+    void EnsureLockIgnored()
+    {
+        if (!IsInGitWorkTree(_project)) return;
+
+        // Like the lock, this is local journal infrastructure, not a corpus asset to be uninstalled.
+        var path = AiProjectPaths.Within(_project, IgnorePath);
+        var content = File.Exists(path) ? File.ReadAllBytes(path) : [];
+        ReadOnlySpan<byte> lines = content;
+        if (lines.StartsWith(Encoding.UTF8.Preamble)) lines = lines[Encoding.UTF8.Preamble.Length..];
+
+        var entry = Encoding.UTF8.GetBytes(LockFileName);
+        foreach (var range in lines.Split((byte)'\n'))
+        {
+            if (lines[range].TrimEnd((byte)'\r').SequenceEqual(entry)) return;
+        }
+
+        var separator = lines.IsEmpty || lines[^1] == (byte)'\n' ? ""u8 : "\n"u8;
+        _files.WriteAllBytesAtomically(path, [.. content, .. separator, .. entry, (byte)'\n'], () => AiProjectPaths.Within(_project, IgnorePath));
     }
 
     void Read()
