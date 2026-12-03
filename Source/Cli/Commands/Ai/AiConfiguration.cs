@@ -70,4 +70,5 @@ internal sealed record AiOwnershipSelection(AiInstallationManifest Previous, AiC
 /// <summary>The execution choices for synchronizing a validated corpus selection.</summary>
 /// <param name="Force">Whether edited managed files may be replaced.</param>
 /// <param name="Operations">The destination operations for this invocation.</param>
-internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations);
+/// <param name="WriteOnlyProfiles">Whether synchronization changes only the profile selection in the configuration file.</param>
+internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations, bool WriteOnlyProfiles = false);

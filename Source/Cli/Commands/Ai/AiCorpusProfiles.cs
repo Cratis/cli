@@ -25,10 +25,7 @@ static class AiCorpusProfiles
 
     internal static IReadOnlyList<AiProfile> Listed(string corpusPath)
     {
-        var path = CatalogPath(corpusPath);
-        if (!File.Exists(path)) throw new InvalidOperationException("The Cratis AI corpus has no profile catalog (.cratis/ai/profile-catalog.json).");
-
-        using var catalog = JsonDocument.Parse(File.ReadAllText(path));
+        using var catalog = ReadCatalog(corpusPath);
         return [.. catalog.RootElement.EnumerateObject()
             .Where(property => _sections.ContainsKey(property.Name))
             .SelectMany(property => property.Value.EnumerateArray().Select(profile => new AiProfile(
@@ -54,9 +51,16 @@ static class AiCorpusProfiles
         ? targets.EnumerateArray().Select(target => target.GetString()!)
         : [];
 
-    static string CatalogPath(string corpusPath) => Path.Combine(corpusPath, AiCorpusSynchronizer.ManagedRoot, "profile-catalog.json");
+    internal static JsonDocument ReadCatalog(string corpusPath)
+    {
+        var path = CatalogPath(corpusPath);
+        if (!File.Exists(path)) throw new InvalidOperationException("The Cratis AI corpus has no profile catalog (.cratis/ai/profile-catalog.json).");
+        return JsonDocument.Parse(File.ReadAllText(path));
+    }
 
-    static string[] Strings(JsonElement profile, string property) => profile.TryGetProperty(property, out var values)
+    internal static string CatalogPath(string corpusPath) => Path.Combine(corpusPath, AiCorpusSynchronizer.ManagedRoot, "profile-catalog.json");
+
+    internal static string[] Strings(JsonElement profile, string property) => profile.TryGetProperty(property, out var values)
         ? [.. values.EnumerateArray().Select(value => value.GetString()!)]
         : [];
 

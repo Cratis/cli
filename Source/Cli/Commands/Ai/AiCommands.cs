@@ -61,10 +61,16 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
             Select(settings.Harnesses, "harnesses", available.Harnesses),
             SelectProfiles(settings.Profiles, source, available.Profiles),
             Select(settings.Languages, "languages", available.Languages));
+        var project = Directory.GetCurrentDirectory();
+        if (configuration.Profiles.Any(id => AiMigrationProfiles.IsMigration(id) && !available.Profiles.Contains(id, StringComparer.Ordinal)))
+        {
+            var saved = AiCorpusSynchronizer.ReadConfigurationIfPresent(project);
+            if (saved is not null) available = available with { Profiles = [.. available.Profiles, .. saved.Profiles.Where(AiMigrationProfiles.IsMigration)] };
+        }
         var unoffered = Unoffered(configuration, available);
         if (unoffered is not null) return Task.FromResult(InvalidUsage(format, unoffered));
         return Task.FromResult(Write(
-            AiCorpusSynchronizer.Synchronize(Directory.GetCurrentDirectory(), source, configuration, settings.Force, settings.DryRun),
+            AiCorpusSynchronizer.Synchronize(project, source, configuration, settings.Force, settings.DryRun),
             format,
             settings.DryRun,
             configuration.Profiles));
@@ -90,6 +96,14 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
         Unoffered("profile", selected.Profiles, available.Profiles) ??
         Unoffered("language", selected.Languages, available.Languages);
 
+    internal static (IReadOnlyList<string> Ids, IReadOnlyDictionary<string, AiProfile> Featured) ProfileChoices(string corpusPath, IReadOnlyList<string> offered)
+    {
+        var featured = AiCorpusProfiles.Listed(corpusPath)
+            .Where(profile => profile.Featured && !AiMigrationProfiles.IsMigration(profile.Id))
+            .ToDictionary(profile => profile.Id, StringComparer.Ordinal);
+        return (featured.Count == 0 ? [.. offered.Where(id => !AiMigrationProfiles.IsMigration(id))] : [.. featured.Keys], featured);
+    }
+
     static int InvalidUsage(string format, string problem)
     {
         OutputFormatter.WriteError(format, problem, "Run 'cratis ai install' interactively to choose from what the corpus offers.", ExitCodes.ValidationErrorCode);
@@ -107,12 +121,12 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
     {
         // Nothing is prompted for when the profiles were given or there is no terminal, so the catalog need not be read.
         if (!string.IsNullOrWhiteSpace(value) || Console.IsInputRedirected) return Select(value, "profiles", offered);
-        var featured = AiCorpusProfiles.Listed(corpusPath).Where(profile => profile.Featured).ToDictionary(profile => profile.Id, StringComparer.Ordinal);
-        if (featured.Count == 0) return Select(value, "profiles", offered);
+        var (choices, featured) = ProfileChoices(corpusPath, offered);
+        if (featured.Count == 0) return Select(value, "profiles", choices);
         return Select(
             value,
             "profiles (every other profile stays selectable with --profiles)",
-            [.. featured.Keys],
+            choices,
             id => Markup.Escape(featured[id].Description is { } description ? $"{id} - {description}" : id));
     }
 
@@ -143,6 +157,7 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
     "Bring Cratis-managed AI content up to the current corpus.\n\n" +
     "Reuses the selection already recorded in .cratis/ai.json, so it takes no profile, harness or language options; run install again to change the selection. Only files the manifest records as Cratis-managed are touched, and a file you edited is reported and left alone unless --force is given.",
     Branch = typeof(AiBranch))]
+[LlmDescription("Reuses the saved AI selection and reports relevant migration guidance without adding any profiles. Retired migration profiles are dropped with a warning. Use --dry-run to preview changes.")]
 [CliExample("ai", "update")]
 [CliExample("ai", "update", "--dry-run")]
 [CliExample("ai", "update", "--source", "../AI")]
@@ -153,11 +168,14 @@ public sealed class AiUpdateCommand : AsyncCommand<AiSettings>
         var project = Directory.GetCurrentDirectory();
         var configuration = AiCorpusSynchronizer.ReadConfiguration(project);
         using var corpus = AiInstallCommand.Corpus(settings);
-        return Task.FromResult(AiInstallCommand.Write(
+        var format = settings.ResolveOutputFormat();
+        var result = AiInstallCommand.Write(
             AiCorpusSynchronizer.Synchronize(project, corpus.Path, configuration, settings.Force, settings.DryRun),
-            settings.ResolveOutputFormat(),
+            format,
             settings.DryRun,
-            configuration.Profiles));
+            configuration.Profiles);
+        AiMigrationProfiles.WriteHint(format, corpus.Path, project);
+        return Task.FromResult(result);
     }
 }
 
@@ -169,16 +187,19 @@ public sealed class AiUpdateCommand : AsyncCommand<AiSettings>
     "Show what is configured, installed, available and locally modified. Changes nothing.\n\n" +
     "Reports the selected profiles, harnesses and languages, the corpus revision installed here, the revision the source offers, whether an update is available, and any Cratis-managed file edited locally. Exits non-zero when local modifications exist, so it works as a CI check that guidance has not drifted.",
     Branch = typeof(AiBranch))]
+[LlmDescription("Read-only status. A migration hint on standard error points to relevant profiles; no guidance is installed. JSON stays on standard output.")]
 [CliExample("ai", "status")]
 [CliExample("ai", "status", "--output", "json")]
 public sealed class AiStatusCommand : AsyncCommand<AiSettings>
 {
     public override Task<int> ExecuteAsync(CommandContext context, AiSettings settings, CancellationToken cancellationToken)
     {
-        var status = AiCorpusSynchronizer.Status(Directory.GetCurrentDirectory());
+        var project = Directory.GetCurrentDirectory();
+        var status = AiCorpusSynchronizer.Status(project);
         using var corpus = AiInstallCommand.Corpus(settings);
         var availableSourceRevision = AiCorpusSynchronizer.Revision(corpus.Path);
-        OutputFormatter.WriteObject(settings.ResolveOutputFormat(), new
+        var format = settings.ResolveOutputFormat();
+        OutputFormatter.WriteObject(format, new
         {
             harnesses = status.Configuration.Harnesses,
             profiles = status.Configuration.Profiles,
@@ -192,6 +213,7 @@ public sealed class AiStatusCommand : AsyncCommand<AiSettings>
             mcpExtensions = status.McpExtensions ?? [],
             unsupportedMcpServers = status.UnsupportedMcpServers ?? [],
         });
+        AiMigrationProfiles.WriteHint(format, corpus.Path, project);
         return Task.FromResult(status.ModifiedFiles.Count == 0 ? ExitCodes.Success : ExitCodes.ValidationError);
     }
 }
