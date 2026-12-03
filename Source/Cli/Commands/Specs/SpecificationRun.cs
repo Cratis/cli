@@ -14,6 +14,19 @@ namespace Cratis.Cli.Commands.Specs;
 /// </summary>
 /// <param name="Json">The report as the standalone tool writes it.</param>
 /// <param name="Report">The same report, for the human form and the exit code.</param>
+/// <remarks>
+/// <para>
+/// The run goes through the Screenplay MCP's own run-specifications tool rather than driving the evaluator types in
+/// the Cratis.Screenplay.Semantics.Execution namespace directly. Both are public at 7.1.0, and an earlier design
+/// chose the types: compile a plan, run each specification, then build the addresses, the selection and the report
+/// in this assembly. That turned out to put the parts most likely to drift here. The MCP tool reports the whole
+/// contract the CLI has to match - the dotted addresses, the semantic ids, what the filter selects, the counts, the
+/// failure detail, the plan issues and the result paging - so reading it keeps one implementation of them, in the
+/// library that owns them, and keeps this command's report equal to the standalone tool's by construction rather
+/// than by two implementations agreeing. That is why there is no address index, no selection and no report
+/// serializer here; the only thing this type decides is the outcome for a model that declares nothing.
+/// </para>
+/// </remarks>
 internal sealed record SpecificationRun(JsonObject Json, SpecificationReport Report)
 {
     /// <summary>
@@ -61,6 +74,13 @@ internal sealed record SpecificationRun(JsonObject Json, SpecificationReport Rep
         // The model is opened exactly as export and diff open it, so a folder's persisted identities, a file's
         // imports, the attached bodies and every read refusal are the same ones those commands report. The evaluator
         // then runs that workspace rather than reading the disk a second time.
+        //
+        // A specification run was meant to be more tolerant than export and diff here, and run with derived ids when
+        // the catalog no longer maps the model instead of refusing. There is no read left to do that with: the only
+        // derived folder read the CLI has goes through the Screenplay MCP's own open-workspace, and that call refuses
+        // the same folder with IdentityMappingConflict. Being tolerant would mean reimplementing the library's disk
+        // traversal, exclusions and source limits here, which ScreenplayModelSource.ReadDerivedFolder exists to
+        // avoid. So the refusal export and diff give is the refusal this command gives, and the reference page says so.
         var workspace = ScreenplayModelSource.Load(target).Workspace;
         return new { workspaceJson = Encoding.UTF8.GetString(ScreenplayWorkspaceSerializer.Serialize(workspace)) };
     }
