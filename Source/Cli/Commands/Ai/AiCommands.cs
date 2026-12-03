@@ -174,7 +174,7 @@ public sealed class AiUpdateCommand : AsyncCommand<AiSettings>
             format,
             settings.DryRun,
             configuration.Profiles);
-        AiMigrationProfiles.WriteHint(format, corpus.Path, project);
+        if (result == ExitCodes.Success) AiMigrationProfiles.WriteHint(format, corpus.Path, project);
         return Task.FromResult(result);
     }
 }

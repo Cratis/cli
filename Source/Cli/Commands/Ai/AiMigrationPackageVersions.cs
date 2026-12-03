@@ -56,7 +56,18 @@ sealed class AiMigrationPackageVersions
 
     void Scan(string projectPath)
     {
-        foreach (var path in PackageFiles(projectPath))
+        string[] files;
+        try
+        {
+            files = [.. PackageFiles(projectPath)];
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Detection is advisory; a directory that disappears or cannot be read must not block a corpus command.
+            return;
+        }
+
+        foreach (var path in files)
         {
             try
             {
