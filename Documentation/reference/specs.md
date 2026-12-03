@@ -18,6 +18,8 @@ cratis specs ./screenplays --format json
 
 The command only reads. It writes no file, starts no container, contacts no service and never executes code attached to the model — a specification whose outcome depends on an attached C# body is reported as `unsupported` with the capability the evaluator lacks, not run.
 
+The run itself is the Screenplay library's own reference evaluator, reached through the same embedded Screenplay MCP server [`cratis screenplay mcp`](screenplay-mcp.md) serves. The CLI opens the model, hands the evaluator that workspace and reports what comes back, so the addresses, the semantic ids, what `--filter` selects, the counts, the failure detail and the plan issues are the library's, not a second implementation of them in the CLI. A run therefore agrees with the Screenplay MCP and with the standalone tool by construction; the one judgement the CLI adds is the outcome for a model that declares no specifications, below.
+
 ## Arguments
 
 | Argument | Description |
@@ -86,6 +88,8 @@ A folder's persisted `.screenplay/identities.json` supplies the semantic ids, ex
 
 Without a catalog, and for a single `.play` file with its imports, identities are derived in memory. Like export and diff, the command neither creates nor repairs a catalog, and it refuses a catalog that no longer maps the model rather than running with derived ids — restore the mapped paths, or move the documents through an MCP proposal.
 
+That refusal is shared rather than chosen per command: Screenplay itself refuses to open such a folder, with the same `IdentityMappingConflict`, so there is no derived read a specification run could fall back to. The standalone tool reaches the same folder by its own route and runs it with derived ids; here, a stale catalog is a refusal for every command that reads a model.
+
 ## Exit codes
 
 | Exit | Condition |
@@ -95,6 +99,21 @@ Without a catalog, and for a single `.play` file with its imports, identities ar
 | `2` | A usage error, an unknown `--filter` selection, or a refused read. |
 | `3` | The model does not bind (`unbound`), nothing failed but something is unsupported (`unsupported`), or the model declares no specifications (`none`). |
 
-These codes mirror the standalone `screenplay test` tool rather than the CLI's [shared exit codes](global-options.md), so `3` here means "nothing conclusive ran", not a server error. There is one deliberate difference from the standalone tool: a model that declares no specifications reports `none` and exits `3`, because a run that checked nothing proves nothing, where `screenplay test` calls it a pass and exits `0`.
+These codes mirror the standalone Screenplay tool rather than the CLI's [shared exit codes](global-options.md), so `3` here means "nothing conclusive ran", not a server error.
+
+## The name, and the standalone tool
+
+These are specifications, not tests: they are the `Given`/`When`/`Then` examples the model itself declares, and running them checks the model against what it says it does. The CLI names the command for that — `cratis specs`, a top-level command beside [`cratis run`](run.md), not a subcommand of `cratis screenplay`.
+
+The standalone Screenplay tool runs the same evaluator over the same model, but at Screenplay 7.1.0 still names it `screenplay test`. Renaming it to `screenplay specs` belongs to the [Screenplay repository](https://github.com/Cratis/Screenplay) and is tracked there; this page uses the standalone command's current name until that lands, and the CLI's own name does not change when it does.
+
+Two differences between the two commands are deliberate, and both were checked against Screenplay 7.1.0:
+
+| | `cratis specs` | `screenplay test` |
+|---|---|---|
+| A bound model declaring no specifications | `none`, exit `3` — a run that checked nothing proves nothing | `passed`, exit `0` |
+| A folder whose identity catalog no longer maps it | Refused, exit `2`, as `cratis screenplay export` and `diff` refuse it | Runs with derived ids, exit `0`, though its own `screenplay export` refuses the same folder |
+
+On every other model the two write the same report, byte for byte, and exit with the same code.
 
 See the [Screenplay compiler reference](https://github.com/Cratis/Screenplay/tree/main/Documentation/screenplay) for the specification language, and the [standalone tool reference](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/tool.md) for `screenplay test`.
