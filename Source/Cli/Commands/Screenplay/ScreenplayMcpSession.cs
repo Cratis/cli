@@ -56,6 +56,14 @@ internal sealed class ScreenplayMcpSession : IDisposable
         return content;
     }
 
+    internal JsonElement CallForReport(string name, object arguments)
+    {
+        // The tool's refusal is itself the report to show, so the structured content is returned whether or not the
+        // tool flagged it, and a protocol error is refused by its own message rather than its raw JSON-RPC envelope.
+        var result = Request("tools/call", new { name, arguments }, refuseByProtocolErrorMessage: true);
+        return result.GetProperty("structuredContent");
+    }
+
     static bool IsAuthoringRefusal(JsonElement content) =>
         content.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False &&
         content.TryGetProperty("conflicts", out var conflicts) && conflicts.ValueKind == JsonValueKind.Array &&
@@ -76,7 +84,7 @@ internal sealed class ScreenplayMcpSession : IDisposable
         }
     }
 
-    JsonElement Request(string method, object parameters)
+    JsonElement Request(string method, object parameters, bool refuseByProtocolErrorMessage = false)
     {
         var id = ++_id;
         _requests.Add(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params = parameters }) + "\n");
@@ -92,7 +100,15 @@ internal sealed class ScreenplayMcpSession : IDisposable
             throw new ScreenplayModelReadRefused("The embedded Screenplay server returned an unexpected response ID.");
         }
 
-        if (reply.TryGetProperty("error", out var error)) throw new ScreenplayModelReadRefused(error.GetRawText());
+        if (reply.TryGetProperty("error", out var error))
+        {
+            throw new ScreenplayModelReadRefused(
+                refuseByProtocolErrorMessage && error.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
+                    ? message.GetString()!
+                    : error.GetRawText(),
+                error.TryGetProperty("data", out var data) && data.TryGetProperty("failureKind", out var kind) ? kind.GetString() : null);
+        }
+
         return reply.GetProperty("result").Clone();
     }
 
