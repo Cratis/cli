@@ -42,12 +42,12 @@ internal sealed record SpecificationRun(JsonObject Json, SpecificationReport Rep
         {
             cancellationToken.ThrowIfCancellationRequested();
             run = session.CallForReport("run-specifications", Selection(filter, offset, revision));
-            var page = run.GetProperty("page");
-            if (page.ValueKind != JsonValueKind.Object) break;
+
+            // An unbound model reports its diagnostics with no page of results at all.
+            if (!run.TryGetProperty("page", out var page) || page.ValueKind != JsonValueKind.Object) break;
             foreach (var item in page.GetProperty("items").EnumerateArray()) items.Add(JsonNode.Parse(item.GetRawText()));
-            revision = run.GetProperty("sourceRevision").GetString();
-            var next = page.GetProperty("nextOffset");
-            offset = next.ValueKind == JsonValueKind.Number ? next.GetInt32() : 0;
+            revision = run.TryGetProperty("sourceRevision", out var source) ? source.GetString() : null;
+            offset = page.TryGetProperty("nextOffset", out var next) && next.ValueKind == JsonValueKind.Number ? next.GetInt32() : 0;
         }
         while (offset > 0);
 
