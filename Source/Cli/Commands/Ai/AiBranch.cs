@@ -16,4 +16,10 @@ public static class AiBranch
     /// </summary>
     [CliBranch("profiles", "List the profiles the Cratis AI corpus offers.")]
     public static class Profiles;
+
+    /// <summary>
+    /// Temporary guidance for upgrading between Cratis major versions.
+    /// </summary>
+    [CliBranch("migrations", "Find, add, or remove temporary AI guidance for Cratis upgrades.")]
+    public static class Migrations;
 }

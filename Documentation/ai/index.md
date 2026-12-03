@@ -21,6 +21,7 @@ cratis ai install         # choose what this repository needs, and install it
 cratis ai update          # re-synchronize the choice already recorded
 cratis ai status          # what is configured, installed, available, and locally modified
 cratis ai profiles list   # every profile the corpus offers
+cratis ai migrations list # find guidance for upgrading across a Cratis major version
 cratis ai uninstall       # remove unchanged Cratis-managed content
 cratis ai test            # opt-in: run conformance fixtures against installed AI harnesses
 ```
@@ -205,6 +206,36 @@ Read-only. When the corpus recommends starting points, the table lists those wit
 cratis ai profiles list --output json
 ```
 
+## `cratis ai migrations`
+
+Use migration profiles temporarily while upgrading a Cratis package across major versions. Run these
+commands from the repository root:
+
+```bash
+cratis ai migrations list
+cratis ai migrations add cratis/migrate/arc-24-to-25
+# After completing and verifying the upgrade:
+cratis ai migrations remove cratis/migrate/arc-24-to-25
+```
+
+`list` is read-only. It marks a profile as relevant when one of its packages is declared at the
+profile's starting major in `Directory.Packages.props`, a `.csproj` file, or `package.json`
+(`dependencies` or `devDependencies`). Detection reads version declarations without running
+MSBuild or restoring packages. It recognizes literal versions and npm `^` or `~` prefixes; it
+does not resolve variables, imports, or arbitrary version ranges. Use `--output json` for the
+`relevant` boolean, or `--output plain` for the profile ID and relevance separated by a tab.
+
+`add` and `remove` accept multiple space-separated `cratis/migrate/*` IDs. `remove --all` removes
+every selected migration profile and cannot be combined with IDs. Both commands require an existing
+`.cratis/ai.json` and resynchronize like `update`, keeping the non-migration profiles, harnesses, and
+languages. Both support `--dry-run` and `--force`. All three commands accept `--source` or
+`CRATIS_AI_SOURCE`, like `install`.
+
+`status` and `update` print one hint on standard error when a migration is relevant, without
+installing it or changing the JSON output. Migration profiles are not shown in the interactive
+installer. When a saved migration profile is retired from the corpus, synchronization drops it with
+a warning. Other unknown profile IDs still fail.
+
 ## `cratis ai uninstall`
 
 Removes Cratis-managed files and the harness adapters Cratis created, preserving user-owned files. Modified managed corpus files are reported as conflicts; `--force` removes those files anyway. MCP entries are stricter: changed owned entries and foreign entries are never overwritten or removed by `--force`. Model directories and their contents are retained. Use `--dry-run` to list what would be removed first.
@@ -227,10 +258,12 @@ Executable scripts keep their shebang on the first line, with the managed commen
 
 | Condition | Result |
 |---|---|
-| `No .cratis/ai.json exists` from `update` or `status` | The repository has no selection yet — run `cratis ai install`. |
+| `No .cratis/ai.json exists` from `update`, `status`, `migrations add`, or `migrations remove` | Exit code `10` (`unexpected_error`). The repository has no selection yet — run `cratis ai install`. |
 | Unknown harness, profile or language passed to `install` | Exit code `5` (`validation_error`) with a message naming the value the corpus does not offer. Run `install` interactively to choose from what the corpus offers. |
 | `--profiles` or `--harnesses` missing from `install` with input redirected | Exit code `5` (`validation_error`) with a message that the option is required when input is redirected. Nothing is downloaded. |
-| Modified managed files, or a user-owned path in the way, without `--force` | Conflict report, and no files are changed. |
+| Successful `migrations list`, `add`, or `remove` | Exit code `0`. |
+| Missing migration IDs, non-migration IDs, an unavailable ID passed to `migrations add`, or `remove --all` combined with IDs | Exit code `5` (`validation_error`); the saved selection is unchanged. |
+| Modified managed files, or a user-owned path in the way, without `--force` | Exit code `5` (`validation_error`), a conflict report, and no file changes. |
 | An installed script must become executable, but its mode cannot be changed (another user owns it, or the file system refuses every mode change) | Conflict report, and no files are changed. `--force` does not help: the file's owner runs the update, or the project moves to a file system that keeps file modes. |
 | The file system ignores mode changes, or refuses to make a script executable while allowing its current mode to be set again | The update completes and lists each script it could not make executable under `warnings`. Run those scripts through their interpreter (`bash`, `node`). |
 | `status` reports `updateAvailable` but `update` changes nothing | The corpus revision moved without changing any file this selection receives. |

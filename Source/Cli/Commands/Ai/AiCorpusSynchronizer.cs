@@ -69,7 +69,7 @@ public static class AiCorpusSynchronizer
 
     internal static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution)
     {
-        var (force, operations) = execution;
+        var (force, operations, writeOnlyProfiles) = execution;
         var dryRun = operations.DryRun;
         projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
         using var journal = AiSyncJournal.Open(projectPath, operations);
@@ -83,13 +83,20 @@ public static class AiCorpusSynchronizer
             journal.Complete();
         }
         corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
+        var warnings = new List<string>();
+        var requestedProfiles = configuration.Profiles;
+        configuration = AiMigrationProfiles.DropRetired(corpusPath, configuration, warnings);
         var assets = AiCorpusResolver.Resolve(corpusPath, configuration).ToArray();
         AiOwnershipPlan.ValidateSources(corpusPath, assets);
-        var warnings = new List<string>();
         var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, assets, configuration.Harnesses), operations, warnings);
         var previous = ownership.Previous;
         operations.Observe("configuration", projectPath);
-        configuration = WithExistingMcpServers(projectPath, configuration);
+        var saved = ReadConfigurationIfPresent(projectPath, requireProject: false);
+        configuration = configuration with { McpServers = configuration.McpServers ?? saved?.McpServers };
+        if (!writeOnlyProfiles && saved is not null)
+        {
+            AiMigrationProfiles.WarnRetired(corpusPath, saved.Profiles.Except(requestedProfiles, StringComparer.Ordinal), warnings);
+        }
         AiProjectPaths.Within(projectPath, AiMcpDescriptor.RelativePath);
         var desired = assets.ToDictionary(asset => asset.Destination, StringComparer.Ordinal);
         operations.Observe("mcp", projectPath);
@@ -117,7 +124,7 @@ public static class AiCorpusSynchronizer
         var (installed, installedIntegrations) = installer.Apply();
         mcp.Apply(operations);
         installer.Actions.AddRange(mcp.Actions);
-        WriteConfiguration(projectPath, configuration, operations);
+        WriteConfiguration(projectPath, configuration, operations, writeOnlyProfiles);
         var manifest = new AiInstallationManifest(
             Revision(corpusPath),
             [.. installed.OrderBy(file => file.Destination, StringComparer.Ordinal)],
@@ -176,10 +183,13 @@ public static class AiCorpusSynchronizer
         return new(actions, [], Warnings: warnings.Count > 0 ? warnings : null);
     }
 
-    internal static AiConfiguration ReadConfiguration(string projectPath)
+    internal static AiConfiguration ReadConfiguration(string projectPath) =>
+        ReadConfigurationIfPresent(projectPath) ?? throw new InvalidOperationException("No .cratis/ai.json exists. Run 'cratis ai install' first.");
+
+    internal static AiConfiguration? ReadConfigurationIfPresent(string projectPath, bool requireProject = true)
     {
-        var path = AiProjectPaths.Within(AiProjectPaths.PhysicalRoot(projectPath), ConfigurationPath);
-        if (!File.Exists(path)) throw new InvalidOperationException("No .cratis/ai.json exists. Run 'cratis ai install' first.");
+        var path = AiProjectPaths.Within(AiProjectPaths.PhysicalRoot(projectPath, requireExists: requireProject), ConfigurationPath);
+        if (!File.Exists(path)) return null;
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         return new(ReadArray(document, "harnesses"), ReadArray(document, "profiles"), ReadArray(document, "languages"), AiMcpConfiguration.Read(document.RootElement));
     }
@@ -228,13 +238,6 @@ public static class AiCorpusSynchronizer
         desired.ContainsKey("harnesses/pi/extensions/cratis-mcp.ts") || desired.ContainsKey("harnesses/pi/extensions/cratis-mcp/index.ts");
 
     static string[] DistinctOrdered(IEnumerable<string> values) => [.. values.Distinct(StringComparer.Ordinal).Order()];
-
-    static AiConfiguration WithExistingMcpServers(string projectPath, AiConfiguration configuration)
-    {
-        if (!File.Exists(AiProjectPaths.Within(projectPath, ConfigurationPath))) return configuration;
-        var existing = ReadConfiguration(projectPath);
-        return configuration with { McpServers = configuration.McpServers ?? existing.McpServers };
-    }
 
     static List<string> RemoveManagedFiles(AiOwnershipPlan ownership, AiInstallationManifest manifest, AiFileOperations operations, List<string> actions)
     {
@@ -289,15 +292,22 @@ public static class AiCorpusSynchronizer
         }
     }
 
-    static void WriteConfiguration(string projectPath, AiConfiguration configuration, AiFileOperations operations)
+    static void WriteConfiguration(string projectPath, AiConfiguration configuration, AiFileOperations operations, bool writeOnlyProfiles)
     {
         var path = AiProjectPaths.Within(projectPath, ConfigurationPath);
         var document = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path))!.AsObject() : [];
-        document["schemaVersion"] = AiConfiguration.SchemaVersion;
-        document["harnesses"] = JsonSerializer.SerializeToNode(configuration.Harnesses);
-        document["profiles"] = JsonSerializer.SerializeToNode(configuration.Profiles);
-        document["languages"] = JsonSerializer.SerializeToNode(configuration.Languages);
-        if (configuration.McpServers is not null) document["mcpServers"] = AiMcpConfiguration.ToJson(configuration.McpServers);
+        if (writeOnlyProfiles)
+        {
+            document["profiles"] = JsonSerializer.SerializeToNode(configuration.Profiles);
+        }
+        else
+        {
+            document["schemaVersion"] = AiConfiguration.SchemaVersion;
+            document["harnesses"] = JsonSerializer.SerializeToNode(configuration.Harnesses);
+            document["profiles"] = JsonSerializer.SerializeToNode(configuration.Profiles);
+            document["languages"] = JsonSerializer.SerializeToNode(configuration.Languages);
+            if (configuration.McpServers is not null) document["mcpServers"] = AiMcpConfiguration.ToJson(configuration.McpServers);
+        }
         operations.CreateDirectoryFor(path);
         operations.WriteAllTextAtomically(path, document.ToJsonString(_serializerOptions));
     }
