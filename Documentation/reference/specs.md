@@ -114,6 +114,6 @@ Two differences between the two commands are deliberate, and both were checked a
 | A bound model declaring no specifications | `none`, exit `3` — a run that checked nothing proves nothing | `passed`, exit `0` |
 | A folder whose identity catalog no longer maps it | Refused, exit `2`, as `cratis screenplay export` and `diff` refuse it | Runs with derived ids, exit `0`, though its own `screenplay export` refuses the same folder |
 
-On every other model the two write the same report, byte for byte, and exit with the same code.
+Otherwise the two agree: on passing, failing, unsupported and unbound models, and on a selection that matches nothing, both forms of the report were compared byte for byte against Screenplay 7.1.0 and the exit codes matched.
 
 See the [Screenplay compiler reference](https://github.com/Cratis/Screenplay/tree/main/Documentation/screenplay) for the specification language, and the [standalone tool reference](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/tool.md) for `screenplay test`.
