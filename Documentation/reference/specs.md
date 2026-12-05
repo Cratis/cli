@@ -1,6 +1,6 @@
 ---
 title: Run Screenplay specifications with Cratis CLI
-description: Run the specifications a Screenplay model declares with cratis specs, select one by address or semantic id, read the text or JSON report, and interpret its exit codes.
+description: Run the specifications a Screenplay model declares with cratis specs, select one by address or semantic id, read the text or JSON report, and handle exit codes.
 ---
 
 `cratis specs` runs the specifications a Screenplay model declares and reports which ones hold. It answers a different question from [`cratis screenplay validate`](screenplay.md): validate asks whether the model binds, while `specs` executes each `Given`/`When`/`Then` example against the Screenplay reference evaluator and reports pass, fail or unsupported.
