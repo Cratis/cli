@@ -15,6 +15,7 @@ public class a_docker_with_sandboxes : Specification
     string _calls;
     string? _previousPath;
     TextWriter _previousError;
+    TimeSpan _previousTimeout;
 
     /// <summary>
     /// Gets the arguments Docker was started with, one per line and in order.
@@ -25,7 +26,14 @@ public class a_docker_with_sandboxes : Specification
     /// Installs the fake Docker.
     /// </summary>
     /// <param name="sandboxes">The names it reports as running.</param>
-    protected void Install(params string[] sandboxes)
+    protected void Install(params string[] sandboxes) => InstallFailingVerification(0, sandboxes);
+
+    /// <summary>
+    /// Installs the fake Docker, whose first verification queries fail.
+    /// </summary>
+    /// <param name="failures">How many verification queries fail before one is answered.</param>
+    /// <param name="sandboxes">The names it reports as running.</param>
+    protected void InstallFailingVerification(int failures, params string[] sandboxes)
     {
         if (OperatingSystem.IsWindows()) return;
         var stopped = Path.Combine(_root, "stopped");
@@ -34,7 +42,7 @@ public class a_docker_with_sandboxes : Specification
         File.WriteAllText(docker,
             $"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{_calls}'\n" +
             $"case \"$1\" in\nstop) : > '{stopped}' ;;\n" +
-            $"ps) if [ -e '{stopped}' ]; then exit 0; fi; case \"$*\" in *--format*) {listing}true ;; *--quiet*) printf '%s\\n' abc ;; esac ;;\nesac\n");
+            $"ps) case \"$*\" in *--quiet*) {{ read n < '{_root}/count'; }} 2>/dev/null || n=0; if [ \"$n\" -lt {failures} ]; then echo $((n+1)) > '{_root}/count'; exit 1; fi ;; esac; if [ -e '{stopped}' ]; then exit 0; fi; case \"$*\" in *--format*) {listing}true ;; *--quiet*) printf '%s\\n' abc ;; esac ;;\nesac\n");
         File.SetUnixFileMode(docker, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
@@ -55,10 +63,13 @@ public class a_docker_with_sandboxes : Specification
         Environment.SetEnvironmentVariable("PATH", _root);
         _error = new StringWriter();
         Console.SetError(_error);
+        _previousTimeout = StopCommand.StopTimeout;
+        StopCommand.StopTimeout = TimeSpan.FromSeconds(2);
     }
 
     void Destroy()
     {
+        StopCommand.StopTimeout = _previousTimeout;
         Console.SetError(_previousError);
         Environment.SetEnvironmentVariable("PATH", _previousPath);
         _error.Dispose();

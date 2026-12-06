@@ -3,6 +3,7 @@
 
 using System.Net;
 using Cratis.Cli.Commands.Direct;
+using Cratis.Cli.for_DirectCredentials.given;
 
 namespace Cratis.Cli.for_DirectTokenProvider;
 
@@ -29,7 +30,7 @@ public class when_two_callers_refresh_the_same_expired_session : Specification
             return Json("{\"access_token\":\"new-access\",\"refresh_token\":\"rotated-refresh\",\"token_type\":\"Bearer\",\"scope\":\"direct:read\",\"expires_in\":3600}");
         }));
         var provider = new DirectTokenProvider(store, new Lock(), new DirectDiscovery(http), http, new Uri("https://identity.example/"));
-        await provider.Save(target, new DirectTokens("old-access", "old-refresh", DateTimeOffset.UtcNow.AddMinutes(-1), "direct:read"), CancellationToken.None);
+        await provider.Save(target, a_fake_authorization_server.Grant("old-access", "old-refresh", DateTimeOffset.UtcNow.AddMinutes(-1)), CancellationToken.None);
         _access = await Task.WhenAll(
             provider.GetAccessToken(target, new Uri("https://identity.example/"), CancellationToken.None),
             provider.GetAccessToken(target, new Uri("https://identity.example/"), CancellationToken.None));

@@ -18,24 +18,27 @@ public class SetContextCommand : AsyncCommand<ContextNameSettings>
     public override Task<int> ExecuteAsync(CommandContext context, ContextNameSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
-        var config = CliConfiguration.Load();
-
-        if (!config.Contexts.ContainsKey(settings.Name))
+        return CliConfiguration.Update(
+        (config, save) =>
         {
-            OutputFormatter.WriteError(format, $"Context '{settings.Name}' does not exist", $"Available contexts: {string.Join(", ", config.Contexts.Keys)}", ExitCodes.NotFoundCode);
-            return Task.FromResult(ExitCodes.NotFound);
-        }
+            if (!config.Contexts.ContainsKey(settings.Name))
+            {
+                OutputFormatter.WriteError(format, $"Context '{settings.Name}' does not exist", $"Available contexts: {string.Join(", ", config.Contexts.Keys)}", ExitCodes.NotFoundCode);
+                return ExitCodes.NotFound;
+            }
 
-        if (config.ActiveContext == settings.Name)
-        {
-            OutputFormatter.WriteMessage(format, $"Already on context '{settings.Name}'.");
-            return Task.FromResult(ExitCodes.Success);
-        }
+            if (config.ActiveContext == settings.Name)
+            {
+                OutputFormatter.WriteMessage(format, $"Already on context '{settings.Name}'.");
+                return ExitCodes.Success;
+            }
 
-        config.ActiveContext = settings.Name;
-        config.Save();
+            config.ActiveContext = settings.Name;
+            save();
 
-        OutputFormatter.WriteMessage(format, $"Switched to context '{settings.Name}'.");
-        return Task.FromResult(ExitCodes.Success);
+            OutputFormatter.WriteMessage(format, $"Switched to context '{settings.Name}'.");
+            return ExitCodes.Success;
+        },
+        cancellationToken);
     }
 }

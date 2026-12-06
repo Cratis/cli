@@ -192,3 +192,24 @@ A template's `tags.language` must match `--language`; untagged templates count a
 Local folder feeds in your `NuGet.Config` are honored the same as nuget.org, which makes
 inner-loop iteration on templates straightforward: pack locally, point a feed at the output,
 scaffold, repeat.
+
+Repository-level `NuGet.Config` can add or override feeds. If the CLI finds one (of any
+casing) from the working directory up to the filesystem root, including along the
+symlink-resolved path, it uses **all** template feeds without credentials. It also uses
+feeds anonymously if it cannot verify the config files or their search paths. The CLI
+warns once per run when it ignores a `packageSourceCredentials` section in any config,
+including a repository or ancestor config. It does not read credentials from repository configs.
+
+For an authenticated template feed in CI, remove the repository NuGet config and define
+both the HTTPS source and its `packageSourceCredentials` entry with a `%TOKEN%` password
+in the same user config, outside the checkout: `%APPDATA%\NuGet\NuGet.Config` on Windows, or
+`~/.nuget/NuGet/NuGet.Config` on Linux and macOS. On Windows the CLI also still reads
+`%USERPROFILE%\.nuget\NuGet\NuGet.Config` at lower precedence. Set `TOKEN`
+from your CI secret store. The user or machine config must not be inside the invocation
+directory or source tree, even through a symlink. The CLI looks for `.git`, `.hg`, `.jj`,
+or `.svn` in ancestor directories to identify the source tree.
+
+Authenticated feeds must use HTTPS. The CLI sends credentials only to the configured source's
+scheme, host, and port, and does not follow redirects on authenticated requests. Package resources on a different origin are requested without the
+source's credentials. Source URLs must not contain user information. If a feed is refused for
+one of these authentication rules, the CLI does not try a later feed.

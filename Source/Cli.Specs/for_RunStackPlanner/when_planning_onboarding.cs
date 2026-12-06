@@ -36,8 +36,8 @@ public class when_planning_onboarding : given.an_authenticated_application
     [Fact] void should_allow_only_the_personas_an_invitation_grants() => _ante.Arguments.Where(_ => _.StartsWith("Ante__Onboarding__Personas__", StringComparison.Ordinal)).Order().ToArray().ShouldEqual(["Ante__Onboarding__Personas__0=Admin", "Ante__Onboarding__Personas__1=Accountant"]);
     [Fact] void should_connect_to_the_stages_chronicle() => _ante.Arguments.ShouldContain("Cratis__Chronicle__ConnectionString=chronicle://stage:35000/?auth=none");
     [Fact] void should_connect_to_the_database() => _ante.Arguments.ShouldContain("Cratis__MongoDB__Server=mongodb://mongo:27017");
-    [Fact] void should_mount_the_terms_read_only() => _ante.Arguments.ShouldContain($"{Path.Combine(_modelRoot, "Legal", "terms-of-service.md")}:/run/cratis/legal/terms.md:ro");
-    [Fact] void should_mount_the_privacy_policy_read_only() => _ante.Arguments.ShouldContain($"{Path.Combine(_modelRoot, "Legal", "privacy-policy.md")}:/run/cratis/legal/privacy.md:ro");
+    [Fact] void should_mount_the_terms_read_only() => _ante.Arguments.ShouldContain($"{Path.Combine(_runDirectory, "ante", "legal", "terms.md")}:/run/cratis/legal/terms.md:ro");
+    [Fact] void should_mount_the_privacy_policy_read_only() => _ante.Arguments.ShouldContain($"{Path.Combine(_runDirectory, "ante", "legal", "privacy.md")}:/run/cratis/legal/privacy.md:ro");
     [Fact] void should_point_ante_at_the_terms() => _ante.Arguments.ShouldContain("Ante__Onboarding__Legal__TermsAndConditions=/run/cratis/legal/terms.md");
     [Fact] void should_trust_authproxys_attestation_key_as_a_file() => _plan.Files.Single(_ => _.RelativePath == "ante/secrets/Ante__Invitations__Exchange__Attestation__PublicKeys__0__PublicKeyPem").Content.ShouldContain("public-spec");
     [Fact] void should_give_authproxy_the_private_key_as_a_file() => _plan.Files.Single(_ => _.RelativePath == "authproxy/secrets/onboarding.attestation.privateKeyPem").Content.ShouldContain("private-spec");

@@ -14,7 +14,12 @@ internal static class UnexpectedErrorHandler
     internal static int Handle(Exception exception, string[] args, IAnsiConsole console)
     {
         if (exception is OperationCanceledException) return 130;
-        if (exception is CommandAppException commandException) return HandleCommandError(commandException, console);
+        if (exception is CommandAppException commandException)
+        {
+            return ScreenplayModelCommandLine.IsModelCommand(args)
+                ? ScreenplayModelCommandLine.Refuse(commandException.Message)
+                : HandleCommandError(commandException, console);
+        }
 
         var settings = SettingsFrom(args);
         var format = settings.ResolveOutputFormat();

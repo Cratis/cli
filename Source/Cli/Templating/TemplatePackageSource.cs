@@ -36,12 +36,22 @@ public class TemplatePackageSource(string storeRoot, string workingDirectory) : 
     }
 
     /// <inheritdoc/>
-    public string? FindAcquired(string packageId, string version) =>
-        new TemplatePackageStore(storeRoot, _client).AcquiredPackages(packageId).GetValueOrDefault(version);
+    public string? FindAcquired(string packageId, string version)
+    {
+        var store = new TemplatePackageStore(storeRoot, _client);
+        return NuGetConfig.DiscoverFeeds(workingDirectory)
+            .Select(feed => store.AcquiredPackages(feed, packageId).GetValueOrDefault(version))
+            .FirstOrDefault(path => path is not null);
+    }
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> AcquiredVersions(string packageId) =>
-        [.. new TemplatePackageStore(storeRoot, _client).AcquiredPackages(packageId).Keys];
+    public IReadOnlyList<string> AcquiredVersions(string packageId)
+    {
+        var store = new TemplatePackageStore(storeRoot, _client);
+        return [.. NuGetConfig.DiscoverFeeds(workingDirectory)
+            .Select(feed => store.AcquiredPackages(feed, packageId).Keys.ToArray())
+            .FirstOrDefault(versions => versions.Length > 0) ?? []];
+    }
 
     async Task<string> FromFirstFeed(string packageId, string what, Func<NuGetFeed, Task<string>> fromFeed)
     {
@@ -52,7 +62,8 @@ public class TemplatePackageSource(string storeRoot, string workingDirectory) : 
             {
                 return await fromFeed(feed);
             }
-            catch (Exception error) when (error is TemplatePackageAcquisitionError or HttpRequestException or TaskCanceledException or IOException)
+            catch (Exception error) when (error is TemplatePackageAcquisitionError and not TemplateFeedRefusedError
+                or HttpRequestException or TaskCanceledException or IOException)
             {
                 failures.Add($"{feed.Name}: {error.Message}");
             }

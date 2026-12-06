@@ -24,8 +24,10 @@ sealed class AiCorpusInstaller(
 
     internal List<string> ModifiedPaths()
     {
-        var modified = AiCorpusSynchronizer.ModifiedFiles(ownership, previous);
-        modified.AddRange(AiCorpusSynchronizer.ModifiedIntegrations(ownership, previous));
+        var modified = AiCorpusSynchronizer.ModifiedFiles(ownership, previous)
+            .Where(destination => AiCorpusSynchronizer.PathExists(ManagedPath(destination))).ToList();
+        modified.AddRange(AiCorpusSynchronizer.ModifiedIntegrations(ownership, previous)
+            .Where(path => AiCorpusSynchronizer.PathExists(ownership.IntegrationPath(_previousIntegrations[path]))));
         return modified;
     }
 
@@ -46,17 +48,29 @@ sealed class AiCorpusInstaller(
         .Where(file => AiCorpusFileModes.Change(file.Path, file.Content, file.Source) is { } mode && AiCorpusFileModes.Adds(file.Path, mode) && !AiCorpusFileModes.CanChange(file.Path))
         .Select(file => $"{file.Destination} (it must become executable, but its file mode cannot be changed here; another user may own it, or the file system may refuse mode changes)")];
 
+    /// <summary>Describes every file and link change before any is made, with the content each path holds now and afterward.</summary>
+    /// <returns>The intended changes, for the synchronization journal.</returns>
+    internal IEnumerable<AiSyncOperation> PlannedOperations() =>
+    [
+        .. desired.Values.Select(asset => AiSyncJournal.Managed(asset.Destination, asset.Source, CurrentHash(asset.Destination), AiCorpusSynchronizer.Hash(MarkedContent(asset)))),
+        .. previous.Files.Where(file => !desired.ContainsKey(file.Destination) && File.Exists(ManagedPath(file.Destination)))
+            .Select(file => AiSyncJournal.Managed(file.Destination, file.Source, CurrentHash(file.Destination), null)),
+        .. integrations.Values.Where(plan => !IsUserOwned(plan)).Select(AiSyncJournal.Integration)
+    ];
+
     internal (List<AiManagedFile> Files, List<AiManagedIntegration> Integrations) Apply()
     {
         var files = InstallAssets();
-        RemoveStaleFiles();
-        RemoveStaleIntegrations();
+        List<string> removed = [.. RemoveStaleFiles(), .. RemoveStaleIntegrations()];
+        AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations, Warnings);
         return (files, InstallIntegrations());
     }
 
     static string MarkedContent(AiCorpusAsset asset) => AiCorpusMarker.Add(asset.Source, asset.Path, File.ReadAllText(asset.Path));
 
     string ManagedPath(string destination) => ownership.FilePath(destination);
+
+    string? CurrentHash(string destination) => File.Exists(ManagedPath(destination)) ? AiCorpusSynchronizer.Hash(ownership.ReadFileBytes(destination)) : null;
 
     List<AiManagedFile> InstallAssets()
     {
@@ -70,30 +84,42 @@ sealed class AiCorpusInstaller(
             operations.CreateDirectoryFor(destination);
             var executable = operations.WriteCorpusFile(destination, content, asset.Path);
             installed.Add(new(asset.Source, asset.Destination, hash));
-            Actions.Add(existed ? $"Updated {asset.Destination}" : $"Added {asset.Destination}");
+            Actions.Add($"{AssetAction(asset.Destination, existed)} {asset.Destination}");
             if (!executable) Warnings.Add($"Could not make {asset.Destination} executable: the file system did not apply the mode change. Run it through its interpreter, or move the project to a file system that keeps file modes.");
         }
         return installed;
     }
 
-    void RemoveStaleFiles()
+    string AssetAction(string destination, bool existed)
     {
+        if (existed) return "Updated";
+        return previous.Files.Any(file => file.Destination == destination) ? "Restored" : "Added";
+    }
+
+    List<string> RemoveStaleFiles()
+    {
+        var removed = new List<string>();
         foreach (var existing in previous.Files.Where(file => !desired.ContainsKey(file.Destination)))
         {
             var destination = ManagedPath(existing.Destination);
             if (!File.Exists(destination)) continue;
             operations.DeleteFile(destination);
             Actions.Add($"Removed {existing.Destination}");
+            removed.Add($"{AiCorpusSynchronizer.ManagedRoot}/{existing.Destination}");
         }
+        return removed;
     }
 
-    void RemoveStaleIntegrations()
+    List<string> RemoveStaleIntegrations()
     {
+        var removed = new List<string>();
         foreach (var existing in _previousIntegrations.Values.Where(integration => !integrations.ContainsKey(integration.Path)))
         {
-            AiHarnessIntegrations.Delete(ownership, existing, operations);
+            if (!AiHarnessIntegrations.Delete(ownership, existing, operations)) continue;
             Actions.Add($"Removed {existing.Path}");
+            removed.Add(existing.Path);
         }
+        return removed;
     }
 
     List<AiManagedIntegration> InstallIntegrations()
@@ -116,8 +142,10 @@ sealed class AiCorpusInstaller(
 
     void Reconfigure(AiManagedIntegration plan)
     {
-        if (AiCorpusSynchronizer.PathExists(ownership.IntegrationPath(plan))) AiHarnessIntegrations.Delete(ownership, plan, operations);
+        var exists = AiCorpusSynchronizer.PathExists(ownership.IntegrationPath(plan));
+        var restored = !exists && _previousIntegrations.ContainsKey(plan.Path);
+        if (exists) AiHarnessIntegrations.Delete(ownership, plan, operations);
         AiHarnessIntegrations.Create(ownership, plan, operations);
-        Actions.Add($"Configured {plan.Path}");
+        Actions.Add($"{(restored ? "Restored" : "Configured")} {plan.Path}");
     }
 }

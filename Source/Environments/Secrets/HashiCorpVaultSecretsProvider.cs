@@ -15,6 +15,8 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     const string ValueField = "value";
 
     readonly HttpClient _http;
+    readonly VaultDestination _destination;
+    readonly Func<string, string?> _readEnvironment;
     readonly string _mount;
     readonly string _prefix;
     readonly string _environment;
@@ -25,17 +27,34 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     /// </summary>
     /// <param name="spec">The parsed <c language="csharp">hashivault://</c> specification.</param>
     /// <param name="environment">The environment name, used in the secret path.</param>
-    /// <param name="handler">Optional HTTP handler, for tests.</param>
-    public HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler = null)
+    public HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment)
+        : this(spec, environment, null, Environment.GetEnvironmentVariable)
     {
-        var parts = spec.Target.Split('/', 3, StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="HashiCorpVaultSecretsProvider"/> class using its own transport.
+    /// </summary>
+    /// <param name="spec">The Vault provider specification.</param>
+    /// <param name="environment">The environment name.</param>
+    /// <param name="handler">Ignored. Vault requests always use the provider's own transport with redirects disabled.</param>
+    [Obsolete("Use HashiCorpVaultSecretsProvider(SecretsProviderSpec, string). The supplied handler is ignored.")]
+    public HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler = null)
+        : this(spec, environment)
+    {
+    }
+
+    internal HashiCorpVaultSecretsProvider(SecretsProviderSpec spec, string environment, HttpMessageHandler? handler, Func<string, string?> readEnvironment, string? testTrustFile = null)
+    {
+        var (authority, mount, prefix) = SecretsProviderSpec.ParseVaultTarget(spec.Target);
+        _mount = Uri.EscapeDataString(ValidateSegment(mount));
+        _prefix = ValidatePath(prefix ?? "cratis");
+        _environment = ValidateSegment(environment);
         var scheme = spec.Text.StartsWith("hashivault+http://", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
-        _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        _http.BaseAddress = new Uri($"{scheme}://{parts[0]}/");
-        _mount = parts[1];
-        _prefix = parts.Length > 2 ? parts[2].Trim('/') : "cratis";
-        _environment = environment;
-        var ns = Environment.GetEnvironmentVariable("VAULT_NAMESPACE");
+        _readEnvironment = readEnvironment;
+        _destination = VaultDestination.Require($"{scheme}://{authority}", readEnvironment, testTrustFile);
+        _http = handler is null ? _destination.CreateClient() : new HttpClient(handler, disposeHandler: false);
+        var ns = readEnvironment("VAULT_NAMESPACE");
         if (!string.IsNullOrEmpty(ns))
         {
             _http.DefaultRequestHeaders.Add("X-Vault-Namespace", ns);
@@ -47,13 +66,13 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     /// </summary>
     /// <param name="key">The configuration key.</param>
     /// <returns>The path below the mount.</returns>
-    public string PathFor(string key) => $"{_prefix}/{_environment}/{key}";
+    public string PathFor(string key) => $"{_prefix}/{_environment}/{ValidatePath(key)}";
 
     /// <inheritdoc/>
     public async Task<ConfigEntry> StoreAsync(string key, string value, CancellationToken cancellationToken = default)
     {
         var path = PathFor(key);
-        using var request = await CreateAsync(HttpMethod.Put, $"v1/{_mount}/data/{Escape(path)}", cancellationToken);
+        using var request = await CreateAsync(HttpMethod.Put, "data", path, cancellationToken);
         request.Content = JsonContent.Create(new { data = new Dictionary<string, string> { [ValueField] = value } });
         using var response = await _http.SendAsync(request, cancellationToken);
         Ensure(response, $"store '{key}'");
@@ -63,7 +82,8 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     /// <inheritdoc/>
     public async Task<string> ResolveAsync(string key, ConfigEntry entry, CancellationToken cancellationToken = default)
     {
-        using var request = await CreateAsync(HttpMethod.Get, $"v1/{_mount}/data/{Escape(entry.Value)}", cancellationToken);
+        ValidatePath(key);
+        using var request = await CreateAsync(HttpMethod.Get, "data", entry.Value, cancellationToken);
         using var response = await _http.SendAsync(request, cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -84,7 +104,8 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
             return;
         }
 
-        using var request = await CreateAsync(HttpMethod.Delete, $"v1/{_mount}/metadata/{Escape(entry.Value)}", cancellationToken);
+        ValidatePath(key);
+        using var request = await CreateAsync(HttpMethod.Delete, "metadata", entry.Value, cancellationToken);
         using var response = await _http.SendAsync(request, cancellationToken);
         if (response.StatusCode != HttpStatusCode.NotFound)
         {
@@ -95,7 +116,21 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
     /// <inheritdoc/>
     public void Dispose() => _http.Dispose();
 
-    static string Escape(string path) => string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
+    static string ValidatePath(string path)
+    {
+        foreach (var segment in path.Split('/'))
+        {
+            ValidateSegment(segment);
+        }
+
+        return path;
+    }
+
+    static string ValidateSegment(string segment) =>
+        segment.Length == 0 || string.Equals(segment, ".", StringComparison.Ordinal) || string.Equals(segment, "..", StringComparison.Ordinal) ||
+        segment.Any(c => c is '/' or '?' or '#' or '%' or '\\' || char.IsControl(c))
+            ? throw new EnvironmentException("HashiCorp Vault KV paths must contain only nonempty segments without dot traversal or reserved path characters.")
+            : segment;
 
     static void Ensure(HttpResponseMessage response, string action)
     {
@@ -105,10 +140,18 @@ public sealed class HashiCorpVaultSecretsProvider : ISecretsProvider, IDisposabl
         }
     }
 
-    async Task<HttpRequestMessage> CreateAsync(HttpMethod method, string path, CancellationToken cancellationToken)
+    async Task<HttpRequestMessage> CreateAsync(HttpMethod method, string endpoint, string path, CancellationToken cancellationToken)
     {
-        _token ??= await VaultAuthentication.GetTokenAsync(_http, cancellationToken);
-        var request = new HttpRequestMessage(method, path);
+        var root = $"/v1/{_mount}/{endpoint}/";
+        var escaped = string.Join('/', ValidatePath(path).Split('/').Select(Uri.EscapeDataString));
+        var uri = new Uri(_destination.Origin, root + escaped);
+        if (!uri.AbsolutePath.StartsWith(root, StringComparison.Ordinal))
+        {
+            throw new EnvironmentException("The HashiCorp Vault request must stay within the configured KV mount.");
+        }
+
+        _token ??= await VaultAuthentication.GetTokenAsync(_http, _destination, _readEnvironment, cancellationToken);
+        var request = new HttpRequestMessage(method, uri);
         request.Headers.Add("X-Vault-Token", _token);
         return request;
     }

@@ -6,7 +6,7 @@ namespace Cratis.Cli.for_ChronicleSettings.when_resolving_connection_string;
 [Collection(CliSpecsCollection.Name)]
 public class and_the_login_has_expired : given.a_temp_config_directory
 {
-    string _connection = null!;
+    Exception? _error;
 
     void Establish()
     {
@@ -20,6 +20,8 @@ public class and_the_login_has_expired : given.a_temp_config_directory
                     Server = "chronicle://production:35000",
                     AccessToken = "expired-token",
                     TokenExpiry = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O"),
+                    TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                    TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://localhost")!.TlsTrustBinding,
                     TokenServer = "production:35000",
                     LoggedInUser = "admin",
                     ClientId = "old-client",
@@ -29,8 +31,7 @@ public class and_the_login_has_expired : given.a_temp_config_directory
         }.Save();
     }
 
-    void Because() => _connection = new ChronicleSettings().ResolveConnectionString();
+    void Because() => _error = Catch.Exception(() => new ChronicleSettings().ResolveConnectionString());
 
-    [Fact] void should_use_the_explicit_client_credentials() => _connection.ShouldContain("old-client:old-secret@production");
-    [Fact] void should_not_use_the_expired_token() => _connection.ShouldNotContain("expired-token");
+    [Fact] void should_require_relogin_instead_of_using_the_stored_client_credentials() => _error.ShouldBeOfExactType<LoginSessionExpired>();
 }

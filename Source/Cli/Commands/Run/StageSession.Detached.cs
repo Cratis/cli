@@ -1,8 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Diagnostics;
-
 namespace Cratis.Cli.Commands.Run;
 
 /// <summary>
@@ -32,8 +30,13 @@ public sealed partial class StageSession
     {
         var startup = new StageStartup(image);
         var output = new StageOutput();
-        var create = StartDocker(arguments, true, Capture);
-        if (create is null) return null;
+        var ownership = StageOwnership.For(name, arguments);
+        var create = StartDocker(ownership.Arguments, Capture);
+        if (create is null)
+        {
+            ownership.Dispose();
+            return null;
+        }
 
         StageSession? session = null;
         try
@@ -41,18 +44,19 @@ public sealed partial class StageSession
             await create.WaitForExitAsync(cancellationToken);
             if (create.ExitCode != 0) return session = new(create, name, startup, output);
 
-            session = Follow(name, captureOutput, startup, output);
+            session = Follow(ownership.ReadId() ?? name, name, captureOutput, startup, output);
             if (session is not null) create.Dispose();
             return session;
         }
         finally
         {
-            if (session is null) await Abandon(create, name);
+            if (session is null) await ownership.Abandon(create);
+            ownership.Dispose();
         }
 
-        void Capture(string? line)
+        void Capture(string line, TextWriter stream)
         {
-            if (line is null) return;
+            if (!captureOutput && stream == Console.Error) stream.WriteLine(line);
             output.Append(line);
             startup.Observe(line);
         }
@@ -66,24 +70,16 @@ public sealed partial class StageSession
         if (!_process.HasExited) _process.Kill();
     }
 
-    static StageSession? Follow(string name, bool captureOutput, StageStartup startup, StageOutput output)
+    static StageSession? Follow(string target, string name, bool captureOutput, StageStartup startup, StageOutput output)
     {
         var follow = StartDocker(
-            StageContainer.BuildLogsArguments(name),
-            captureOutput,
-            line =>
+            StageContainer.BuildLogsArguments(target),
+            (line, stream) =>
             {
-                if (line is null) return;
+                if (!captureOutput) stream.WriteLine(line);
                 output.Append(line);
                 startup.Observe(line);
             });
         return follow is null ? null : new(follow, name, startup, output);
-    }
-
-    static async Task Abandon(Process create, string name)
-    {
-        if (!create.HasExited) create.Kill();
-        create.Dispose();
-        await DockerCli.Run(StageContainer.BuildStopArguments(name));
     }
 }

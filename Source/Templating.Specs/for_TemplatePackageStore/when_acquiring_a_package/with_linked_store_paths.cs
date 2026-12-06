@@ -15,7 +15,7 @@ public class with_linked_store_paths : given_a_store
         var outside = Directory.CreateDirectory(Path.Combine(FeedRoot, "outside")).FullName;
         await File.WriteAllTextAsync(Path.Combine(outside, ".cratis-complete"), "original marker", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(Path.Combine(outside, "asset.txt"), "original", TestContext.Current.CancellationToken);
-        var link = Path.Combine(StoreRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+        var link = Path.Combine(ScopeRoot(Feed), relative.Replace('/', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(link));
         Directory.CreateSymbolicLink(link, outside);
         try
@@ -36,8 +36,7 @@ public class with_linked_store_paths : given_a_store
     [InlineData("template.json")]
     async Task should_refuse_linked_cache_files_before_reuse(string filename)
     {
-        var destination = Directory.CreateDirectory(Path.Combine(StoreRoot, "Test.Pkg", "1.0.0")).FullName;
-        await File.WriteAllTextAsync(Path.Combine(destination, ".cratis-complete"), string.Empty, TestContext.Current.CancellationToken);
+        var destination = SeedCache(Feed, "Test.Pkg", "1.0.0");
         var outside = Path.Combine(FeedRoot, "original.txt");
         await File.WriteAllTextAsync(outside, "original", TestContext.Current.CancellationToken);
         var link = Path.Combine(destination, filename);
@@ -66,7 +65,7 @@ public class with_linked_store_paths : given_a_store
             var store = new TemplatePackageStore(alias);
             var installed = await store.Acquire(Feed, "Test.Pkg", "1.0.0");
             File.Exists(Path.Combine(installed, ".cratis-complete")).ShouldBeTrue();
-            File.Exists(Path.Combine(StoreRoot, "Test.Pkg", "1.0.0", ".cratis-complete")).ShouldBeTrue();
+            File.Exists(Path.Combine(ScopeRoot(Feed), "Test.Pkg", "1.0.0", ".cratis-complete")).ShouldBeTrue();
         }
         finally
         {

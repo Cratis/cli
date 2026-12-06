@@ -16,8 +16,8 @@ public class when_planning_a_container_run : Specification
     }
 
     [Fact] void should_mount_the_project_as_the_workspace() => _arguments.ShouldContain("/src/shop:/workspace");
-    [Fact] void should_take_the_connection_from_the_environment() => _arguments.ShouldContain(StudioConnection.BuilderTokenVariable);
-    [Fact] void should_never_put_the_token_on_the_command_line() => string.Join(' ', _arguments).ShouldNotContain("=" + StudioConnection.BuilderTokenVariable);
+    [Fact] void should_signal_the_stdin_handoff() => _arguments.ShouldContain("CRATIS_BUILDER_HANDOFF=stdin-v1");
+    [Fact] void should_not_forward_the_builder_token_variable() => string.Join(' ', _arguments).ShouldNotContain(StudioConnection.BuilderTokenVariable);
     [Fact] void should_pass_an_agent_sign_in_that_is_set() => _arguments.ShouldContain("ANTHROPIC_API_KEY");
     [Fact] void should_leave_out_an_agent_sign_in_that_is_not() => _arguments.ShouldNotContain("OPENAI_API_KEY");
     [Fact] void should_run_as_the_given_user() => _arguments.SkipWhile(argument => argument != "--user").Skip(1).First().ShouldEqual("1000:1000");

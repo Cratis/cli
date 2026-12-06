@@ -85,22 +85,19 @@ static class RunScript
             RedirectStandardError = true,
             UseShellExecute = false
         };
-        using var process = Process.Start(startInfo)
-            ?? throw new TemplatePackageAcquisitionError($"failed to start '{executable}'.");
 
-        // Drain both pipes concurrently with the wait: a chatty child fills the OS pipe buffer
-        // and deadlocks against a WaitForExit that reads only afterwards.
-        var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
-        var output = await outputTask;
-        var error = await errorTask;
-        return process.ExitCode == 0
+        // Both pipes are drained concurrently with the wait: a chatty child fills the OS pipe buffer
+        // and would otherwise deadlock. Cancellation kills the child's process tree.
+        var completed = await ChildProcess.Run(startInfo, cancellationToken)
+            ?? throw new TemplatePackageAcquisitionError($"failed to start '{executable}'.");
+        var output = completed.Output;
+        var error = completed.Error;
+        return completed.ExitCode == 0
             ? new PostActionResult(action, PostActionOutcome.Succeeded, $"ran '{executable} {arguments}'.{Tail(output)}", string.Empty)
             : new PostActionResult(
                 action,
                 PostActionOutcome.Failed,
-                $"'{executable} {arguments}' exited with {process.ExitCode}.{Tail(error.Length > 0 ? error : output)}",
+                $"'{executable} {arguments}' exited with {completed.ExitCode}.{Tail(error.Length > 0 ? error : output)}",
                 PostActionRunner.JoinInstructions(action));
     }
 
@@ -192,17 +189,14 @@ internal static class Restore
                 RedirectStandardError = true,
                 UseShellExecute = false
             };
-            using var process = Process.Start(startInfo);
-            if (process is null)
+            var completed = await ChildProcess.Run(startInfo, cancellationToken);
+            if (completed is null)
             {
                 return new PostActionResult(action, PostActionOutcome.Failed, "failed to start dotnet restore.", PostActionRunner.JoinInstructions(action));
             }
-            var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
-            var error = await errorTask;
-            if (process.ExitCode != 0)
+            if (completed.ExitCode != 0)
             {
-                return new PostActionResult(action, PostActionOutcome.Failed, $"dotnet restore exited with {process.ExitCode}: {error.Trim()}", PostActionRunner.JoinInstructions(action));
+                return new PostActionResult(action, PostActionOutcome.Failed, $"dotnet restore exited with {completed.ExitCode}: {completed.Error.Trim()}", PostActionRunner.JoinInstructions(action));
             }
         }
 

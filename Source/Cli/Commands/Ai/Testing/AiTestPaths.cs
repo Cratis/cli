@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.RegularExpressions;
+using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Ai.Testing;
 
@@ -55,7 +56,7 @@ internal static class AiTestPaths
     static IEnumerable<string> Files(string directory, string root, AiTestPhase phase, string selection)
     {
         foreach (var file in Directory.GetFiles(directory).Where(path => !Excluded(Path.GetRelativePath(root, path).Replace('\\', '/'), phase, selection))) yield return file;
-        foreach (var child in Directory.GetDirectories(directory).Where(path => !Excluded(Path.GetRelativePath(root, path).Replace('\\', '/'), phase, selection) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)))
+        foreach (var child in Directory.GetDirectories(directory).Where(path => !Excluded(Path.GetRelativePath(root, path).Replace('\\', '/'), phase, selection) && !FileSystemLinks.IsLink(path)))
         {
             foreach (var file in Files(child, root, phase, selection)) yield return file;
         }

@@ -142,6 +142,11 @@ internal sealed class DirectMcpRegistration
         return result;
     }
 
+    /// <summary>Makes the protected backup an in-place MCP client rewrite names if it fails part-way.</summary>
+    /// <param name="path">The existing client configuration.</param>
+    /// <param name="backups">The backups made so far, keyed by configuration path.</param>
+    internal static void BackUpConfiguration(string path, Dictionary<string, string> backups) => BackUp(path, backups, null);
+
     /// <summary>Writes the planned changes and the ownership manifest.</summary>
     /// <param name="operations">The file operations, which may be a dry run.</param>
     /// <param name="protectBackup">Optional backup protection seam for refusal specs.</param>

@@ -6,6 +6,7 @@ using Cratis.Cli.Commands.Build;
 using Cratis.Cli.Commands.ReleaseNotes;
 using Cratis.Cli.Commands.Run;
 using Cratis.Cli.Templates;
+using Cratis.Templating.PostActions;
 
 namespace Cratis.Cli.Commands.Version;
 
@@ -36,7 +37,7 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
         // by asking the package manager what got installed, since this check can be stale
         // (cached) or fail outright without that meaning the real update will also fail.
         var expectedNewVersion = settings.TargetVersion;
-        if (string.IsNullOrWhiteSpace(expectedNewVersion))
+        if (settings.TargetVersion is null || (strategy != CliUpdateStrategy.DotNetTool && string.IsNullOrWhiteSpace(settings.TargetVersion)))
         {
             using var updateCheckCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             try
@@ -61,9 +62,16 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             AnsiConsole.MarkupLine(message);
         }
 
-        var preUpdateStartInfo = CliUpdate.CreatePreUpdateProcessStartInfo(strategy, settings.TargetVersion);
-        if (preUpdateStartInfo is not null)
+        var installAnchor = CliUpdate.GetInstallAnchor(strategy);
+        if (strategy == CliUpdateStrategy.Homebrew)
         {
+            if (!string.IsNullOrWhiteSpace(settings.TargetVersion))
+            {
+                OutputFormatter.WriteError(format, "Target version is not supported for Homebrew updates", "Run 'cratis update' to upgrade to the latest Homebrew version", ExitCodes.ValidationErrorCode);
+                return ExitCodes.ValidationError;
+            }
+
+            var preUpdateStartInfo = CliUpdate.CreatePreUpdateProcessStartInfo(strategy, settings.TargetVersion);
             var preUpdateResult = await RunWithStatus("Refreshing Homebrew...", () => RunProcess(preUpdateStartInfo));
             if (preUpdateResult is not null)
             {
@@ -71,15 +79,8 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             }
         }
 
-        var startInfo = CliUpdate.CreateUpdateProcessStartInfo(strategy, settings.TargetVersion);
-        if (startInfo is null)
+        if (strategy is not (CliUpdateStrategy.DotNetTool or CliUpdateStrategy.Homebrew))
         {
-            if (!string.IsNullOrWhiteSpace(settings.TargetVersion) && strategy == CliUpdateStrategy.Homebrew)
-            {
-                OutputFormatter.WriteError(format, "Target version is not supported for Homebrew updates", "Run 'cratis update' to upgrade to the latest Homebrew version", ExitCodes.ValidationErrorCode);
-                return ExitCodes.ValidationError;
-            }
-
             var instructions = CliUpdate.GetManualUpdateInstructions(strategy) ?? "Manual update required.";
             var manualStageImageResult = await UpdateStageImageIfPresent();
             var manualBuilderImageResults = await UpdateBuilderImagesIfPresent();
@@ -110,7 +111,18 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
 
         var updateResult = await RunWithStatus(
             strategy == CliUpdateStrategy.Homebrew ? "Updating via Homebrew..." : "Updating via dotnet tool...",
-            () => RunProcess(startInfo));
+            () => strategy == CliUpdateStrategy.DotNetTool
+                ? RunWithStagingErrorOutput(format, () => CliUpdate.RunDotNetToolUpdate(settings.TargetVersion, installAnchor, RunProcess))
+                : RunProcess(CliUpdate.CreateHomebrewUpdateProcessStartInfo()));
+        if (updateResult == ExitCodes.NotFound)
+        {
+            return ReportProcessNotStarted();
+        }
+
+        if (updateResult == ExitCodes.ValidationError)
+        {
+            OutputFormatter.WriteError(format, "Invalid target version", "Specify a NuGet version such as 1.2.3, or omit --version to update to the latest version", ExitCodes.ValidationErrorCode);
+        }
         if (updateResult is not null)
         {
             return updateResult.Value;
@@ -119,7 +131,7 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
         // The currently running process won't reflect the new version until it's restarted, so
         // ask the package manager directly what's actually installed now. This is the ground
         // truth - the pre-update check above is only a hint and may not have found anything.
-        var installedVersion = await CliUpdate.GetInstalledVersion(strategy, cancellationToken);
+        var installedVersion = await CliUpdate.GetInstalledVersion(strategy, installAnchor, cancellationToken);
         var newVersion = installedVersion ?? expectedNewVersion ?? currentVersion;
         var wasUpdated = !string.Equals(newVersion, currentVersion, StringComparison.OrdinalIgnoreCase);
 
@@ -163,26 +175,21 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
 
         // The version just installed shows what changed, since only it carries the notes of the release it brings.
         // Showing them is a courtesy: when that fails, the update still succeeded and the releases page has them.
-        async Task ShowReleaseNotes(string installedVersion)
+        async Task ShowReleaseNotes(string displayedVersion)
         {
-            if (format == OutputFormats.Quiet || ReleaseNoteVersion.Compare(installedVersion, currentVersion) <= 0)
+            if (format == OutputFormats.Quiet || ReleaseNoteVersion.Compare(displayedVersion, currentVersion) <= 0)
             {
                 return;
             }
 
             try
             {
-                using var process = Process.Start(CliUpdate.CreateReleaseNotesProcessStartInfo(currentVersion, format, settings.Yes));
-                if (process is not null)
+                if (await CliUpdate.RunReleaseNotes(strategy, installAnchor, installedVersion, currentVersion, format, settings.Yes, RunNotesProcess))
                 {
-                    await process.WaitForExitAsync(cancellationToken);
-                    if (process.ExitCode == ExitCodes.Success)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
-            catch
+            catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 // Falls through to the releases page.
             }
@@ -190,33 +197,42 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             AnsiConsole.MarkupLine($"[dim]See what changed: https://github.com/{LatestVersion.GitHubRepository}/releases[/]");
         }
 
-        async Task<int?> RunProcess(ProcessStartInfo processStartInfo)
+        async Task<bool> RunNotesProcess(ProcessStartInfo startInfo)
         {
-            using var process = Process.Start(processStartInfo);
-            if (process is null)
+            var completed = await ChildProcess.Run(startInfo, cancellationToken);
+            return completed?.ExitCode == ExitCodes.Success;
+        }
+
+        // Install and update processes run to completion: killing one mid-install could leave a broken install.
+        async Task<int?> RunProcess(ProcessStartInfo? processStartInfo)
+        {
+            var completed = processStartInfo is null ? null : await ChildProcess.Run(processStartInfo, CancellationToken.None);
+            if (completed is null)
             {
-                var hint = strategy switch
-                {
-                    CliUpdateStrategy.DotNetTool => "Ensure the .NET SDK is installed and 'dotnet' is on your PATH",
-                    CliUpdateStrategy.Homebrew => "Ensure Homebrew is installed and 'brew' is on your PATH",
-                    _ => null
-                };
-                OutputFormatter.WriteError(format, "Failed to start update process", hint, ExitCodes.ServerErrorCode);
-                return ExitCodes.ServerError;
+                return ReportProcessNotStarted();
             }
 
-            var stdout = await process.StandardOutput.ReadToEndAsync();
-            var stderr = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode != 0)
+            if (completed.ExitCode != 0)
             {
-                var errorMessage = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+                var errorMessage = !string.IsNullOrWhiteSpace(completed.Error) ? completed.Error.Trim() : completed.Output.Trim();
                 OutputFormatter.WriteError(format, $"Update failed: {errorMessage}", errorCode: ExitCodes.ServerErrorCode);
                 return ExitCodes.ServerError;
             }
 
             return null;
+        }
+
+        int ReportProcessNotStarted()
+        {
+            var hint = strategy switch
+            {
+                CliUpdateStrategy.DotNetTool when installAnchor is null => "Run the CLI from its installed .NET global tool location",
+                CliUpdateStrategy.DotNetTool => "Ensure the .NET SDK is installed and 'dotnet' is on your PATH",
+                CliUpdateStrategy.Homebrew => "Ensure Homebrew is installed and 'brew' is on your PATH",
+                _ => null
+            };
+            OutputFormatter.WriteError(format, "Failed to start update process", hint, ExitCodes.ServerErrorCode);
+            return ExitCodes.ServerError;
         }
 
         async Task<T> RunWithStatus<T>(string statusText, Func<Task<T>> action)
@@ -317,6 +333,23 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
     /// <returns>The refresh outcome, or null when the templates were skipped.</returns>
     internal static async Task<TemplateRefreshResult?> RefreshTemplatesUnlessSkipped(SelfUpdateSettings settings, TemplateInstaller installer, string cliVersion) =>
         settings.NoTemplates ? null : await installer.Refresh(cliVersion);
+
+    internal static async Task<int?> RunWithStagingErrorOutput(string format, Func<Task<int?>> update)
+    {
+        try
+        {
+            return await update();
+        }
+        catch (UpdateStagingException exception)
+        {
+            OutputFormatter.WriteError(
+                format,
+                exception.Message,
+                $"Check that the local application data directory is set and the CLI can stage updates in '{exception.Directory}'.",
+                ExitCodes.ServerErrorCode);
+            return ExitCodes.ServerError;
+        }
+    }
 
     static string ResolveFormat(string output)
     {

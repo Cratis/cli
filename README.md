@@ -100,19 +100,6 @@ brew install cratis
 ```
 
 </td></tr>
-<tr><td><b>Binary</b><br><sub>no toolchain</sub></td><td>
-
-```bash
-V=$(curl -s https://api.github.com/repos/Cratis/cli/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)
-curl -sSLo cratis.tar.gz "https://github.com/Cratis/cli/releases/download/$V/cratis-${V#v}-osx-arm64.tar.gz"
-tar -xzf cratis.tar.gz && sudo mv cratis /usr/local/bin/
-```
-
-Release assets are named `cratis-<version>-<rid>.tar.gz` for `osx-arm64`, `osx-x64`,
-`linux-arm64` and `linux-x64` — swap the last part. The version is in the filename, which is
-why the URL is built from the tag rather than pointing at `latest/download`.
-
-</td></tr>
 <tr><td><b>.NET tool</b><br><sub>.NET 10+ runtime required</sub></td><td>
 
 ```bash
@@ -478,6 +465,8 @@ Choose these groups for tasks outside Chronicle inspection. Follow each group's 
 ### Work with Screenplay files
 
 `cratis screenplay` and `cratis render` work with Cratis Screenplay (`.play`) documents: generate, validate, and render from files, without a running application.
+
+`cratis specs` runs the specifications a model declares against the Screenplay reference evaluator and reports which ones hold — pass, fail, or unsupported where an outcome would need attached code it never executes. See the [Specs command reference](https://github.com/Cratis/cli/blob/main/Documentation/reference/specs.md).
 
 The CLI bundles Screenplay 4.250.0 and Stage 4.201.1; rendering admits ESM v1 through v32, including Uuid equality and inequality in `require` and `produces when`. `cratis run` uses Cratis Stage's local Docker sandbox to run a supported subset of Screenplay, including ESM v27 composite read-model keys on the `semantic` engine (the default); the deprecated `eventmodel` engine refuses them, logs a startup warning and will be removed in Stage v6. At Stage 4.154.1 `cratis render` reports composite read-model keys with `STAGE-ESM-048` (read models with two or more key parts and projections keyed by `parts`) and `STAGE-ESM-047` (single-instance queries by key parts); ESM v33 and newer are refused with `CLI-RENDER-004`.
 

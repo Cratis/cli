@@ -7,6 +7,7 @@ using Cratis.Cli.Commands.Environments;
 using Cratis.Cli.Commands.Render;
 using Cratis.Cli.Commands.Screenplay;
 using Cratis.Environments;
+using Cratis.Environments.Secrets;
 using Cratis.Scene.Engine.Packages;
 using Cratis.Scene.Screenplay.Forward;
 using Cratis.Screenplay.Syntax;
@@ -60,6 +61,23 @@ public class RunCommand : AsyncCommand<RunSettings>
     /// </summary>
     static readonly TimeSpan _stopTimeout = TimeSpan.FromSeconds(30);
 
+    readonly IPassphraseSource _passphrase;
+    readonly Func<DirectoryInfo> _createRunDirectory;
+    readonly Func<StageExtensions, string, CancellationToken, Task<StageExtensionFiles>> _writeExtensions;
+
+    /// <summary>Initializes a new instance of the <see cref="RunCommand"/> class.</summary>
+    public RunCommand()
+        : this(EnvironmentCommandSupport.Passphrase(creating: false), (plan, directory, token) => plan.Write(directory, token))
+    {
+    }
+
+    internal RunCommand(IPassphraseSource passphrase, Func<StageExtensions, string, CancellationToken, Task<StageExtensionFiles>> writeExtensions, Func<DirectoryInfo>? createRunDirectory = null)
+    {
+        _passphrase = passphrase;
+        _writeExtensions = writeExtensions;
+        _createRunDirectory = createRunDirectory ?? RunStackFiles.CreateRunDirectory;
+    }
+
     /// <inheritdoc/>
     public override async Task<int> ExecuteAsync(CommandContext context, RunSettings settings, CancellationToken cancellationToken)
     {
@@ -77,8 +95,8 @@ public class RunCommand : AsyncCommand<RunSettings>
         var (approved, packages, packageExitCode) = await ResolvePackages(settings, format, cancellationToken);
         if (packageExitCode != ExitCodes.Success) return packageExitCode;
 
-        // A model's extensions are admitted before anything else: a package the lock does not pin or the allow-list does not cover stops the run here.
-        var admitted = await RunExtensions.Admit(settings, ModelFolder(target), target is DirectoryInfo, format, cancellationToken);
+        // Refuse an extension the lock does not pin or the allow-list does not cover before compiling the model.
+        var admitted = await RunExtensions.Admit(settings, ModelFolder(target), target is DirectoryInfo, format, _passphrase, cancellationToken);
         if (admitted.ExitCode != ExitCodes.Success) return admitted.ExitCode;
 
         // The profile is resolved before Docker starts: a package neither shipped nor approved would otherwise start a
@@ -95,16 +113,23 @@ public class RunCommand : AsyncCommand<RunSettings>
         var stackPreparation = await PrepareStack(launch, application, admitted, cancellationToken);
         if (stackPreparation.ExitCode != ExitCodes.Success) return stackPreparation.ExitCode;
 
-        launch = launch with
+        try
         {
-            Stack = stackPreparation.Stack,
-            RunDirectory = stackPreparation.Directory?.FullName,
-            Extensions = stackPreparation.Extensions,
-            Endpoints = StageEndpoints.For(settings.Port, settings.WorkbenchPort)
-        };
-        RunOutput.WriteHeader(format, target.FullName, launch.Endpoints, launch.Stack);
-        using var interrupt = ShutdownSignal.LinkedTo(cancellationToken);
-        return await RunWithSeeds(launch, seedPlay, interrupt.Token);
+            launch = launch with
+            {
+                Stack = stackPreparation.Stack,
+                RunDirectory = stackPreparation.Directory?.FullName,
+                Extensions = stackPreparation.Extensions,
+                Endpoints = StageEndpoints.For(settings.Port, settings.WorkbenchPort)
+            };
+            RunOutput.WriteHeader(format, target.FullName, launch.Endpoints, launch.Stack);
+            using var interrupt = ShutdownSignal.LinkedTo(cancellationToken);
+            return await RunWithSeeds(launch, seedPlay, interrupt.Token);
+        }
+        finally
+        {
+            if (stackPreparation.Directory is { } directory) RunStackFiles.Delete(directory.FullName);
+        }
     }
 
     static bool ProfileAllowed(RunSettings settings, ApplicationSyntax? application, IReadOnlyList<ScreenplayDiagnostic> findings, string format)
@@ -210,79 +235,17 @@ public class RunCommand : AsyncCommand<RunSettings>
         return (seedPlay, ExitCodes.Success);
     }
 
-    static async Task<StackPreparation> PrepareStack(RunLaunch launch, ApplicationSyntax? application, RunExtensionAdmitted admitted, CancellationToken cancellationToken)
-    {
-        var target = launch.Target;
-        var format = launch.Format;
-        var extensions = RunExtensions.Names(application);
-        if (!NeedsStackPreparation(application, extensions)) return new(null, null, ExitCodes.Success);
-
-        var (environment, requirements, environmentResult) = await ResolveEnvironment(launch, application!, extensions, cancellationToken);
-        if (environmentResult != ExitCodes.Success) return new(null, null, environmentResult);
-
-        if (environment!.Missing.Count > 0)
-        {
-            RunOutput.WriteMissingKeys(format, environment, target.FullName);
-            return new(null, null, ExitCodes.ValidationError);
-        }
-
-        var stack = application!.Authentication is null ? new StackPreparation(null, null, ExitCodes.Success) : PlanStack(launch, application, environment);
-        if (stack.ExitCode != ExitCodes.Success || !extensions) return stack;
-
-        return await PrepareExtensions(launch, stack, new(requirements!, environment, admitted), cancellationToken);
-    }
-
     static bool NeedsStackPreparation(ApplicationSyntax? application, bool extensions) =>
         application is not null && (application.Authentication is not null || extensions);
 
-    static async Task<(RunEnvironment? Environment, ModelRequirements? Requirements, int ExitCode)> ResolveEnvironment(RunLaunch launch, ApplicationSyntax application, bool extensions, CancellationToken cancellationToken)
+    static async Task<StackPreparation> PrepareRunFiles(RunLaunch launch, ApplicationSyntax application, RunEnvironment environment, DirectoryInfo runDirectory, CancellationToken cancellationToken)
     {
-        RunEnvironment? environment = null;
-        ModelRequirements? requirements = null;
-        var settings = launch.Settings;
-        var exitCode = await EnvironmentCommandSupport.Run(launch.Format, async () =>
-        {
-            requirements = extensions ? ModelRequirements.Read(launch.Target.FullName) : null;
-            environment = await RunEnvironment.Resolve(application, ModelFolder(launch.Target), settings.SelectedEnvironmentName ?? settings.EnvironmentShort, EnvironmentCommandSupport.Passphrase(creating: false), cancellationToken, requirements?.Requirements);
-            return ExitCodes.Success;
-        });
-        return (environment, requirements, exitCode);
-    }
-
-    static async Task<StackPreparation> PrepareExtensions(RunLaunch launch, StackPreparation stack, ExtensionPreparation extensions, CancellationToken cancellationToken)
-    {
-        var environment = extensions.Environment;
-        var (plan, missing) = RunExtensions.Plan(extensions.Requirements, environment, extensions.Admitted, ModelFolder(launch.Target), launch.Target is DirectoryInfo);
-        if (plan is null)
-        {
-            if (stack.Directory is not null) RunStackFiles.Delete(stack.Directory.FullName);
-            RunOutput.WriteMissingKeys(launch.Format, environment with { Missing = missing }, launch.Target.FullName);
-            return new(null, null, ExitCodes.ValidationError);
-        }
-
-        var directory = stack.Directory ?? RunStackFiles.CreateRunDirectory();
         try
         {
-            var files = await plan.Write(directory.FullName, cancellationToken);
-            return stack with { Directory = directory, Extensions = new(plan, files) };
-        }
-        catch (InvalidOperationException exception)
-        {
-            RunStackFiles.Delete(directory.FullName);
-            OutputFormatter.WriteError(launch.Format, exception.Message, "Nothing was started - give the setting a single-line value, or a registry host without a port", ExitCodes.ValidationErrorCode);
-            return new(null, null, ExitCodes.ValidationError);
-        }
-    }
-
-    static StackPreparation PlanStack(RunLaunch launch, ApplicationSyntax application, RunEnvironment environment)
-    {
-        DirectoryInfo? runDirectory = null;
-        try
-        {
-            runDirectory = RunStackFiles.CreateRunDirectory();
             var mailFolder = Path.Combine(environment.ProjectRoot, ".cratis", "local", "mail");
             var stackInput = new RunStackInput(application, environment, launch.Settings, ModelFolder(launch.Target), runDirectory.FullName, launch.Name!, mailFolder, AttestationKey.Generate(launch.Name!), HostUser.Current());
             var stack = RunStackPlanner.Plan(stackInput);
+            await RunStackFiles.Write(runDirectory.FullName, stack, cancellationToken);
             if (stack.MailFolder is not null)
             {
                 RunStackFiles.CreateMailFolder(environment.ProjectRoot);
@@ -290,12 +253,16 @@ public class RunCommand : AsyncCommand<RunSettings>
 
             return new(stack, runDirectory, ExitCodes.Success);
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            if (runDirectory is not null) RunStackFiles.Delete(runDirectory.FullName);
-            OutputFormatter.WriteError(launch.Format, exception.Message, "Nothing was started - fix the model's file references", ExitCodes.ValidationErrorCode);
-            return new(null, null, ExitCodes.ValidationError);
+            return RunFilesRefusal(launch.Format, exception);
         }
+    }
+
+    static StackPreparation RunFilesRefusal(string format, Exception exception)
+    {
+        OutputFormatter.WriteError(format, exception.Message, "Nothing was started - fix the model's file references", ExitCodes.ValidationErrorCode);
+        return new(null, null, ExitCodes.ValidationError);
     }
 
     static async Task<int> RunWithSeeds(RunLaunch launch, string? seedPlay, CancellationToken cancellationToken)
@@ -316,7 +283,6 @@ public class RunCommand : AsyncCommand<RunSettings>
         finally
         {
             seedDirectory?.Delete(true);
-            if (launch.RunDirectory is not null) RunStackFiles.Delete(launch.RunDirectory);
         }
     }
 
@@ -371,7 +337,8 @@ public class RunCommand : AsyncCommand<RunSettings>
     static async Task<int> ServeReady(StageSession session, RunStackHost? host, RunLaunch launch, CancellationToken cancellationToken)
     {
         var settings = launch.Settings;
-        RunOutput.WriteReady(launch.Format, new(session.Startup, launch.Target.FullName, launch.Endpoints, session.RuntimeStatus?.Engine, session.RuntimeStatus?.Notes, launch.Stack, settings.Detach ? session.Name : null), settings.Verbose);
+        var warnings = await StageAdmissionWarnings.Fetch(new Uri($"{launch.Endpoints.Api}/stage/semantic/admission"), cancellationToken);
+        RunOutput.WriteReady(launch.Format, new(session.Startup, launch.Target.FullName, launch.Endpoints, session.RuntimeStatus?.Engine, session.RuntimeStatus?.Notes, launch.Stack, settings.Detach ? session.Name : null) { Warnings = [.. warnings.Select(launch.SourceLocation.Translate)] }, settings.Verbose);
         if (!settings.Detach) return await WaitForRunExit(session, host, launch.Format, cancellationToken);
 
         session.Detach();
@@ -395,7 +362,7 @@ public class RunCommand : AsyncCommand<RunSettings>
     static async Task<(RunStackHost? Host, int ExitCode)> PrepareHost(RunLaunch launch, CancellationToken cancellationToken)
     {
         if (launch.Stack is null) return (null, ExitCodes.Success);
-        var (prepared, error) = await RunStackHost.Prepare(launch.Stack, launch.RunDirectory!, cancellationToken);
+        var (prepared, error) = await RunStackHost.CreateNetwork(launch.Stack, launch.RunDirectory!, cancellationToken);
         if (prepared is not null) return (prepared, ExitCodes.Success);
         OutputFormatter.WriteError(launch.Format, error!, "Ensure Docker is installed, running and the 'docker' command is on your PATH", ExitCodes.ConnectionErrorCode);
         return (null, ExitCodes.ConnectionError);
@@ -437,7 +404,7 @@ public class RunCommand : AsyncCommand<RunSettings>
     {
         if (session.RuntimeStatus is { IsUnsupported: true } refused)
         {
-            RunOutput.WriteRefusal(launch.Format, refused, launch.Settings);
+            RunOutput.WriteRefusal(launch.Format, refused with { Issues = refused.Issues?.Select(launch.SourceLocation.Translate).ToArray() }, launch.Settings);
             if (!await WaitForStop(session)) RunOutput.WriteStopTimedOut(launch.Format, _stopTimeout);
             return ExitCodes.ValidationError;
         }
@@ -583,6 +550,84 @@ public class RunCommand : AsyncCommand<RunSettings>
 
     static int ExitCodeFor(StageSession session) => session.ExitCode == 0 ? ExitCodes.Success : ExitCodes.ServerError;
 
+    async Task<StackPreparation> PrepareStack(RunLaunch launch, ApplicationSyntax? application, RunExtensionAdmitted admitted, CancellationToken cancellationToken)
+    {
+        var target = launch.Target;
+        var format = launch.Format;
+        var extensions = RunExtensions.Names(application);
+        if (!NeedsStackPreparation(application, extensions)) return new(null, null, ExitCodes.Success);
+
+        var (environment, requirements, environmentResult) = await ResolveEnvironment(launch, application!, extensions, cancellationToken);
+        if (environmentResult != ExitCodes.Success) return new(null, null, environmentResult);
+
+        if (environment!.Missing.Count > 0)
+        {
+            RunOutput.WriteMissingKeys(format, environment, target.FullName);
+            return new(null, null, ExitCodes.ValidationError);
+        }
+
+        DirectoryInfo? directory = null;
+        var handedOff = false;
+        try
+        {
+            directory = _createRunDirectory();
+            var stack = application!.Authentication is null
+                ? new StackPreparation(null, directory, ExitCodes.Success)
+                : await PrepareRunFiles(launch, application, environment, directory, cancellationToken);
+            if (stack.ExitCode == ExitCodes.Success && extensions)
+            {
+                stack = await PrepareExtensions(launch, stack, new(requirements!, environment, admitted), cancellationToken);
+            }
+
+            handedOff = stack.ExitCode == ExitCodes.Success;
+            return stack;
+        }
+        catch (Exception exception) when (directory is null && exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return RunFilesRefusal(format, exception);
+        }
+        finally
+        {
+            if (!handedOff && directory is not null) RunStackFiles.Delete(directory.FullName);
+        }
+    }
+
+    async Task<(RunEnvironment? Environment, ModelRequirements? Requirements, int ExitCode)> ResolveEnvironment(RunLaunch launch, ApplicationSyntax application, bool extensions, CancellationToken cancellationToken)
+    {
+        RunEnvironment? environment = null;
+        ModelRequirements? requirements = null;
+        var settings = launch.Settings;
+        var exitCode = await EnvironmentCommandSupport.Run(launch.Format, async () =>
+        {
+            requirements = extensions ? ModelRequirements.Read(launch.Target.FullName) : null;
+            environment = await RunEnvironment.Resolve(application, ModelFolder(launch.Target), settings.SelectedEnvironmentName ?? settings.EnvironmentShort, _passphrase, cancellationToken, requirements?.Requirements);
+            return ExitCodes.Success;
+        });
+        return (environment, requirements, exitCode);
+    }
+
+    async Task<StackPreparation> PrepareExtensions(RunLaunch launch, StackPreparation stack, ExtensionPreparation extensions, CancellationToken cancellationToken)
+    {
+        var environment = extensions.Environment;
+        var (plan, missing) = RunExtensions.Plan(extensions.Requirements, environment, extensions.Admitted, ModelFolder(launch.Target), launch.Target is DirectoryInfo);
+        if (plan is null)
+        {
+            RunOutput.WriteMissingKeys(launch.Format, environment with { Missing = missing }, launch.Target.FullName);
+            return new(null, null, ExitCodes.ValidationError);
+        }
+
+        try
+        {
+            var files = await _writeExtensions(plan, stack.Directory!.FullName, cancellationToken);
+            return stack with { Extensions = new(plan, files) };
+        }
+        catch (InvalidOperationException exception)
+        {
+            OutputFormatter.WriteError(launch.Format, exception.Message, "Nothing was started - give the setting a single-line value, or a registry host without a port", ExitCodes.ValidationErrorCode);
+            return new(null, null, ExitCodes.ValidationError);
+        }
+    }
+
     sealed record StackPreparation(RunStackPlan? Stack, DirectoryInfo? Directory, int ExitCode)
     {
         public PreparedExtensions? Extensions { get; init; }
@@ -594,6 +639,7 @@ public class RunCommand : AsyncCommand<RunSettings>
 
     sealed record RunLaunch(FileSystemInfo Target, RunSettings Settings, string Format)
     {
+        public RunSourceLocation SourceLocation => new(Target, SampleDataFile is not null);
         public StagePackageMounts? Packages { get; init; }
         public StageEndpoints Endpoints { get; init; } = null!;
         public string Engine { get; } = Settings.Engine ?? "semantic";

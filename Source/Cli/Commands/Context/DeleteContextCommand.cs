@@ -18,24 +18,9 @@ public class DeleteContextCommand : AsyncCommand<ContextNameSettings>
     public override Task<int> ExecuteAsync(CommandContext context, ContextNameSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
-        var config = CliConfiguration.Load();
-
-        if (!config.Contexts.ContainsKey(settings.Name))
+        if (Validate(CliConfiguration.Load(), settings.Name, format) is { } validation)
         {
-            OutputFormatter.WriteError(format, $"Context '{settings.Name}' does not exist", errorCode: ExitCodes.NotFoundCode);
-            return Task.FromResult(ExitCodes.NotFound);
-        }
-
-        if (settings.Name == CliConfiguration.DefaultContextName)
-        {
-            OutputFormatter.WriteError(format, $"Cannot delete the default context '{settings.Name}'", "Rename it with: cratis context rename default <new-name>", ExitCodes.ValidationErrorCode);
-            return Task.FromResult(ExitCodes.ValidationError);
-        }
-
-        if (config.ActiveContextName == settings.Name)
-        {
-            OutputFormatter.WriteError(format, $"Cannot delete the active context '{settings.Name}'", "Switch to a different context first with: cratis context set <other>", ExitCodes.ValidationErrorCode);
-            return Task.FromResult(ExitCodes.ValidationError);
+            return Task.FromResult(validation);
         }
 
         if (ConfirmationHelper.ConfirmOrExit(settings, $"Are you sure you want to delete context '{settings.Name}'?", format) is { } confirmationExitCode)
@@ -43,10 +28,40 @@ public class DeleteContextCommand : AsyncCommand<ContextNameSettings>
             return Task.FromResult(confirmationExitCode);
         }
 
-        config.Contexts.Remove(settings.Name);
-        config.Save();
+        return CliConfiguration.Update(
+        (config, save) =>
+        {
+            if (Validate(config, settings.Name, format) is { } invalid) return invalid;
 
-        OutputFormatter.WriteMessage(format, $"Deleted context '{settings.Name}'.");
-        return Task.FromResult(ExitCodes.Success);
+            config.Contexts.Remove(settings.Name);
+            save();
+
+            OutputFormatter.WriteMessage(format, $"Deleted context '{settings.Name}'.");
+            return ExitCodes.Success;
+        },
+        cancellationToken);
+    }
+
+    static int? Validate(CliConfiguration config, string name, string format)
+    {
+        if (!config.Contexts.ContainsKey(name))
+        {
+            OutputFormatter.WriteError(format, $"Context '{name}' does not exist", errorCode: ExitCodes.NotFoundCode);
+            return ExitCodes.NotFound;
+        }
+
+        if (name == CliConfiguration.DefaultContextName)
+        {
+            OutputFormatter.WriteError(format, $"Cannot delete the default context '{name}'", "Rename it with: cratis context rename default <new-name>", ExitCodes.ValidationErrorCode);
+            return ExitCodes.ValidationError;
+        }
+
+        if (config.ActiveContextName == name)
+        {
+            OutputFormatter.WriteError(format, $"Cannot delete the active context '{name}'", "Switch to a different context first with: cratis context set <other>", ExitCodes.ValidationErrorCode);
+            return ExitCodes.ValidationError;
+        }
+
+        return null;
     }
 }

@@ -50,6 +50,6 @@ public class and_a_server_is_specified : given.a_login_command
     [Fact] void should_leave_the_context_server_unchanged() => CliConfiguration.Load().Contexts["production"].Server.ShouldEqual("chronicle://production:35000");
     [Fact] void should_not_print_a_note_for_json() => _loginError.ShouldEqual(string.Empty);
     [Fact] void should_not_send_the_token_to_the_context_server() => new ChronicleSettings().ResolveConnectionString().ShouldNotContain("apiKey=");
-    [Fact] void should_use_the_development_client_for_the_context_server() => new ChronicleSettings().ResolveConnectionString().ShouldContain(ChronicleConnectionString.DevelopmentClient);
+    [Fact] void should_use_no_authentication_for_the_context_server() => new ChronicleConnectionString(new ChronicleSettings().ResolveConnectionString()).AuthenticationMode.ShouldEqual(AuthenticationMode.None);
     [Fact] void should_send_the_token_with_a_matching_override() => new ChronicleSettings { Server = "chronicle://override:35001" }.ResolveConnectionString().ShouldContain("apiKey=user-token");
 }

@@ -48,7 +48,7 @@ public class when_an_agent_calls_the_bridge : given.a_builder_client
         return await _agent.SendAsync(request);
     }
 
-    [Fact] void should_refuse_a_call_when_no_slice_is_being_built() => _unbound.ShouldEqual(HttpStatusCode.Conflict);
+    [Fact] void should_refuse_a_call_when_no_slice_is_being_built() => _unbound.ShouldEqual(HttpStatusCode.Unauthorized);
     [Fact] void should_refuse_a_caller_without_the_token() => _unauthorized.ShouldEqual(HttpStatusCode.Unauthorized);
     [Fact] void should_answer_in_the_openai_shape() => JsonNode.Parse(_answer)!["choices"]![0]!["message"]!["content"]!.GetValue<string>().ShouldEqual("Hello");
     [Fact] void should_stream_when_asked_to() => _streamed.ShouldContain("data: [DONE]");

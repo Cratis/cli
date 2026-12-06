@@ -9,8 +9,6 @@ namespace Cratis.Templating.FileSystem;
 /// </summary>
 public static class OutputRoot
 {
-    static readonly StringComparison _comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-
     /// <summary>
     /// Resolves a template-supplied path against the output root when it stays inside it.
     /// </summary>
@@ -49,12 +47,20 @@ public static class OutputRoot
             ? fullPath
             : throw new InvalidTemplateManifest($"path '{path}' resolves outside the output directory '{outputRoot}'.");
 
-    static bool IsWithin(string root, string path)
+    internal static bool IsStrictPhysicalDescendant(string outputRoot, string fullPath, string name)
+    {
+        var root = RealPath(Path.GetFullPath(outputRoot));
+        var path = RealPath(Path.GetFullPath(fullPath));
+        return IsWithin(root, path, allowRoot: false) && string.Equals(Path.GetFileName(path), name, StringComparison.Ordinal);
+    }
+
+    static bool IsWithin(string root, string path, bool allowRoot = true)
     {
         var trimmedRoot = Path.TrimEndingDirectorySeparator(root);
         var trimmedPath = Path.TrimEndingDirectorySeparator(path);
-        if (trimmedPath.Equals(trimmedRoot, _comparison)) return true;
-        return trimmedPath.StartsWith(Path.EndsInDirectorySeparator(trimmedRoot) ? trimmedRoot : trimmedRoot + Path.DirectorySeparatorChar, _comparison);
+        if (trimmedPath.Equals(trimmedRoot, StringComparison.Ordinal)) return allowRoot;
+        var childPrefix = Path.EndsInDirectorySeparator(trimmedRoot) ? trimmedRoot : trimmedRoot + Path.DirectorySeparatorChar;
+        return trimmedPath.StartsWith(childPrefix, StringComparison.Ordinal);
     }
 
     static string RealPath(string fullPath)

@@ -16,5 +16,8 @@ public class RoutingExtensionRegistry(IExtensionRegistry oci, IExtensionRegistry
     /// <inheritdoc/>
     public Task<RegistryPackage?> Pull(string resolved, string version, CancellationToken cancellationToken) => For(resolved).Pull(resolved, version, cancellationToken);
 
+    internal Task<bool> AuthenticatesNpmKey(string resolved, SignatureEvidence signature, CancellationToken cancellationToken) =>
+        npm is NpmExtensionRegistry registry ? registry.AuthenticatesKey(resolved, signature, cancellationToken) : Task.FromResult(false);
+
     IExtensionRegistry For(string resolved) => resolved.StartsWith("npm:", StringComparison.Ordinal) ? npm : oci;
 }

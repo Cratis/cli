@@ -5,30 +5,52 @@ using Cratis.Screenplay.Extensions;
 
 namespace Cratis.Cli.Extensions.for_ExtensionContractDiff;
 
-public class when_comparing_contracts : Specification
+public class when_comparing_contracts
 {
-    ExtensionContract _previous;
-    ExtensionContract _shifted;
-    ExtensionContract _retyped;
-    ExtensionContract _extended;
-    ExtensionContract _reduced;
+    const string Component = "\n  component Card\n" +
+        "    kind react\n" +
+        "    platform web\n" +
+        "    placeholder \"placeholders/card.html\"\n" +
+        "    raises Picked\n" +
+        "      key String\n" +
+        "      amount Int32";
 
-    static ExtensionContract Parse(string text) => ExtensionContractParser.Parse(text).Value!;
-
-    void Establish()
+    static ExtensionContract Parse(string text)
     {
-        _previous = Parse(ExtensionContracts.Stripe2);
-        _shifted = Parse("\n\n" + ExtensionContracts.Stripe2.Replace("setting secretKey secret\n", "setting secretKey secret\n\n\n"));
-        _retyped = Parse(ExtensionContracts.Stripe2.Replace("orderId String", "orderId Guid"));
-        _extended = Parse(ExtensionContracts.Stripe3WithRefund);
-        _reduced = Parse(ExtensionContracts.Stripe3WithoutTrigger);
+        var parsed = ExtensionContractParser.Parse(text);
+        parsed.Diagnostics.ShouldBeEmpty();
+        return parsed.Value!;
     }
 
-    [Fact] void should_not_count_moved_lines_as_a_change() => ExtensionContractDiff.Removed(_previous, _shifted).ShouldBeEmpty();
-    [Fact] void should_not_count_moved_lines_as_an_addition() => ExtensionContractDiff.Added(_previous, _shifted).ShouldBeEmpty();
-    [Fact] void should_report_a_changed_input_type() => ExtensionContractDiff.Removed(_previous, _retyped).ShouldContain("ability 'CreatePaymentIntent' has different inputs or returns");
-    [Fact] void should_report_a_new_ability() => ExtensionContractDiff.Added(_previous, _extended).ShouldContain("ability 'RefundPayment' is new");
-    [Fact] void should_report_nothing_removed_from_a_superset() => ExtensionContractDiff.Removed(_previous, _extended).ShouldBeEmpty();
-    [Fact] void should_report_a_trigger_that_is_no_longer_offered() => ExtensionContractDiff.Removed(_previous, _reduced).ShouldContain("trigger 'PaymentSucceeded' is not offered");
-    [Fact] void should_report_a_trigger_that_is_new() => ExtensionContractDiff.Added(_previous, _reduced).ShouldContain("trigger 'Settled' is new");
+    [Theory]
+    [InlineData("orderId String", "orderId Guid")]
+    [InlineData("key String", "key Guid")]
+    [InlineData("key String", "key String[]")]
+    [InlineData("key String", "key String optional")]
+    public void should_report_a_changed_typed_shape(string before, string after)
+    {
+        var text = ExtensionContracts.Stripe2 + "\n" + Component;
+        ExtensionContractDiff.Removed(Parse(text), Parse(text.Replace(before, after))).Length.ShouldEqual(1);
+    }
+
+    [Fact]
+    public void should_ignore_moved_members_and_reordered_fields()
+    {
+        var text = ExtensionContracts.Stripe2 + "\n" + Component;
+        var reordered = "\n\n" + text.Replace("    amount Money\n    orderId String", "    orderId String\n    amount Money")
+            .Replace("      key String\n      amount Int32", "      amount Int32\n      key String");
+        ExtensionContractDiff.Removed(Parse(text), Parse(reordered)).ShouldBeEmpty();
+        ExtensionContractDiff.Added(Parse(text), Parse(reordered)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public void should_distinguish_new_members_from_missing_members(bool drops_trigger, int removed)
+    {
+        var previous = Parse(ExtensionContracts.Stripe2);
+        var next = Parse(drops_trigger ? ExtensionContracts.Stripe3WithoutTrigger : ExtensionContracts.Stripe3WithRefund);
+        ExtensionContractDiff.Removed(previous, next).Length.ShouldEqual(removed);
+        ExtensionContractDiff.Added(previous, next).Length.ShouldEqual(1);
+    }
 }

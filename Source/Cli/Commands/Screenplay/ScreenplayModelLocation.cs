@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Templating;
+
 namespace Cratis.Cli.Commands.Screenplay;
 
 /// <summary>
@@ -122,5 +124,5 @@ internal static class ScreenplayModelLocation
 
     static bool ContainsPlayFiles(string directory) => Directory.EnumerateFiles(directory, "*.play", SearchOption.AllDirectories).Any();
 
-    static bool IsLink(string path) => File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+    static bool IsLink(string path) => FileSystemLinks.IsLink(path);
 }

@@ -22,40 +22,43 @@ public class CreateContextCommand : AsyncCommand<CreateContextSettings>
     public override Task<int> ExecuteAsync(CommandContext context, CreateContextSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
-        var config = CliConfiguration.Load();
-
-        if (string.IsNullOrWhiteSpace(settings.Name))
+        return CliConfiguration.Update(
+        (config, save) =>
         {
-            OutputFormatter.WriteError(format, "Context name cannot be empty or whitespace", errorCode: ExitCodes.ValidationErrorCode);
-            return Task.FromResult(ExitCodes.ValidationError);
-        }
+            if (string.IsNullOrWhiteSpace(settings.Name))
+            {
+                OutputFormatter.WriteError(format, "Context name cannot be empty or whitespace", errorCode: ExitCodes.ValidationErrorCode);
+                return ExitCodes.ValidationError;
+            }
 
-        if (config.Contexts.ContainsKey(settings.Name))
-        {
-            OutputFormatter.WriteError(format, $"Context '{settings.Name}' already exists", $"Select it with 'cratis context set {settings.Name}' and update it with 'cratis context set-value', or 'cratis context delete' and recreate.", ExitCodes.ValidationErrorCode);
-            return Task.FromResult(ExitCodes.ValidationError);
-        }
+            if (config.Contexts.ContainsKey(settings.Name))
+            {
+                OutputFormatter.WriteError(format, $"Context '{settings.Name}' already exists", $"Select it with 'cratis context set {settings.Name}' and update it with 'cratis context set-value', or 'cratis context delete' and recreate.", ExitCodes.ValidationErrorCode);
+                return ExitCodes.ValidationError;
+            }
 
-        config.Contexts[settings.Name] = new CliContext
-        {
-            Server = settings.Server,
-            EventStore = settings.EventStore,
-            Namespace = settings.Namespace
-        };
+            config.Contexts[settings.Name] = new CliContext
+            {
+                Server = settings.Server,
+                EventStore = settings.EventStore,
+                Namespace = settings.Namespace
+            };
 
-        // If this is the only context (or no current is set), auto-switch to it.
-        if (config.Contexts.Count == 1 || string.IsNullOrWhiteSpace(config.ActiveContext))
-        {
-            config.ActiveContext = settings.Name;
-        }
+            // If this is the only context (or no current is set), auto-switch to it.
+            if (config.Contexts.Count == 1 || string.IsNullOrWhiteSpace(config.ActiveContext))
+            {
+                config.ActiveContext = settings.Name;
+            }
 
-        config.Save();
+            save();
 
-        var message = config.ActiveContext == settings.Name
-            ? $"Created and switched to context '{settings.Name}'."
-            : $"Created context '{settings.Name}'. Switch to it with: cratis context set {settings.Name}";
+            var message = config.ActiveContext == settings.Name
+                ? $"Created and switched to context '{settings.Name}'."
+                : $"Created context '{settings.Name}'. Switch to it with: cratis context set {settings.Name}";
 
-        OutputFormatter.WriteMessage(format, message);
-        return Task.FromResult(ExitCodes.Success);
+            OutputFormatter.WriteMessage(format, message);
+            return ExitCodes.Success;
+        },
+        cancellationToken);
     }
 }

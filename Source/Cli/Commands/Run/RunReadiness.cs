@@ -20,4 +20,7 @@ internal sealed record RunReadiness(
     string? Engine = null,
     IReadOnlyList<StageRuntimeNote>? Notes = null,
     RunStackPlan? Stack = null,
-    string? Container = null);
+    string? Container = null)
+{
+    internal IReadOnlyList<StageRuntimeIssue> Warnings { get; init; } = [];
+}

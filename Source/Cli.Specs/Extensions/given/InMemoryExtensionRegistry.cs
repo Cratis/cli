@@ -12,6 +12,8 @@ class InMemoryExtensionRegistry : IExtensionRegistry
 
     public int Pulls { get; private set; }
 
+    public int VersionsAsked { get; private set; }
+
     public ExtensionFailureKind? Fails { get; set; }
 
     public InMemoryExtensionRegistry With(params RegistryPackage[] packages)
@@ -22,6 +24,7 @@ class InMemoryExtensionRegistry : IExtensionRegistry
 
     public Task<IReadOnlyList<string>> Versions(string resolved, CancellationToken cancellationToken)
     {
+        VersionsAsked++;
         Fail(resolved);
         return Task.FromResult<IReadOnlyList<string>>([.. _packages.Where(package => package.Resolved == resolved).Select(package => package.Version)]);
     }

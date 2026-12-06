@@ -32,6 +32,8 @@ public record ExtensionWorkspace(string Root, ApplicationSyntax Application, IRe
     /// </summary>
     public string ProjectRoot => ProjectRootOf(Root);
 
+    byte[]? LockBytes { get; init; }
+
     /// <summary>
     /// Finds the project root for a model root: the nearest folder at or above it that holds <c language="csharp">.cratis</c>, else the model root.
     /// </summary>
@@ -70,9 +72,11 @@ public record ExtensionWorkspace(string Root, ApplicationSyntax Application, IRe
             .ToArray();
         var lockPath = Path.Combine(root, ExtensionLock.FileName);
         var current = ExtensionLock.Empty;
-        if (File.Exists(lockPath))
+        var bytes = ReadLock(lockPath);
+        if (bytes is not null)
         {
-            var read = ExtensionLock.Parse(File.ReadAllText(lockPath), lockPath);
+            using var reader = new StreamReader(new MemoryStream(bytes));
+            var read = ExtensionLock.Parse(reader.ReadToEnd(), lockPath);
             if (read.Value is null || read.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
             {
                 throw new InvalidDataException(string.Join(' ', read.Diagnostics.Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
@@ -81,7 +85,7 @@ public record ExtensionWorkspace(string Root, ApplicationSyntax Application, IRe
             current = read.Value;
         }
 
-        return new(root, application, references, current);
+        return new(root, application, references, current) { LockBytes = bytes };
     }
 
     /// <summary>
@@ -89,11 +93,43 @@ public record ExtensionWorkspace(string Root, ApplicationSyntax Application, IRe
     /// </summary>
     /// <param name="extensionLock">The lock.</param>
     /// <returns><see langword="true"/> when the file changed.</returns>
+    /// <exception cref="IOException">The lock changed after the workspace loaded.</exception>
     public bool Save(ExtensionLock extensionLock)
     {
         if (extensionLock.Entries.SequenceEqual(Lock.Entries)) return false;
-        File.WriteAllText(LockPath, extensionLock.Format());
-        return true;
+        var staging = Path.Combine(Root, $".{ExtensionLock.FileName}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(staging, extensionLock.Format());
+            EnsureLockUnchanged();
+            File.Move(staging, LockPath, overwrite: true);
+            return true;
+        }
+        finally
+        {
+            File.Delete(staging);
+        }
+    }
+
+    internal void EnsureLockUnchanged()
+    {
+        var current = ReadLock(LockPath);
+        if (LockBytes is null ? current is not null : current is null || !LockBytes.AsSpan().SequenceEqual(current))
+        {
+            throw new IOException($"{ExtensionLock.FileName} changed while the command was running; retry against the current lock.");
+        }
+    }
+
+    static byte[]? ReadLock(string path)
+    {
+        try
+        {
+            return File.ReadAllBytes(path);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
     }
 }
 

@@ -37,6 +37,11 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
                 ? await Model(settings, connection, interrupt.Token)
                 : await Build(settings, connection, interrupt.Token);
         }
+        catch (StudioSignInRequired refused)
+        {
+            OutputFormatter.WriteError(format, refused.Message, errorCode: ExitCodes.AuthenticationErrorCode);
+            return ExitCodes.AuthenticationError;
+        }
         catch (StudioBuilderRefused refused)
         {
             OutputFormatter.WriteError(format, refused.Message, refused.CredentialRejected ? "Register again with 'cratis build connect --force'." : null, ExitCodes.AuthenticationErrorCode);
@@ -74,7 +79,11 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
             {
                 if (ai is not null && !welcome.AiGateway) throw new ArgumentException("This Studio does not speak builder protocol version 2, so it has no AI gateway. Update Studio, or leave out --ai studio.");
             },
-            binding: work => ai?.Bind(work?.SliceId, work?.Order.OrderId));
+            buildWithProgress: (order, instructions, progress, token) => host.Build(order, instructions, progress, token),
+            redaction: options.Redaction)
+        {
+            Ai = ai
+        };
         var manifest = BuilderManifests.For(kit, settings.Exec is null ? "agent" : "generator", settings.ResolvedLevel, settings.ResolvedTarget);
         var built = await loop.Run(manifest, settings.Once, cancellationToken);
         BuildHostFactory.Log($"Stopped after building {built} slice{(built == 1 ? string.Empty : "s")}.");
@@ -83,7 +92,7 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
 
     static async Task<int> Model(BuildRunSettings settings, StudioConnection connection, CancellationToken cancellationToken)
     {
-        if (connection.Mcp is not { } mcp) throw new StudioNotConnected("Modeling needs Studio's tools. Run 'cratis build connect --mcp-client-id <id>' with the organization's MCP credential first.");
+        if (connection.Mcp is not { } mcp) throw new StudioSignInRequired();
         var kit = BuildHostFactory.Kit(settings);
         var options = await BuildHostFactory.Create(settings, kit, false, connection, cancellationToken);
         var workspace = Path.Combine(options.WorkspaceRoot, $"modeling-{Guid.NewGuid():N}");
@@ -98,10 +107,11 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
                 kit is null ? string.Empty : kit.ReadText(kit.Instructions),
                 options.Guidance,
                 kit?.Skills is { } skills ? kit.PathOf(skills) : null,
-                [.. studioTools.Select(tool => tool with { Headers = new Dictionary<string, string> { [ModelingSession.SessionHeader] = sessionId } })],
+                studioTools,
                 new BuildPermissions(settings.ProjectPath, [], [], [workspace, .. options.Guidance is { } guidance ? [guidance.Root] : Array.Empty<string>()], []),
                 options.Log)
             {
+                StudioSession = Guid.Parse(sessionId),
                 MayChangeTools = false
             };
             return new(options.Agent(session), session);
@@ -117,33 +127,21 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
     static async Task<int> RunInContainer(BuildRunSettings settings, StudioConnection connection, CancellationToken cancellationToken)
     {
         if (!connection.IsRegistered || connection.Token is null) throw new StudioNotConnected("This machine is not registered as a builder. Run 'cratis build connect' first.");
+        cancellationToken.ThrowIfCancellationRequested();
         var image = await ResolveImage(settings, cancellationToken);
-        var user = OperatingSystem.IsWindows() ? null : $"{Environment.GetEnvironmentVariable("UID") ?? "1000"}:{Environment.GetEnvironmentVariable("GID") ?? "1000"}";
-        var arguments = BuildDocker.Arguments(settings, settings.ProjectPath, image, name => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name)), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), user);
-        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            [StudioConnection.UrlVariable] = connection.Configuration.Url,
-            [StudioConnection.OrganizationVariable] = connection.Configuration.Organization,
-            [StudioConnection.BuilderIdVariable] = connection.Configuration.BuilderId!,
-            [StudioConnection.BuilderTokenVariable] = connection.Token
-        };
-        BuildHostFactory.Log($"Running the builder in {image}.");
-        var result = await BuildProcess.Run("docker", arguments, settings.ProjectPath, environment, onLine: BuildHostFactory.Log, cancellationToken: cancellationToken);
-        if (result.ExitCode == 127) throw new ArgumentException("Docker could not be started. Install Docker, or leave out --docker.");
-        return result.ExitCode;
+        var platform = Environment.GetEnvironmentVariable("DOCKER_DEFAULT_PLATFORM");
+        return await BuildDocker.Run(settings, image, connection.Configuration, connection.Token, BuildHostFactory.Log, cancellationToken, defaultPlatform: platform);
     }
 
     /// <summary>
     /// Picks the builder image to run. The newest version already on this computer is used as it is - <c language="csharp">cratis update</c>
-    /// is what moves it forward. Only when there is none is Docker Hub asked for the newest, which is then pulled with its progress shown.
+    /// is what moves it forward. Only when there is none is Docker Hub asked for the newest.
     /// </summary>
     /// <param name="settings">What was asked for.</param>
     /// <param name="cancellationToken">A cancellation token.</param>
     /// <returns>The image reference to run.</returns>
-    /// <exception cref="ArgumentException">Docker could not be started, or could not pull the image.</exception>
-    static async Task<string> ResolveImage(BuildRunSettings settings, CancellationToken cancellationToken)
-    {
-        var choice = await BuilderImage.Resolve(
+    static Task<BuilderImageChoice> ResolveImage(BuildRunSettings settings, CancellationToken cancellationToken) =>
+        BuilderImage.Resolve(
             settings.Image,
             settings.ResolvedTarget,
             async repository => (await BuilderImage.GetLatestLocalVersions([repository], cancellationToken)).GetValueOrDefault(repository),
@@ -159,12 +157,4 @@ public sealed class BuildRunCommand : AsyncCommand<BuildRunSettings>
                     return null;
                 }
             });
-        if (!choice.NeedsPull) return choice.Reference;
-
-        BuildHostFactory.Log($"Pulling {choice.Reference}.");
-        var pulled = await BuildProcess.Run("docker", ["pull", choice.Reference], Directory.GetCurrentDirectory(), onLine: BuildHostFactory.Log, cancellationToken: cancellationToken);
-        if (pulled.ExitCode == 127) throw new ArgumentException("Docker could not be started. Install Docker, or leave out --docker.");
-        if (pulled.ExitCode != 0) throw new ArgumentException($"Docker could not pull {choice.Reference}.");
-        return choice.Reference;
-    }
 }

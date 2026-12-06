@@ -19,9 +19,9 @@ cratis screenplay mcp [PATH]
 cratis screenplay desktop install
 ```
 
-The CLI bundles Screenplay 6.22.0 (including its MCP server), Stage 5.11.0, the Axon renderer 0.8.0, and the Arc source adapter 22.176.0. `cratis render --target cratis` admits ESM v1 through v32 and the audited versions v33, v34, v36 through v38, v40, v41 and v44 through v49, including the canonical screen-composition corpus observable query and query-only specification shapes, and preserves authored Scene layouts, profiles, templates, navigation and forms when a model declares screens. Guarded screen actions render as runnable Scene guards: the generated frontend evaluates the authored guard, including enum-typed comparisons against the read model's declared members, and shows the action only when it passes. The renderer still refuses unsupported constructs within those versions: non-event triggers and unsupported captures or Translate slices report typed Stage diagnostics, while supported inbound and outbound Translate slices render as Chronicle reactors, including ESM v32 typed capture keys; ESM v31 policies whose whole condition is `require anonymous` render as `[AllowAnonymous]` with the information diagnostic `STAGE-ESM-060`, while anonymous access combined with other conditions reports `STAGE-ESM-015`; supported event-triggered Automation slices render, while reactions mixing event production and command invocation report `STAGE-ESM-037`, read-model absence assertions report `STAGE-ESM-027`, and unsupported v9 and v10 constructs report the codes listed in the admission table below. Reaction system identities and reaction/reducer observer filters render within their supported subset. It also refuses an evolved event until Stage can render its event-type migrations. A refused model lists every independent refusal in one render, so fixing it does not reveal new refusals one render at a time; a refusal by the target profile or an unaudited ESM version is still reported first. Validation rejects `numbers exact` (`PLAY0268`) and `implementation` attachments on concept, built-in, and whole-command rules.
+The CLI bundles Screenplay 7.1.0 (including its MCP server), Stage 6.13.0, the Axon renderer 0.13.0, the Arc source adapter 25.4.0, and the Critter Stack source adapter 0.30.0. `cratis render --target cratis` admits ESM v1 through v32 and the audited versions v33, v34, v36 through v38, v40, v41, v43 through v49, v53, v54 and v56 through v60, including the canonical screen-composition corpus observable query and query-only specification shapes, and preserves authored Scene layouts, profiles, templates, navigation and forms when a model declares screens. Guarded screen actions render as runnable Scene guards: the generated frontend evaluates the authored guard, including enum-typed comparisons against the read model's declared members, and shows the action only when it passes. The renderer still refuses unsupported constructs within those versions: non-event triggers and unsupported captures or Translate slices report typed Stage diagnostics, while supported inbound and outbound Translate slices render as Chronicle reactors, including ESM v32 typed capture keys; ESM v31 policies whose whole condition is `require anonymous` render as `[AllowAnonymous]` with the information diagnostic `STAGE-ESM-060`, while anonymous access combined with other conditions reports `STAGE-ESM-015`; supported event-triggered Automation slices render, while reactions mixing event production and command invocation report `STAGE-ESM-037`, read-model absence assertions report `STAGE-ESM-027`, and unsupported v9 and v10 constructs report the codes listed in the admission table below. Reaction system identities and reaction/reducer observer filters render within their supported subset. It also refuses an evolved event until Stage can render its event-type migrations. A refused model lists every independent refusal in one render, so fixing it does not reveal new refusals one render at a time; a refusal by the target profile or an unaudited ESM version is still reported first. Validation rejects `numbers exact` (`PLAY0268`) and `implementation` attachments on concept, built-in, and whole-command rules.
 
-Stage 5.11.0 renders a single project: the slice-local specifications compile into the application project in Debug only, and a Release build leaves them out, so there is no separate `<Project>.Specs` project. Generated C# uses `using` directives and short type names. Generated applications use central package management, `Directory.Build.props`, and a README with run instructions, with Arc 22.146.0 and Chronicle 19.114.0. Generated code files carry no file header unless you ask for one (see [File header](#file-header)).
+Stage 6.13.0 renders a single project: the slice-local specifications compile into the application project in Debug only, and a Release build leaves them out, so there is no separate `<Project>.Specs` project. Generated C# uses `using` directives and short type names. Generated applications use central package management, `Directory.Build.props`, and a README with run instructions, and pin their own Cratis packages in the generated `Directory.Packages.props` (Arc 24.8.0 and Chronicle 19.191.0 in the [minimal example](#a-minimal-render)). Those pins are the Stage release's scaffold defaults, so they differ from the Screenplay compiler version the CLI bundles; edit the generated file to move them. Generated code files carry no file header unless you ask for one (see [File header](#file-header)).
 
 For the embedded stdio server, the `visualize-model` MCP App, and native AI host registration, see [Screenplay MCP](screenplay-mcp.md). For Claude Desktop and ChatGPT Desktop installation, see [Screenplay desktop MCP](screenplay-desktop-mcp.md).
 
@@ -35,7 +35,7 @@ Fetching a `.play` document from a running application over an introspection end
 
 `cratis render --target axon` selects the bundled `Cratis.Stage.Rendering.Axon` facade; `cratis` remains the default. It plans Java artifacts without starting a server. Renderer errors block publication rather than producing an empty successful render. Installing an arbitrary plugin does not add executable targets.
 
-The adapter keeps target admission separate: Cratis admits exactly the ESM versions Stage audits (v1 through v32, v33, v34, v36 through v38, v40, v41 and v44 through v49; v35, v39, v42 and v43 are not audited), while Axon's ceiling is supplied by its renderer boundary. A model outside a target's admitted set is refused with `CLI-RENDER-004` before rendering. Axon emits one warning (`CLI-RENDER-029`); unmeasured versions and unsupported constructs are not promises of runnable Java. Renderer warnings and degradations remain visible and do not block publication or cause a non-zero exit in default mode; error-severity diagnostics block publication. An unexpected renderer exception reports `CLI-RENDER-031` with the renderer package version, exception type and message, and a bug-report link, without a stack trace; nothing is published.
+The adapter keeps target admission separate: Cratis admits exactly the ESM versions Stage audits (v1 through v32, v33, v34, v36 through v38, v40, v41, v43 through v49, v53, v54 and v56 through v60; v35, v39, v42, v50 through v52 and v55 are not audited), while Axon admits versions through v60. A model outside a target's admitted set is refused with `CLI-RENDER-004` before rendering. Axon emits one warning (`CLI-RENDER-029`); unmeasured versions and unsupported constructs are not promises of runnable Java. Renderer warnings and degradations remain visible and do not block publication or cause a non-zero exit in default mode; error-severity diagnostics block publication. An unexpected renderer exception reports `CLI-RENDER-031` with the renderer package version, exception type and message, and a bug-report link, without a stack trace; nothing is published.
 
 The Axon boundary maps `--project-name` to the Java artifact/project name and `--root-namespace` to the Java package/group name, independently of application identity. File-header lines, compiler attachments, release-baseline assessment and exact selected semantic scopes pass to that boundary. Cratis reducer preparation, event-type-id compatibility checks and C# scaffolding do not run for Axon. Explicit reducer rendering input, migration requests and `--package-set` are ignored with `CLI-RENDER-030` warnings, not applied to Java output. `--strict` reaches the Axon renderer and enables the shared strict acceptance check: renderer errors block publication, while safe plans with degradation evidence are published but return exit `9`. Ordinary errors outrank strict rejection, which outranks `--check` pending changes; `--check` still writes nothing. As for the Cratis target, execution-plan issues that belong to individual slices are `PLAN-*` warnings in default mode and refuse the render with `--strict` (see [Render selected scopes](#render-selected-scopes)). Scene and React packages are not Axon runtime dependencies.
 
@@ -65,7 +65,7 @@ when PlaceOrder
       quantity = 2
 ```
 
-Write `lines none` for an empty list. `cratis run` uses the bundled `cratis/stage:5.11.0` image, which compiles the mounted `.play` files with its own bundled Screenplay compiler.
+Write `lines none` for an empty list. `cratis run` uses the bundled `cratis/stage:6.13.0` image, which compiles the mounted `.play` files with its own bundled Screenplay compiler.
 
 ## Executable model versions
 
@@ -77,7 +77,7 @@ A newer bundled compiler can produce a newer executable semantic model (ESM) ver
 | `cratis screenplay mcp` | Admitted for authoring and reading. The embedded server binds v7 models, pages their executable model (generated properties, responses, generation fixtures and return expectations) and reports execution readiness. The embedded server offers deterministic reference execution through `run-specifications`, including retained proposal candidates. |
 | `cratis render` | Admitted. Policy negation renders. Server-generated, non-optional UUID-backed concepts render as Arc generated-value parameters. Scalar responses and named responses whose fields come from scalar command properties render. Unsupported generated types report `STAGE-ESM-028`; unsupported generation/response combinations report `STAGE-ESM-038`. Stage refuses a specification whose unauthenticated caller carries roles or claims with `STAGE-ESM-011`; this includes the unchanged canonical negation example. A refusal leaves no publishable artifacts. Versions outside the admitted set are blocked by `CLI-RENDER-004`, naming the version. |
 | `cratis screenplay generate` | From Arc 22.52.0, the Arc adapter recovers supported generated UUID values and command responses by default for commands without successful scenarios. Output containing these constructs compiles to ESM v7, which `cratis render` admits. The renderer supports non-optional UUID-backed generated concepts and scalar or named scalar command responses; unsupported types or combinations still receive typed refusals. Unsupported shapes and values needed by pre-generation protection remain in code with `SP0052`. Marten and Critter Stack retain their existing recovery surface. |
-| `cratis run` | The Stage 5.11.0 container compiles the mounted `.play` files with its own bundled Screenplay compiler. Passing `cratis screenplay validate` does not establish Stage support for every construct. |
+| `cratis run` | The Stage 6.13.0 container compiles the mounted `.play` files with its own bundled Screenplay compiler. Passing `cratis screenplay validate` does not establish Stage support for every construct. |
 
 The bundled Stage 4.154.1 is built on Screenplay 4.206.0 and admits ESM v18 query-error expectations (`then error` after `when query`), introduced in Screenplay 4.161.0. Supported query rejection specifications render as companion specifications asserting the validation failure; unsupported shapes report Stage diagnostics. ESM v5 adds keyed read-model absence assertions; v8 adds event sources, streams, command routes and specification routes. ESM v9 adds public events, foreign event origins, translation direction, event-target projections/reducers and event-source captures; v10 adds reaction system identity (`runsAs`), per-production route overrides (`SemanticProducedEvent.Route`) and observer filters (`SemanticReaction.From` and `SemanticReducer.From`). Version reading and command admission are separate:
 
@@ -92,7 +92,7 @@ The bundled Stage 4.154.1 is built on Screenplay 4.206.0 and admits ESM v18 quer
 | `cratis render` | Admitted through Stage 4.154.1, including routed commands and supported routed specifications. PascalCase event-source names render as `{Name}EventSource` with public stream-name constants; colliding constants report `STAGE-ESM-012`. Unsupported constructs still block publication. | Admitted for construct-level planning. Public events and event-target projections/reducers report `STAGE-ESM-032`; foreign origins and event-source captures report `STAGE-ESM-033`; translation direction reports `STAGE-ESM-024`. | Admitted for construct-level planning. Reaction `runsAs` renders with the declared system roles; invoking a command whose authorization reads claims or uses opaque policies reports `STAGE-ESM-034`. Reaction `from` filters (`SemanticReaction.From`) render as Chronicle source/stream attributes. Per-production route overrides (`SemanticProducedEvent.Route`) report `STAGE-ESM-036`. Reducer `from` filters (`SemanticReducer.From`) render as Chronicle source/stream attributes; specifications requiring filtered read-model replay remain refused. |
 | `cratis run` | Runs on `semantic` by default. The explicit `--engine eventmodel` fallback is deprecated, logs a startup warning and will be removed in Stage v6; it refuses named event sources, streams and routes with `STAGE-ESM-030`. A refusal stops the container without restarting or switching engines. When an explicitly selected EventModel engine reports an issue pointing to semantic, the suggestion gives the exact `cratis run <path> --engine semantic` command with your non-default options. See [Runtime engines](run.md#runtime-engines). | Stage applies its own runtime admission; CLI validation is not Stage admission. | Stage applies its own runtime admission; CLI validation is not Stage admission. |
 
-Version admission does not admit every construct. A selected scope without unsupported constructs can plan normally at v9 or v10; a typed renderer refusal leaves no publishable artifacts. ESM v11 (lossless lowering of Double-mode number literals within ±(2^53−1); `numbers exact` documents still do not bind), v12 enum member numbers and v13 concept compliance are admitted by the bundled renderer. Snapshot collection queries render as one-time queries; observable collection queries return Chronicle's live read-model stream through Arc. Both support a `by` key and ESM v14 equality query filters, with optional filters narrowing only when supplied; DateTime filters remain refused with `STAGE-ESM-010`. Protected observable collection-success specifications remain refused with `STAGE-ESM-011`; denial specifications still render. Projection `all` blocks whose mappings set event-source identities render as Chronicle `FromAll`; literal-mapping or mapping-less `all` blocks remain refused with `STAGE-ESM-017`. ESM v15 concept generation strategies render with freshness scopes on generated event sources. Time-ordered factories use the wall clock, not a command-receipt timestamp. ESM v16 stored event names render: an event's `id` pin keeps its stored Chronicle event type name when you rename the event. For example, an event named `Renamed` with `id "Original"` renders with `[EventType("Original")]`. ESM v1 through v32 and the audited versions v33, v34, v36 through v38, v40, v41 and v44 through v49 are admitted; every other version, such as v35, is blocked by `CLI-RENDER-004` before target planning or publication. Admitted versions can still carry constructs Stage refuses with typed diagnostics, such as v37 command clocks and v38 graphs. ESM v25 protected command reads (`command reads protected`) render as Arc read protection: each command with `reads` gets `[ReadProtection(On)]` and a read-model `Handle` parameter per read. Reads Stage cannot render faithfully, such as reads combined with constrained events or read paths in `produces when`, are still refused with `STAGE-ESM-044`, which names the reason. Generated single-instance queries keyed by a text or UUID value take an event source id; UUID keys match as text, so callers send the canonical lowercase form. `cratis run` runs ESM v27 composite read-model keys on the `semantic` engine (the default); the `eventmodel` engine refuses them. At Stage 4.154.1 composite read-model keys are refused before any artifact is planned: `STAGE-ESM-048` names each read model with two or more key parts and each projection keyed by `parts`, and `STAGE-ESM-047` names each single-instance query by key parts, because Chronicle cannot look up one read-model instance by a composite key yet. Stage refuses constructs it does not render with typed STAGE diagnostics; v22 models that declare atomic reaction batches report `STAGE-ESM-043` at Stage 4.154.1. Non-text secret concepts without personal-data classification are refused by both the renderer and Host with `STAGE-ESM-041`.
+Version admission does not admit every construct. A selected scope without unsupported constructs can plan normally at v9 or v10; a typed renderer refusal leaves no publishable artifacts. ESM v11 (lossless lowering of Double-mode number literals within ±(2^53−1); `numbers exact` documents still do not bind), v12 enum member numbers and v13 concept compliance are admitted by the bundled renderer. Snapshot collection queries render as one-time queries; observable collection queries return Chronicle's live read-model stream through Arc. Both support a `by` key and ESM v14 equality query filters, with optional filters narrowing only when supplied; DateTime filters remain refused with `STAGE-ESM-010`. Protected observable collection-success specifications remain refused with `STAGE-ESM-011`; denial specifications still render. Projection `all` blocks whose mappings set event-source identities render as Chronicle `FromAll`; literal-mapping or mapping-less `all` blocks remain refused with `STAGE-ESM-017`. ESM v15 concept generation strategies render with freshness scopes on generated event sources. Time-ordered factories use the wall clock, not a command-receipt timestamp. ESM v16 stored event names render: an event's `id` pin keeps its stored Chronicle event type name when you rename the event. For example, an event named `Renamed` with `id "Original"` renders with `[EventType("Original")]`. ESM v1 through v32 and the audited versions v33, v34, v36 through v38, v40, v41, v43 through v49, v53, v54 and v56 through v60 are admitted; every other version, such as v35, is blocked by `CLI-RENDER-004` before target planning or publication. Admitted versions can still carry constructs Stage refuses with typed diagnostics, such as v37 command clocks and v38 graphs. ESM v25 protected command reads (`command reads protected`) render as Arc read protection: each command with `reads` gets `[ReadProtection(On)]` and a read-model `Handle` parameter per read. Reads Stage cannot render faithfully, such as reads combined with constrained events or read paths in `produces when`, are still refused with `STAGE-ESM-044`, which names the reason. Generated single-instance queries keyed by a text or UUID value take an event source id; UUID keys match as text, so callers send the canonical lowercase form. `cratis run` runs ESM v27 composite read-model keys on the `semantic` engine (the default); the `eventmodel` engine refuses them. At Stage 4.154.1 composite read-model keys are refused before any artifact is planned: `STAGE-ESM-048` names each read model with two or more key parts and each projection keyed by `parts`, and `STAGE-ESM-047` names each single-instance query by key parts, because Chronicle cannot look up one read-model instance by a composite key yet. Stage refuses constructs it does not render with typed STAGE diagnostics; v22 models that declare atomic reaction batches report `STAGE-ESM-043` at Stage 4.154.1. Non-text secret concepts without personal-data classification are refused by both the renderer and Host with `STAGE-ESM-041`.
 
 | Version | Newly admitted rendering | Refused shapes |
 |---|---|---|
@@ -174,6 +174,12 @@ Navigation contributions render with everything they declare: `id`, `icon`, `pre
 The initial `cratis` target covers the released backend vertical: concepts and composite types, a command with `not empty` validation, its event destination and mappings, a one-instance projection, an optional snapshot by-key query, and generated success/rejection specifications. Unsupported reachable semantics are blocking diagnostics, never omitted behavior or generated TODOs.
 
 For a `.play` file or folder, `cratis render` reads referenced implementation files beneath the model root (the folder, or the single file's **parent directory**) before compiling. Use a dedicated folder for models with file attachments so unrelated files in a single file's parent directory are not eligible for loading. The bundled Screenplay compiler identifies resolved bodies by content hash; the bundled Stage renderer verifies every compiler requirement against its supplied body before planning. File attachments that escape the root, are links, missing, too large, or non-text report `PLAY0430`–`PLAY0434` warnings. If a body required by the model is missing or changed, `STAGE-ESM-020` blocks publication and includes the loader's refusal reason when the loader refused the file. Resolved C# command and concept rule bodies that return `bool` or yield validation messages render into generated validators through an app-local typed context, rather than being refused with `STAGE-ESM-005`. Interpolated messages use invariant culture. Bodies reading `Tenant`, `CausedBy` or `Occurred` report `STAGE-ESM-015`; other bodies outside Stage's pure subset remain refused. Inline `generate rule` factories require implementation requirements and resolved contents from the same Screenplay compilation. Bodied reducers and opaque `csharp`/`file` policies render when their body passes Stage's closed-compilation `pure` check; the admitted subset is listed in [admitting target semantics in the Stage renderer guide](/screenplay/stage/guides/build-renderer-target/#admit-target-semantics-before-emission). A reducer body uses the generated PascalCase members (`context.Event.Amount`, not `context.Event.amount`). A body that does not compile, or a reducer shape Stage cannot render, reports `STAGE-ESM-019`; a symbol outside the allowlist reports `STAGE-ESM-022`; a policy body that reads a `PolicyContext` member Stage does not supply reports `STAGE-ESM-015`. These are target diagnostics, not compiler errors. The canonical workspace envelope carries source documents but no filesystem attachment root: inline bodies resolve from its document text; file references without supplied contents fail with `STAGE-ESM-020` rather than being read from the workspace file's directory.
+
+### Compiler locations for inline bodies
+
+`cratis render --target cratis` emits C# `#line` directives around supported inline `.play` bodies when the physical model root and render destination are known and every source document exists there. Compiler diagnostics and debugger locations for those bodies point to the authored `.play` file and line; generated scaffolding keeps its generated-file locations. Paths are relative to each generated C# file, so keep the model and output folders in the same relative layout when building elsewhere.
+
+Mapping stays off when a source document is unavailable or its path cannot be represented, including workspace documents without a physical model root. `cratis run` does not map lines yet; container source mapping remains follow-up work because its mounted sources do not establish a CLI-known generated-code destination. A successful render still does not prove that the generated application builds.
 
 ### Reducer rendering convention
 
@@ -326,7 +332,7 @@ Screenplay reports a missing layout (`PLAY0263`) and an incompatible theme as wa
 
 ### The package and image set
 
-`cratis render` and `cratis run` resolve a model's UI the same way, because both use one Stage release: the Stage packages the CLI renders with are the Stage release `cratis run` starts as `cratis/stage:<version>`. The default tag is that release, so the rendered application and the sandbox interpret `ui profile`, layouts, templates, navigation and forms identically. `cratis version` shows the Screenplay compiler the CLI bundles; `cratis run --tag <TAG>` is for pinning another image, and a tag other than the default is on you to keep compatible with the model.
+`cratis render` and `cratis run` resolve a model's UI the same way, because both use one Stage release: the Stage packages the CLI renders with are the Stage release `cratis run` starts as `cratis/stage:<version>`. The default tag is that release, so the rendered application and the sandbox interpret `ui profile`, layouts, templates, navigation and forms identically. `cratis version` shows the Screenplay compiler the CLI bundles; `cratis run --tag <TAG>` is for pinning another image, and a tag other than the default is on you to keep compatible with the model. The renderer bundled in the CLI and the `cratis/stage` image are therefore two separate artifacts that default to the same release: `--tag` changes only the image the sandbox runs, never what `cratis render` emits.
 
 The packages a render supports out of the box are fixed by that release:
 
@@ -396,6 +402,47 @@ cratis render ./Model --name Invoicing --destination ./src/Invoicing --package-s
 ```
 
 The Node command reads the manifest the package exports, so the set describes exactly the installed version. To review the model live, run `cratis run ./Model --package-set ./approved-packages.json --packages ./node_modules`.
+
+### A minimal render
+
+This model declares one command that produces one event, with no screens:
+
+```play
+concept CustomerId : Uuid
+
+module Greetings
+  feature Welcome
+    slice StateChange GreetCustomer
+      command GreetCustomer
+        id CustomerId identifier
+        text String
+        produces CustomerGreeted
+          for id
+          text = text
+      event CustomerGreeted
+        text String
+```
+
+Save it as `Model/greetings.play` and render it:
+
+```bash
+cratis render ./Model --name Greetings --destination ./src/Greetings
+```
+
+The render publishes 33 artifacts: the `Greetings.csproj` backend project with `Program.cs`, a `Greetings/Welcome/GreetCustomer/GreetCustomer.cs` slice file holding the command and its event, `Common/CustomerId.cs`, the Vite frontend and a `README.md` with the run steps. It is one project; there is no `Greetings.Specs`. The generated `Directory.Packages.props` pins the Cratis packages the application builds against:
+
+```xml
+<PackageVersion Include="Cratis.Screenplay" Version="7.0.0" />
+<PackageVersion Include="Cratis" Version="24.8.0" />
+<PackageVersion Include="Cratis.Arc.Chronicle.Testing" Version="24.8.0" />
+<PackageVersion Include="Cratis.Chronicle" Version="19.191.0" />
+<PackageVersion Include="Cratis.Chronicle.AspNetCore" Version="19.191.0" />
+<PackageVersion Include="Cratis.Specifications" Version="5.2.3" />
+```
+
+The generated project targets `net11.0`, so build it with a .NET SDK that supports it. Start Chronicle with `docker compose up -d --wait`, then `dotnet run --project Greetings.csproj`; the steps under [Launch the rendered application](#launch-the-rendered-application) add the frontend.
+
+The CLI's specifications render this model and compare the excerpt above with the generated `Directory.Packages.props`, and compare the versions this page names with the CLI's own `Directory.Packages.props`, so the page fails the build when either drifts.
 
 ### Launch the rendered application
 
@@ -723,10 +770,10 @@ These values deliberately do not imply one another. A canonical package set can 
 
 ```text
 source compatibility:
-  provider: critter-stack 0.23.0
+  provider: critter-stack 0.30.0
   project: Helpdesk.Api (net9.0)
-    packages: Marten 9.29.0, Vogen 8.0.7, WolverineFx 6.29.2
-    assemblies: Marten 9.29.0.0, Vogen 8.0.7.0, Wolverine 6.29.2.0
+    packages: Marten 9.62.0, Vogen 8.0.7, WolverineFx 6.64.2
+    assemblies: JasperFx.Events 2.102.0.0, Marten 9.62.0.0, Wolverine 6.64.2.0
     capabilities: marten.event-projection, vogen.value-object, wolverine.handler-attribute
     logical project: Source/Helpdesk.Api/Helpdesk.Api.csproj
     project identity: Source/Helpdesk.Api/Helpdesk.Api
@@ -741,7 +788,7 @@ source compatibility:
 
 `Canonical` means the bundled provider version passes the exact pinned package set and its fixture assertions — not that every API in that package combination is implemented. A package set that is canonical for a newer adapter remains `SourceReviewed` when the CLI bundles an older provider. `SourceReviewed` otherwise means the major-generation source and metadata were reviewed, but the exact provider/package combination is not canonical. `RecognizedWithLoss` means the API is identified but its source semantics cannot be interpreted exactly. `Unknown` and `Unsupported` fail closed before source interpretation.
 
-The CLI bundles `Cratis.CritterStack.Screenplay` and the separate `Cratis.Screenplay.Generation.DotNet.Vogen` source adapter; the analyzed application owns its own optional `Vogen` package. The bundled Cratis adapter is therefore never target-application Vogen evidence. Vogen 8.0.7 is the exact canonical Vogen baseline when paired with the pinned Marten 9.29.0 and WolverineFx 6.29.2 fixture. Another well-formed Vogen 8.x is `SourceReviewed`. Missing, malformed, or divergent package evidence is `Unknown` when Vogen assembly or capability evidence is present; Vogen majors newer than 8 are `Unsupported`, while other majors remain `Unknown` until reviewed. A newer Marten or Wolverine major likewise remains unsupported until source review and canonical evidence exist.
+The CLI bundles `Cratis.CritterStack.Screenplay` and the separate `Cratis.Screenplay.Generation.DotNet.Vogen` source adapter; the analyzed application owns its own optional `Vogen` package. The bundled Cratis adapter is therefore never target-application Vogen evidence. The tagged [compatibility fixtures](https://github.com/Cratis/Screenplay.CritterStack/blob/v0.30.0/README.md#compatibility-fixtures) and [conventions reference](https://github.com/Cratis/Screenplay.CritterStack/blob/v0.30.0/Documentation/goals.md#conventions-and-diagnostics) of Critter Stack adapter 0.30.0 verify fixture assertions for these package sets, not unconditional support for every API in them. Vogen 8.0.7 is the exact canonical Vogen baseline when paired with Marten 9.62.0 and WolverineFx 6.64.2 (the VogenConcepts fixture) and no separate `WolverineFx.Marten` reference; the earlier CLI fixture set of Marten 9.45.0 with WolverineFx 6.45.0 and Vogen 8.0.7 remains recognized as historical CLI coverage. Without Vogen, the current canonical Critter Stack set (the CommunityKitchen fixture) is Marten 9.62.0 with WolverineFx and `WolverineFx.Marten` 6.64.2. Both of these current canonical sets need a bundled provider of 0.28.0 or newer. The older canonical sets are Marten 9.23.0 with WolverineFx and `WolverineFx.Marten` 6.29.1, Marten 9.20.0 or 9.20.1 with 6.23.1, and Marten 6.3.0 with 1.11.1. Another well-formed Vogen 8.x is `SourceReviewed`. Missing, malformed, or divergent package evidence is `Unknown` when Vogen assembly or capability evidence is present; Vogen majors newer than 8 are `Unsupported`, while other majors remain `Unknown` until reviewed. A newer Marten or Wolverine major likewise remains unsupported until source review and canonical evidence exist.
 
 Generated Vogen members only corroborate an authored partial value-object declaration; they never establish one. The adapter does not infer identity from a `Guid` backing, an `Id`-shaped name, or generated members. Provider version, package recognition, semantic conformance, and lowering fidelity remain independent dimensions. In particular, a `VOG` diagnostic reports lowering loss without changing a canonical support tier or claiming semantic equivalence.
 
@@ -973,11 +1020,50 @@ These commands use **check-specific exit codes**, not the general CLI codes:
 | `-1` (`255` on POSIX) | CLI usage error, such as unknown options or a missing `--release`. |
 | `10` (`unexpected_error`) | An unexpected failure occurred. |
 
+## `cratis screenplay export [PATH] [--scope ADDRESS] [-o PATH]`
+
+Export the bound model as canonical executable semantic model JSON. `PATH` defaults to the current directory. A `.play` file includes only its resolved imports, not unrelated siblings. `--scope` takes an exact `Module[.Feature…][.Slice]` address and retains application-wide declarations. See the [Screenplay compiler reference](https://github.com/Cratis/Screenplay/tree/main/Documentation/screenplay) for the language and model format.
+
+```bash
+cratis screenplay export ./plays --scope Sales.Orders -o model.json
+cratis screenplay export ./MyApp.play > model.json
+```
+
+Without `-o`, stdout contains only the canonical UTF-8 bytes, without a BOM or trailing newline. Here `-o`/`--output` names a destination file, **not** an output format. Its parent must exist. An already identical destination is left unchanged. Source and scope checks run before the destination is opened.
+
+## `cratis screenplay diff <BEFORE> <AFTER> [--format text|json]`
+
+Compare two folders, two `.play` files, or one of each. The default is text even when redirected. `--format json` returns both sides’ source revisions, identity provenance and available executable model revisions, plus a structured difference including section completeness. The generic `-o plain|table|json|json-compact` selects the report format; if used alongside `--format`, both must agree.
+
+```bash
+cratis screenplay diff ./before ./after --format json
+```
+
+Export and diff use a folder’s persisted `.screenplay/identities.json` when present. Without a catalog, or for a single file with its imports, identities are derived in memory. When both sides have compatible persisted identities, diff can recognize an identity-preserving rename; otherwise it matches by address. Incompatible persisted catalogs are refused. Neither command repairs stale metadata or creates a catalog.
+
+## `cratis screenplay rename <ADDRESS> <NEW-NAME> [FOLDER] [--kind KIND]`
+
+Rename a declaration and its bound references without replacing its semantic identity. Use the full, case-sensitive `Module[.Feature…][.Slice][.Declaration]` address; if several declaration kinds match, select one with case-insensitive `--kind`. `FOLDER` defaults to the current directory; a single file is not accepted.
+
+```bash
+cratis screenplay rename Sales.Orders.OrderPlaced OrderRecorded ./plays --kind EventContract
+```
+
+Rename applies a revision-checked embedded MCP proposal and may change multiple `.play` files and create or update `.screenplay/identities.json`. The result includes the prior semantic ID, when assigned, and the applied catalog revision. A concurrent source or catalog change is refused rather than retried. A pending journal is not recovered by rename; see [manual workspace recovery](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/mcp/recovery.md).
+
+| Exit | Export | Diff | Rename |
+|---|---|---|---|
+| `0` | JSON emitted or written | Report emitted, including changed and incomplete comparisons | Rename applied |
+| `1` | No executable model | — | Authoring proposal refused |
+| `2` | Usage, path, scope, read or write refusal | Usage, incompatible identities or read refusal | Usage, selection, conflict or tool refusal |
+
+Parser errors for these three commands return `2`; `validate` keeps the exit codes below. To run the specifications the model declares, rather than only bind it, use [`cratis specs`](specs.md). It opens the model the same way export and diff do, so it refuses stale identity state as they do.
+
 ## `cratis screenplay validate [PATH]`
 
 Compiles Screenplay documents and reports everything the compiler found. It does not care what wrote them — `screenplay generate`, [`cratis prologue`](prologue.md), or a person designing a system before any code exists.
 
-`PATH` is a Screenplay (`.play`) file, or a folder. A file is the root of an application: it is compiled together with every document its imports bring in, diagnostics name the imported document they belong to, and the reported file count includes imported documents. A folder is compiled as one application: declarations are merged before resolution, so a concept, event, or policy declared in one file resolves when another file references it. Keep unrelated applications in separate root folders, or target each application file individually. `PATH` defaults to the current directory.
+`PATH` is a Screenplay (`.play`) file, or a folder. A file is the root of an application: it is compiled together with every document its imports bring in, diagnostics name the imported document they belong to, and the reported file count includes imported documents. A folder is compiled as one application: declarations are merged before resolution, so a concept, event, or policy declared in one file resolves when another file references it. Keep unrelated applications in separate root folders, or target each application file individually. `PATH` defaults to the current directory. With a persisted identity catalog, folder validation uses its admitted documents; `--executable` also binds with its application and document identities. Source-only validation still checks source, not executable admission. A single-file invocation does not consult a neighboring catalog.
 
 ```bash
 cratis screenplay validate                 # one application from every .play file beneath the current folder
@@ -1130,7 +1216,8 @@ Stage diagnostics in validation, `render` and `render --check` resolve semantic 
 | An option is unknown | `5` | Validation error naming the option and pointing to help. |
 | `--open-questions fail` reports open questions | `5` | Validation failed; findings remain visible. |
 | `--open-questions` is invalid or repeated | `5` | Validation error requiring one `report` or `fail` value. |
-| Requested model notes or identity state cannot be read | `1` | Invalid input; compiler errors still take precedence with exit `5`. |
+| Persisted folder identity state cannot be opened | `1` | Invalid input; repair the model root or target a single file. |
+| Requested model notes cannot be read | `1` | Invalid input; compiler errors still take precedence with exit `5`. |
 | `--executable` is set and the model does not bind | `5` | Validation error. |
 | CLI usage is invalid, such as a missing option value or combining `--scope` with `--executable` | `-1` (`255` on POSIX) | CLI usage error. |
 | An unexpected failure occurs | `10` (`unexpected_error`) | Unexpected error. |

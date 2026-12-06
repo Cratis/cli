@@ -54,6 +54,8 @@ public class AnonymousRegistryCredentials : IRegistryCredentials
 /// <param name="lookup">Reads one configuration value, or <see langword="null"/> when it is not set.</param>
 public class ConfiguredRegistryCredentials(Func<string, CancellationToken, Task<string?>> lookup) : IRegistryCredentials
 {
+    internal const string BearerRealmAuthorityField = "bearer-realm-authority";
+
     /// <summary>
     /// Gets the configuration key of one credential field.
     /// </summary>
@@ -70,4 +72,12 @@ public class ConfiguredRegistryCredentials(Func<string, CancellationToken, Task<
         var token = await lookup(KeyOf(host, "token"), cancellationToken);
         return username is null && password is null && token is null ? null : new(username, password, token);
     }
+
+    internal async Task<bool> ApprovesBearerRealm(Uri registry, Uri realm, CancellationToken cancellationToken)
+    {
+        var value = await lookup(KeyOf(registry.Authority, BearerRealmAuthorityField), cancellationToken);
+        return Uri.TryCreate(value, UriKind.Absolute, out var approved) && IsHttpsOrigin(approved) && RegistryHttp.SameAuthority(approved, realm);
+    }
+
+    static bool IsHttpsOrigin(Uri uri) => ExtensionAddresses.IsHttps(uri) && uri.AbsolutePath == "/" && uri.Query.Length == 0;
 }

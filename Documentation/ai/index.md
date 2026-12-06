@@ -21,6 +21,7 @@ cratis ai install         # choose what this repository needs, and install it
 cratis ai update          # re-synchronize the choice already recorded
 cratis ai status          # what is configured, installed, available, and locally modified
 cratis ai profiles list   # every profile the corpus offers
+cratis ai migrations list # find guidance for upgrading across a Cratis major version
 cratis ai uninstall       # remove unchanged Cratis-managed content
 cratis ai test            # opt-in: run conformance fixtures against installed AI harnesses
 ```
@@ -52,7 +53,7 @@ AGENTS.md, CLAUDE.md        links to the project instructions
 .opencode/ .pi/ .agents/
 ```
 
-Guidance adapters are symbolic links into `.cratis/ai/`, not copies. Copilot's `.github/instructions` links to `.cratis/ai/harnesses/copilot/instructions` when the selected corpus supplies native `*.instructions.md` files; older corpora fall back to `.cratis/ai/rules`. In the same way, pi's `.pi/agents` links to `.cratis/ai/harnesses/pi/agents` when the corpus supplies pi-native agent adapters, whose tool names any pi agent loader understands; older corpora fall back to the canonical `.cratis/ai/agents`, whose Claude-style tool names only Cratis' own pi subagent loader translates. OpenCode's `.opencode/agents` follows the same pattern with `.cratis/ai/harnesses/opencode/agents`. `cratis ai update` relinks an unchanged Cratis-owned link when its target changes. A user-owned file already sitting at one of those paths is left exactly as it is — install never replaces your own content.
+Guidance adapters are symbolic links into `.cratis/ai/`, not copies. Copilot's `.github/instructions` links to `.cratis/ai/harnesses/copilot/instructions` when the selected corpus supplies native `*.instructions.md` files; older corpora fall back to `.cratis/ai/rules`. In the same way, pi's `.pi/agents` links to `.cratis/ai/harnesses/pi/agents` when the corpus supplies pi-native agent adapters, whose tool names any pi agent loader understands; older corpora fall back to the canonical `.cratis/ai/agents`, whose Claude-style tool names only Cratis' own pi subagent loader translates. OpenCode's `.opencode/agents` follows the same pattern with `.cratis/ai/harnesses/opencode/agents`. `cratis ai update` relinks an unchanged Cratis-owned link when its target changes. A harness is linked only to what the selected corpus carries: when a corpus no longer ships a directory such as agents or prompts, `cratis ai update` removes the unchanged links Cratis created into it along with the files, and reports a managed file you edited as a conflict instead of removing it. Directories that removal leaves empty, inside `.cratis/ai` and the harness directories that held Cratis links, are removed too; a directory that still holds any file of yours is kept. A user-owned file already sitting at one of those paths is left exactly as it is — install never replaces your own content.
 
 Selected profiles can also supply MCP servers. [Screenplay MCP](../reference/screenplay-mcp.md) uses native project configuration entries, **not symlinks**: unrelated server definitions, comments, and settings remain intact. Every server in the corpus `mcp-servers.json` whose profiles intersect the selected profiles is registered in each managed harness configuration (`.mcp.json`, `.vscode/mcp.json`, `.cursor/mcp.json`, `.codex/config.toml`, OpenCode), using the descriptor's `command`, `args` and optional `env` exactly as declared; deselecting a profile or uninstalling removes only the unchanged entries the CLI wrote. If you already have an entry with the same server id, the CLI reports a conflict and leaves it alone: rename or remove your entry, or set `mcpServers.<id>.enabled` to `false` in `.cratis/ai.json`. The Pi `cratis-mcp` extension supports only Screenplay, so other servers are reported as unsupported for Pi. Screenplay must launch the bundled `cratis screenplay mcp` command: a corpus descriptor that changes its executable or arguments is rejected before installation writes anything. A selected server that cannot be registered (a transport other than `stdio`, an incomplete descriptor, an id outside `[A-Za-z0-9_-]+`, a duplicate id, or a non-string `env` value) is skipped with a message in `unsupportedMcpServers` while the other servers install; malformed entries of unselected profiles are ignored. Any `1.x` descriptor `schemaVersion` is accepted and unknown fields are ignored; another major version registers no MCP servers and reports one message. Install/update creates the selected empty model directory (normally `.cratis/screenplay`), but does not start the server or create source files. Unsupported MCP adapters are named in `unsupportedMcpServers`; guidance installation does not imply every host has MCP support.
 
@@ -66,7 +67,8 @@ Choose profiles for the work this repository does and harnesses for the coding a
 harness is the agent tool that loads the guidance, such as Claude Code or Codex. The optional language
 selection narrows which language-specific guidance is installed.
 
-Run `cratis ai profiles list` to see every profile the corpus offers.
+Run `cratis ai profiles list` to see the profiles the corpus recommends and what each is for, and
+`cratis ai profiles list --all` to see every profile it offers.
 
 | Dimension | What it selects | Required |
 |---|---|---|
@@ -76,13 +78,22 @@ Run `cratis ai profiles list` to see every profile the corpus offers.
 
 Pick profiles based on what you are building:
 
-- **`cratis/application/*`** — you are **building an application on Cratis**: vertical slices, commands and read models, Chronicle and Arc, a React frontend. Pick this for product repositories.
-- **`cratis/engineering/*`** — you are **contributing to a Cratis framework repository itself**: libraries, source generators, the Chronicle kernel, client SDKs. The application architecture rules deliberately do not apply here.
-- **`cratis/documentation`** — add alongside either when the repository contains documentation.
+- **`cratis/application`** — build an application on Cratis: model a business flow, implement its backend and UI slices, run and diagnose them.
+- **`cratis/engineering`** — change a Cratis platform repository: follow its library contracts, verify the change and prepare the PR and release note.
 
-An application repository needs the application profiles to receive the slice guidance. Engineering
-profiles target the framework's implementation instead; their rules do not substitute for the
-application architecture rules.
+```bash
+cratis ai install --profiles cratis/application --harnesses pi --languages csharp,typescript
+cratis ai install --profiles cratis/engineering --harnesses pi --languages csharp,typescript
+```
+
+An application repository needs the application profile to receive the slice guidance. The
+engineering profile targets the platform's implementation instead; its rules do not substitute for
+the application architecture rules.
+
+Those two are the profiles the interactive prompt and `cratis ai profiles list` show. The narrower
+profiles from earlier releases, such as `cratis/application/csharp`, `cratis/engineering/csharp` and
+`cratis/documentation`, remain valid: an existing `.cratis/ai.json` keeps working unchanged, and you
+can still pass any of them to `--profiles`.
 
 Selecting an extra harness creates an adapter for that tool. You can select all supported harnesses
 when contributors use different agents.
@@ -90,6 +101,12 @@ when contributors use different agents.
 Omit `languages` to install guidance for every language composed by your selected profiles. Setting
 `csharp,typescript` narrows that selection: a Kotlin or Elixir rule composed by the same profile is
 skipped. Use the filter when the repository only needs guidance for particular languages.
+
+The same selection applies inside a skill. A reference file named for a language, such as
+`references/kotlin.md` or `references/kotlin-coroutines.md`, is installed only when that language is
+selected. Selecting `react` also installs the TypeScript references. References with any other name
+are always installed, and narrowing the selection on `update` removes the references that no longer
+apply.
 
 ### Interactive and non-interactive
 
@@ -105,14 +122,14 @@ When input is redirected — CI, scripts, an agent — prompting is impossible, 
 # An application repository, all harnesses
 cratis ai install \
   --harnesses claude,codex,copilot,cursor,opencode,pi \
-  --profiles cratis/application/csharp,cratis/documentation \
+  --profiles cratis/application \
   --languages csharp,typescript
 
-# A framework repository, pi only
-cratis ai install --harnesses pi --profiles cratis/engineering/csharp
+# A Cratis platform repository, pi only
+cratis ai install --harnesses pi --profiles cratis/engineering --languages csharp,typescript
 
 # Deterministic and offline: read the corpus from a local checkout
-cratis ai install --harnesses pi --profiles cratis/documentation --source ../AI
+cratis ai install --harnesses pi --profiles cratis/application --source ../AI
 ```
 
 ### Options
@@ -140,7 +157,9 @@ cratis ai update
 
 Re-synchronizes using the selection already in `.cratis/ai.json`, so it takes no dimension options. Run it to pick up a newer corpus. To change the selection, run `install` again.
 
-Update only touches files the manifest records as Cratis-managed, and never overwrites your edits: a modified managed file is reported as a conflict and nothing is changed until you pass `--force` or restore the file. Accepts `--source`, `--force` and `--dry-run`.
+Update restores missing Cratis-managed files, adapter links and MCP entries recorded in the manifest, including an MCP entry whose configuration file is missing. These appear as `Restored` in the report and do not require `--force`, so you can run update in a fresh clone without recreating gitignored adapters by hand.
+
+A managed file that exists with local edits still blocks the update until you pass `--force` or restore its installed content. An existing MCP entry with local edits always blocks the update, even with `--force`. Accepts `--source`, `--force` and `--dry-run`.
 
 ### Seeing what an update will do first
 
@@ -181,11 +200,41 @@ cratis ai status --output json
 
 ## `cratis ai profiles list`
 
-Read-only: lists public and engineering profiles with their catalog, languages and composed-profile count. Use `--output json` for each profile's full `id` and `catalog` values and `languages` and `composes` arrays. `--source` and `CRATIS_AI_SOURCE` select the corpus just as they do for `install`.
+Read-only. When the corpus recommends starting points, the table lists those with what each is for; `--all` lists every public and engineering profile with its catalog, languages and composed-profile count. `--output json` always lists every profile, with its full `id` and `catalog` values, `languages` and `composes` arrays, and `description` and `featured` when the corpus supplies them. `--source` and `CRATIS_AI_SOURCE` select the corpus just as they do for `install`.
 
 ```bash
 cratis ai profiles list --output json
 ```
+
+## `cratis ai migrations`
+
+Use migration profiles temporarily while upgrading a Cratis package across major versions. Run these
+commands from the repository root:
+
+```bash
+cratis ai migrations list
+cratis ai migrations add cratis/migrate/arc-24-to-25
+# After completing and verifying the upgrade:
+cratis ai migrations remove cratis/migrate/arc-24-to-25
+```
+
+`list` is read-only. It marks a profile as relevant when one of its packages is declared at the
+profile's starting major in `Directory.Packages.props`, a `.csproj` file, or `package.json`
+(`dependencies` or `devDependencies`). Detection reads version declarations without running
+MSBuild or restoring packages. It recognizes literal versions and npm `^` or `~` prefixes; it
+does not resolve variables, imports, or arbitrary version ranges. Use `--output json` for the
+`relevant` boolean, or `--output plain` for the profile ID and relevance separated by a tab.
+
+`add` and `remove` accept multiple space-separated `cratis/migrate/*` IDs. `remove --all` removes
+every selected migration profile and cannot be combined with IDs. Both commands require an existing
+`.cratis/ai.json` and resynchronize like `update`, keeping the non-migration profiles, harnesses, and
+languages. Both support `--dry-run` and `--force`. All three commands accept `--source` or
+`CRATIS_AI_SOURCE`, like `install`.
+
+`status` and `update` print one hint on standard error when a migration is relevant, without
+installing it or changing the JSON output. Migration profiles are not shown in the interactive
+installer. When a saved migration profile is retired from the corpus, synchronization drops it with
+a warning. Other unknown profile IDs still fail.
 
 ## `cratis ai uninstall`
 
@@ -209,10 +258,12 @@ Executable scripts keep their shebang on the first line, with the managed commen
 
 | Condition | Result |
 |---|---|
-| `No .cratis/ai.json exists` from `update` or `status` | The repository has no selection yet — run `cratis ai install`. |
+| `No .cratis/ai.json exists` from `update`, `status`, `migrations add`, or `migrations remove` | Exit code `10` (`unexpected_error`). The repository has no selection yet — run `cratis ai install`. |
 | Unknown harness, profile or language passed to `install` | Exit code `5` (`validation_error`) with a message naming the value the corpus does not offer. Run `install` interactively to choose from what the corpus offers. |
 | `--profiles` or `--harnesses` missing from `install` with input redirected | Exit code `5` (`validation_error`) with a message that the option is required when input is redirected. Nothing is downloaded. |
-| Modified managed files, or a user-owned path in the way, without `--force` | Conflict report, and no files are changed. |
+| Successful `migrations list`, `add`, or `remove` | Exit code `0`. |
+| Missing migration IDs, non-migration IDs, an unavailable ID passed to `migrations add`, or `remove --all` combined with IDs | Exit code `5` (`validation_error`); the saved selection is unchanged. |
+| Modified managed files, or a user-owned path in the way, without `--force` | Exit code `5` (`validation_error`), a conflict report, and no file changes. |
 | An installed script must become executable, but its mode cannot be changed (another user owns it, or the file system refuses every mode change) | Conflict report, and no files are changed. `--force` does not help: the file's owner runs the update, or the project moves to a file system that keeps file modes. |
 | The file system ignores mode changes, or refuses to make a script executable while allowing its current mode to be set again | The update completes and lists each script it could not make executable under `warnings`. Run those scripts through their interpreter (`bash`, `node`). |
 | `status` reports `updateAvailable` but `update` changes nothing | The corpus revision moved without changing any file this selection receives. |

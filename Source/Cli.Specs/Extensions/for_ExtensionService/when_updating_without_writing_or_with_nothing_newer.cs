@@ -45,9 +45,29 @@ public class when_updating_without_writing_or_with_nothing_newer : Specification
         _current.Dispose();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task should_only_persist_first_time_trust_and_cache_for_a_committed_update(bool dryRun)
+    {
+        using var project = new ExtensionProject();
+        var candidate = ExtensionPackageFactory.Signed("2.4.0", ExtensionContracts.Stripe3WithRefund);
+        var prompt = new FixedPublisherPrompt(interactive: true, answer: true);
+        project.Registry.With(candidate);
+
+        var report = await project.Service(prompt).Update(project.Workspace(), null, dryRun, false, CancellationToken.None);
+
+        report.Outcomes.Single().Status.ShouldEqual(dryRun ? "would-update" : "updated");
+        prompt.Asked.ShouldEqual(1);
+        File.Exists(project.LockPath).ShouldEqual(!dryRun);
+        File.Exists(ExtensionAllowList.PathFor(project.Root)).ShouldEqual(!dryRun);
+        Directory.Exists(project.Cache.Root).ShouldEqual(!dryRun);
+    }
+
     [Fact] void should_report_the_change_in_a_dry_run() => _dryRunReport.Changes.Single().To.ShouldEqual("2.4.0");
     [Fact] void should_not_call_a_dry_run_update_updated() => _dryRunReport.Outcomes.Single().Status.ShouldEqual("would-update");
     [Fact] void should_not_write_the_lock_in_a_dry_run() => _dryRun.LockText.ShouldEqual(_before);
+    [Fact] void should_not_cache_the_candidate_in_a_dry_run() => _dryRun.Cache.TryRead(_dryRunReport.Outcomes.Single().Digest!).ShouldBeNull();
     [Fact] void should_not_report_the_lock_as_written_in_a_dry_run() => _dryRunReport.LockChanged.ShouldBeFalse();
     [Fact] void should_report_a_reference_with_nothing_newer_as_unchanged() => _currentReport.Outcomes.Single().Status.ShouldEqual("unchanged");
     [Fact] void should_report_no_change_when_nothing_is_newer() => _currentReport.Changes.ShouldBeEmpty();

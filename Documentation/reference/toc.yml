@@ -2,6 +2,8 @@
   href: run.md
 - name: Stop
   href: stop.md
+- name: Specs
+  href: specs.md
 - name: View
   href: view.md
 - name: Build

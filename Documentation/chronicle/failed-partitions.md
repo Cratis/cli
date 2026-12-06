@@ -101,7 +101,7 @@ After reviewing a failed partition:
   cratis chronicle observers retry-partition my-observer-id user-42
   ```
 
-- If the partition is quarantined (it exhausted its retry attempts), `retry-partition` refuses it and `observers clear-quarantine` only clears the observer. Release it with `observers clear-partition-quarantine`, which resets the retry budget and starts the retry (add `--no-retry` to only clear). Requires Chronicle 19.29.0 or later. The retry re-runs the handler, so side effects that already happened will happen again:
+- If the partition is quarantined (it exhausted its retry attempts), `retry-partition` refuses it and `observers clear-quarantine` only clears the observer. Release it with `observers clear-partition-quarantine`, which resets the retry budget and starts the retry (with `--no-retry` it does not retry immediately, and the partition is retried on its normal retry schedule). Requires Chronicle 19.29.0 or later. The retry re-runs the handler, so side effects that already happened will happen again:
 
   ```bash
   cratis chronicle failed-partitions list --observer my-observer-id

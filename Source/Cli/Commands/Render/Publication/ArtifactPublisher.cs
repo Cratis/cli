@@ -69,12 +69,13 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
         var destinationExisted = Directory.Exists(destination);
         var recovered = await Recover(destination, cancellationToken);
         var journalWritten = false;
+        var staged = false;
         try
         {
             var prepared = ArtifactPublicationPreparation.Prepare(request with { Destination = destination });
-            Stage(destination, prepared, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
+            // The journal names every path before the first staged write, inside a control directory only this run created.
             var journal = new ArtifactPublicationJournal(
                 ArtifactPublicationJournal.CurrentSchemaVersion,
                 false,
@@ -82,8 +83,11 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
                 prepared.PreviousManifestJson,
                 prepared.Manifest,
                 prepared.Operations);
-            WriteJournal(destination, journal);
+            ArtifactPublicationStorage.CreateControlDirectory(destination, ArtifactPublicationStorage.Serialize(journal));
             journalWritten = true;
+            Stage(destination, prepared, cancellationToken);
+            staged = true;
+            cancellationToken.ThrowIfCancellationRequested();
             observer.OnCheckpoint(ArtifactPublicationCheckpoint.JournalWritten);
 
             Backup(destination, prepared.Operations, cancellationToken);
@@ -101,7 +105,7 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
             journal = journal with { ManifestPublished = true };
             WriteJournal(destination, journal);
             observer.OnCheckpoint(ArtifactPublicationCheckpoint.ManifestPublished);
-            ArtifactPublicationStorage.Cleanup(destination);
+            ArtifactPublicationStorage.Cleanup(destination, journal);
 
             return new(
                 prepared.Operations.Count(_ => _.Kind == ArtifactOperationKind.Write),
@@ -124,9 +128,13 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
         }
         catch
         {
-            if (!journalWritten)
+            if (!staged)
             {
-                ArtifactPublicationStorage.Cleanup(destination);
+                if (journalWritten)
+                {
+                    ArtifactPublicationRecovery.Recover(destination, CancellationToken.None);
+                }
+
                 RemoveEmptyNewDestination(destination, destinationExisted);
             }
 
@@ -142,7 +150,8 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
         foreach (var operation in prepared.Operations.Where(_ => _.Kind == ArtifactOperationKind.Write))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ArtifactPublicationStorage.WriteDurable(
+            ArtifactPublicationStorage.WriteControlFile(
+                destination,
                 ArtifactPublicationStorage.StagingPath(destination, operation.Path),
                 prepared.PlannedArtifacts[operation.Path].Bytes.AsSpan());
         }
@@ -156,9 +165,10 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
         foreach (var operation in operations.Where(_ => _.HadPrevious))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ArtifactPublicationStorage.CopyAtomic(
-                ArtifactPublicationStorage.ArtifactPath(destination, operation.Path),
-                ArtifactPublicationStorage.BackupPath(destination, operation.Path));
+            ArtifactPublicationStorage.WriteControlFile(
+                destination,
+                ArtifactPublicationStorage.BackupPath(destination, operation.Path),
+                File.ReadAllBytes(ArtifactPublicationStorage.ArtifactPath(destination, operation.Path)));
             ArtifactPublicationRemovals.VerifyBackup(destination, operation);
         }
     }
@@ -208,7 +218,8 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
     }
 
     static void WriteJournal(string destination, ArtifactPublicationJournal journal) =>
-        ArtifactPublicationStorage.WriteDurable(
+        ArtifactPublicationStorage.WriteControlFile(
+            destination,
             ArtifactPublicationStorage.JournalPath(destination),
             ArtifactPublicationStorage.Serialize(journal));
 

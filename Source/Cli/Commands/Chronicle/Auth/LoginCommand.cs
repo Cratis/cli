@@ -53,14 +53,17 @@ public class LoginCommand : AsyncCommand<LoginSettings>
                 return ExitCodes.AuthenticationError;
             }
 
-            var tokenServer = ChronicleSettings.GetTokenServer(connectionString);
+            if (ChronicleDestination.Resolve(selectedServer, connectionString) is not { DisableTls: false } destination)
+            {
+                OutputFormatter.WriteError(format, "Login failed", "Login requires a single Chronicle server address with TLS enabled.", ExitCodes.AuthenticationErrorCode);
+                return ExitCodes.AuthenticationError;
+            }
+
+            var tokenServer = destination.Authority;
 
             // The context may point elsewhere (including SRV or multiple hosts); only the login target must be bindable.
-            var loginServerDiffersFromContext = DiffersFromContext(ctx, tokenServer);
-
-            // Chronicle serves the OAuth endpoint over TLS on the same port as gRPC.
-            var address = connectionString.ServerAddress;
-            var tokenEndpoint = new UriBuilder(Uri.UriSchemeHttps, address.Host, address.Port, "/connect/token").Uri;
+            var loginServerDiffersFromContext = destination != ChronicleDestination.Resolve(ChronicleDestination.ContextServer(ctx));
+            var tokenEndpoint = new Uri(destination.TokenEndpoint);
 
             using var httpClient = CreateHttpClient(connectionString);
             using var content = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -115,16 +118,31 @@ public class LoginCommand : AsyncCommand<LoginSettings>
 
             var expiry = DateTimeOffset.UtcNow.AddSeconds(expiresIn);
 
-            // The token is usable only with the server that issued it.
-            ctx.ClientId = null;
-            ctx.ClientSecret = null;
-            ctx.AccessToken = accessToken;
-            ctx.TokenExpiry = expiry.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-            ctx.TokenServer = tokenServer;
-            ctx.LoggedInUser = settings.Username;
             try
             {
-                config.Save();
+                var saved = await CliConfiguration.Update(
+                (latest, save) =>
+                {
+                    if (latest.FindContextForUpdate(config.ActiveContextName) is not { } target) return false;
+
+                    // The token is usable only with the server that issued it.
+                    target.ClientId = null;
+                    target.ClientSecret = null;
+                    target.AccessToken = accessToken;
+                    target.TokenExpiry = expiry.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+                    target.TokenServer = tokenServer;
+                    target.TokenBindingVersion = ChronicleDestination.TlsBindingVersion;
+                    target.TokenTlsTrustBinding = destination.TlsTrustBinding;
+                    target.LoggedInUser = settings.Username;
+                    save();
+                    return true;
+                },
+                cancellationToken);
+                if (!saved)
+                {
+                    OutputFormatter.WriteError(format, "Login failed", "The context was removed while signing in.", ExitCodes.AuthenticationErrorCode);
+                    return ExitCodes.AuthenticationError;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -226,23 +244,6 @@ public class LoginCommand : AsyncCommand<LoginSettings>
         {
             return null;
         }
-    }
-
-    static bool DiffersFromContext(CliContext ctx, string tokenServer)
-    {
-        var loginServerDiffersFromContext = true;
-        try
-        {
-            var contextServer = new ChronicleConnectionString(string.IsNullOrWhiteSpace(ctx.Server) ? "chronicle://localhost:35000" : ctx.Server);
-            loginServerDiffersFromContext = contextServer.IsSrv || contextServer.ServerAddresses.Count != 1 ||
-                !string.Equals(tokenServer, ChronicleSettings.GetTokenServer(contextServer), StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidServerAddress or MissingServerAddress)
-        {
-            // An invalid context server must not prevent an explicit, valid --server login.
-        }
-
-        return loginServerDiffersFromContext;
     }
 
     static async Task<int> ReadBounded(Stream stream, byte[] body, CancellationToken cancellationToken)

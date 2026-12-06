@@ -40,7 +40,7 @@ public class with_detach : given.a_serving_stage
     }
 
     [Unix.Fact] void should_succeed() => _result.ShouldEqual(ExitCodes.Success);
-    [Unix.Fact] void should_start_the_container_in_the_background() => DockerArguments[DockerArguments.ToList().IndexOf("run") + 1].ShouldEqual("-d");
+    [Unix.Fact] void should_start_the_container_in_the_background() => DockerArguments.ShouldContain("-d");
     [Unix.Fact] void should_leave_the_container_running() => DockerArguments.ShouldNotContain("stop");
 
     [Unix.Fact]

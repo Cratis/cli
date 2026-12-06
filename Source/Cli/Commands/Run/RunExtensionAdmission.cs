@@ -31,16 +31,42 @@ public static class RunExtensionAdmission
     [
         .. references
             .DistinctBy(reference => reference.Reference, StringComparer.Ordinal)
-            .Select(reference => Check(reference, extensionLock, allowList))
+            .Select(reference => Check(reference, references, extensionLock, allowList))
             .OfType<RunExtensionRefusal>()
     ];
 
-    static RunExtensionRefusal? Check(ExtensionReference reference, ExtensionLock extensionLock, ExtensionAllowList allowList)
+    internal static RunExtensionRefusal? InvalidReference(ExtensionReference reference)
     {
+        try
+        {
+            ExtensionAddresses.RequireReference(reference.Reference);
+            return null;
+        }
+        catch (ExtensionFailure failure)
+        {
+            return new(failure.Reference, failure.Kind, failure.Message);
+        }
+    }
+
+    static RunExtensionRefusal? Check(ExtensionReference reference, IEnumerable<ExtensionReference> references, ExtensionLock extensionLock, ExtensionAllowList allowList)
+    {
+        if (InvalidReference(reference) is { } invalid) return invalid;
+        var conflict = ExtensionService.RangeConflict(reference, references);
+        if (conflict is not null) return new(conflict.Reference, conflict.Kind, conflict.Message);
         var entry = extensionLock.Find(reference.Reference);
         if (entry is null || entry.Range != reference.Range)
         {
             return new(reference.Reference, ExtensionFailureKind.NotLocked, $"'{reference.Reference}' is not pinned for version '{reference.Range}' in {ExtensionLock.FileName}. Run 'cratis extension restore' and commit the lock; 'cratis run' never resolves a range itself.");
+        }
+
+        try
+        {
+            ExtensionAddresses.RequireReference(entry.Resolved);
+            ExtensionAddresses.RequirePublisher(entry.Publisher);
+        }
+        catch (ExtensionFailure failure)
+        {
+            return new(failure.Reference, failure.Kind, failure.Message);
         }
 
         var publisher = allowList.Find(entry.Publisher);

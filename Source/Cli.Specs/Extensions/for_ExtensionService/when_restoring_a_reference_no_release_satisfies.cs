@@ -19,7 +19,7 @@ public class when_restoring_a_reference_no_release_satisfies : Specification
     async Task Because()
     {
         _report = await _project.Service().Restore(_project.Workspace(), false, CancellationToken.None);
-        var pinned = ExtensionPackageFactory.Signed("1.0.0", ExtensionContracts.Stripe2);
+        var pinned = ExtensionPackageFactory.Signed("9.0.0", ExtensionContracts.Stripe2);
         _project.Lock("9", pinned);
         _missingPin = await _project.Service().Restore(_project.Workspace(), false, CancellationToken.None);
     }

@@ -8,9 +8,12 @@ namespace Cratis.Cli.Commands.Ai;
 /// <summary>Finds a project's own instructions and splits them into the managed project concern files.</summary>
 static class AiProjectInstructions
 {
-    internal const string RelativePath = ".cratis/ai/rules/project.md";
+    internal const string RelativePath = $"{PathPrefix}.md";
+    const string PathPrefix = $"{AiCorpusSynchronizer.ManagedRoot}/rules/project";
 
     static readonly string[] _legacyPaths = [".cratis/PROJECT.md", ".ai/PROJECT.md", ".agents/PROJECT.md"];
+
+    internal static bool IsProjectOwned(string projectRelativePath) => projectRelativePath.StartsWith(PathPrefix, StringComparison.OrdinalIgnoreCase);
 
     internal static string? Find(DirectoryInfo project)
     {

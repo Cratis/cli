@@ -45,11 +45,14 @@ Every session gets, without anything installed in the project:
 - **The order**, written to a folder outside the project, with the prompt filled from it.
 - **The Screenplay session guidance**, the version Studio pins, verified against its checksum and cached under `~/.cratis/cache/screenplay-session`. Claude Code loads it as a plugin and a system-prompt addition; agents over ACP read its `AGENTS.md`. `--no-guidance` leaves it out.
 - **The kit's instructions and skills.**
-- **Tools**: Screenplay's tools on the order's model, served by this CLI, and Studio's board tools when the organization's MCP credential is configured.
+- **Tools**: Screenplay's tools on the order's model, served by this CLI, and Studio's board tools when Studio sign-in is configured.
 
 An agent is never run with its permission checks switched off. It may read the project and the folders handed to it, write only the paths the kit permits, and run only the commands the kit permits and its verification commands. Claude Code is started so that it refuses everything else; an agent over ACP asks, and the builder answers from the same rules. Web fetches are refused.
 
-No credential is written into a prompt, a file the agent reads, an outcome or the log. Studio's MCP token reaches Claude Code through an environment variable its MCP configuration reads, and an ACP agent through the session setup. What the builder logs and reports is scrubbed of every credential it holds and of anything that looks like one.
+No credential is written into a prompt, a file the agent reads, an outcome or the log. A CLI bridge handles Studio access for Claude Code and ACP agents without giving them the bearer token. What the builder logs and reports is scrubbed of every credential it holds and of anything that looks like one.
+
+The builder host keeps the refresh grant out of the agent and its bridge child. It sends the access token only in the outgoing `Authorization` header to the pinned Studio MCP resource, never as agent configuration, protocol data or logs. The pinned resource is trusted not to reflect its credentials: successful tool data is forwarded unchanged unless the raw response contains the exact access token used for the request. The local pipe restricts connections to the builder’s OS user. Its session identifier is for routing, not a security boundary between processes under the same account. A process running as that user can run the CLI and access the same credential store. Use separate OS accounts for mutually untrusted workloads.
+
 
 ## Verification, commits and outcomes
 
@@ -74,14 +77,18 @@ Anything left uncommitted after a build is put away in a Git stash named after t
 ## connect
 
 ```bash
-cratis build connect --studio [<URL>] --organization <NAME> [--name <NAME>] [--mcp-client-id <ID>] [--mcp-url <URL>] [--force] [--no-wait] [--insecure-file-store]
+cratis build connect --studio [<URL>] --organization <NAME> [--name <NAME>] [--mcp-issuer <URL>] [--mcp-url <URL>] [--force] [--no-wait] [--insecure-file-store]
 ```
 
 `--studio` alone means the hosted Studio, `https://app.cratis.studio`; give an address only for another Studio. An address copied from Studio's builder address, `https://<studio host>/builders/connect/<organization>`, is accepted too and names the organization as well.
 
 Creates a token on this machine, registers with the organization and prints a short code. A maintainer types the code in Studio under **Organization settings › Builders** to approve the builder; `connect` waits until they do. The token is kept in the operating system's credential store (`--insecure-file-store` keeps it in a `0600` file instead) and never leaves this machine except to Studio.
 
-`--mcp-client-id` configures the organization's MCP credential from **Organization settings › MCP**, so agents get Studio's tools and `cratis studio fetch` works. The secret is read from `CRATIS_STUDIO_MCP_SECRET`, or asked for in a terminal; it is never taken on the command line.
+`--force` registers a replacement builder. The CLI keeps the current builder and its token until Studio sign-in is verified and the replacement is saved. By default, it also waits for approval before switching; `--no-wait` saves the replacement without waiting for approval.
+
+`--mcp-client-id` and `CRATIS_STUDIO_MCP_SECRET` are deprecated and ignored. Remove them from automation; use browser sign-in instead.
+
+Sign in to Cratis Identity in the browser and select the same Studio organization. The CLI requests read, write and offline access once and verifies the organization before saving the grant. For a custom Studio, pin its HTTPS Identity issuer with `--mcp-issuer` and a cross-origin tool server with `--mcp-url`. The renewable grant always requires a native credential store.
 
 ## init
 
@@ -139,7 +146,7 @@ A builder in a container, or on a build server without CLI configuration, takes 
 cratis build run --modeling --agent <AGENT> --board <BOARD> [--name <NAME>] [--unattended]
 ```
 
-Connects the agent to an event model board instead of building. `--board` is the board's identifier or its address in Studio. It shows on the board as connected, under `--name` or the agent's product name (`Claude Code`, `Codex`, `Gemini CLI`, `Cursor`, `Copilot CLI`, `OpenCode`), and people hand it work by mentioning it in the board chat; its replies appear in the chat. By default the agent proposes and a person confirms: it may only read the board until a person confirms its proposal, and a declined proposal changes nothing. `--unattended` lets it change the board at once. Everything the agent changes on the board is attributed to it. The command ends when Studio ends the session; a refused connection ends it with the reason and a non-zero exit code. It needs the organization's MCP credential (`connect --mcp-client-id`).
+Connects the agent to an event model board instead of building. `--board` is the board's identifier or its address in Studio. It shows on the board as connected, under `--name` or the agent's product name (`Claude Code`, `Codex`, `Gemini CLI`, `Cursor`, `Copilot CLI`, `OpenCode`), and people hand it work by mentioning it in the board chat; its replies appear in the chat. By default the agent proposes and a person confirms: it may only read the board until a person confirms its proposal, and a declined proposal changes nothing. `--unattended` lets it change the board at once. Everything the agent changes on the board is attributed to it. The command ends when Studio ends the session; a refused connection ends it with the reason and a non-zero exit code. It needs Studio sign-in (`cratis build connect`).
 
 ## once
 
@@ -155,7 +162,7 @@ Builds an order exported from Studio without a connection, and writes the outcom
 cratis build status
 ```
 
-Shows the Studio and organization, whether the builder token and Studio's MCP credential are stored, and the kit and agent of the current folder. Changes nothing.
+Shows the Studio and organization, whether the builder token and the Studio sign-in grant are stored, and the kit and agent of the current folder. Changes nothing.
 
 ## service
 
@@ -192,4 +199,4 @@ Validates a kit the way Studio and the builder do: the manifest (`build-kit.yaml
 cratis studio fetch --context <slice|feature|eventModel|domain> --id <ID> [--format markdown|text|json|yaml|toon] [--out <PATH>] [--no-guidance]
 ```
 
-Fetches the context of a slice, a feature, an event model or a domain through Studio's export: its commands, events, read models, specifications and Screenplay, with the Screenplay guidance unless `--no-guidance`. `text` is Markdown; TOON fits a large context into a token budget. Writes to the standard output, or to `--out`. Uses the organization's MCP credential configured with `cratis build connect --mcp-client-id`.
+Fetches the context of a slice, a feature, an event model or a domain through Studio's export: its commands, events, read models, specifications and Screenplay, with the Screenplay guidance unless `--no-guidance`. `text` is Markdown; TOON fits a large context into a token budget. Writes to the standard output, or to `--out`. Uses the Studio sign-in from `cratis build connect`.

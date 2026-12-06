@@ -47,6 +47,7 @@
 
     <ItemGroup>
         <ProjectReference Include="../Environments/Cratis.Environments.csproj" />
+        <ProjectReference Include="../Affected/Cratis.Affected.csproj" />
         <PackageReference Include="Cratis.Arc.Screenplay" />
         <!-- The event model explorer 'cratis view' serves, and the generation of the documents it shows. -->
         <!-- Its build targets embed documents into whatever references the package; the CLI reads the documents of
@@ -71,9 +72,11 @@
         <PackageReference Include="Cratis.Screenplay.Mcp" />
         <!-- Rendering a Screenplay document into a Cratis application for 'cratis render'. -->
         <PackageReference Include="Cratis.Stage.Contracts" />
+        <PackageReference Include="Cratis.Stage.Extensions" />
         <PackageReference Include="Cratis.Stage.Rendering.Axon" />
         <PackageReference Include="Cratis.Stage.Rendering.Cratis" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="NuGet.Versioning" />
         <PackageReference Include="Spectre.Console" />
         <PackageReference Include="Tomlyn" />
         <PackageReference Include="Spectre.Console.Cli" />
@@ -141,6 +144,7 @@
         <!-- The notes of every release, for 'cratis release-notes' and 'cratis update'. The publish workflow adds each
              release's file before it builds that release, so every build carries its own notes. -->
         <EmbeddedResource Include="$(MSBuildThisFileDirectory)/../../ReleaseNotes/*.md" LogicalName="ReleaseNotes/%(Filename)%(Extension)" />
+        <EmbeddedResource Include="Extensions/Verification/Frontend/Harness/harness.zip" LogicalName="Cratis.Cli.Extensions.Verification.Frontend.Harness.zip" />
     </ItemGroup>
 
     <ItemGroup>

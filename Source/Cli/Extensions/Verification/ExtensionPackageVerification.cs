@@ -49,7 +49,7 @@ public class ExtensionPackageVerification(ExtensionVerifier verifier, Func<strin
         try
         {
             ExtensionPackageExtractor.Extract(package, folder);
-            return await verifier.Verify($"{package.Resolved} {package.Version}", folder, options with { PackageDigest = package.Digest, Locked = locked }, cancellationToken);
+            return await verifier.Verify($"{package.Resolved} {package.Version}", folder, options with { PackageDigest = package.Digest, PackageVersion = package.Version, Locked = locked }, cancellationToken);
         }
         finally
         {

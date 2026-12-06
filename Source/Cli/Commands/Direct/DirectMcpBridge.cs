@@ -24,12 +24,12 @@ namespace Cratis.Cli.Commands.Direct;
 /// cancelled: each of them is answered with an error before the bridge exits.
 /// </remarks>
 /// <param name="http">Transport to Direct; must not follow redirects.</param>
-/// <param name="tokens">The token provider for the pinned credential.</param>
-/// <param name="target">The pinned Direct origin, resource and tenant.</param>
-/// <param name="issuer">The pinned issuer that granted the credential.</param>
-/// <param name="log">Diagnostic log; standard error, never the protocol stream.</param>
-/// <param name="maxMessageLength">The largest message from Direct the bridge holds in memory, in characters; null uses <see cref="MaxMessageLength"/>.</param>
-internal sealed class DirectMcpBridge(HttpClient http, IDirectTokenProvider tokens, DirectTarget target, Uri issuer, TextWriter log, int? maxMessageLength = null) : IDisposable
+/// <param name="resource">The fixed MCP resource.</param>
+/// <param name="access">Acquire current access, rejecting a previous bearer after a 401.</param>
+/// <param name="log">Protocol-safe diagnostics.</param>
+/// <param name="refused">Safe sign-in guidance.</param>
+/// <param name="maxMessageLength">Optional message bound.</param>
+internal sealed class DirectMcpBridge(HttpClient http, Uri resource, Func<string?, CancellationToken, Task<string>> access, TextWriter log, string refused, int? maxMessageLength = null) : IDisposable
 {
     /// <summary>JSON-RPC error code when Direct refuses the stored login.</summary>
     internal const int AuthenticationRequired = -32001;
@@ -68,6 +68,11 @@ internal sealed class DirectMcpBridge(HttpClient http, IDirectTokenProvider toke
     readonly int _limit = maxMessageLength ?? MaxMessageLength;
     string? _protocolVersion;
     string? _sessionId;
+
+    internal DirectMcpBridge(HttpClient http, IDirectTokenProvider tokens, DirectTarget target, Uri issuer, TextWriter log, int? maxMessageLength = null)
+        : this(http, target.Resource, (rejected, ct) => rejected is null ? tokens.GetAccessToken(target, issuer, ct) : tokens.RefreshAccessToken(target, issuer, rejected, ct), log, LoginRequired, maxMessageLength)
+    {
+    }
 
     /// <inheritdoc/>
     public void Dispose()
@@ -209,18 +214,13 @@ internal sealed class DirectMcpBridge(HttpClient http, IDirectTokenProvider toke
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             response.Dispose();
-            if (tokens is DirectStaticTokenProvider)
-            {
-                await Fail(output, exchange, AuthenticationRequired, DirectStaticTokenProvider.Rejected);
-                return;
-            }
             await log.WriteLineAsync("Direct MCP: Direct rejected the access token; refreshing it once.");
             token = await AccessToken(token, cancellationToken);
             response = await Post(line, token, initializing, session, cancellationToken);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 response.Dispose();
-                await Fail(output, exchange, AuthenticationRequired, LoginRequired);
+                await Fail(output, exchange, AuthenticationRequired, refused);
                 return;
             }
         }
@@ -237,9 +237,7 @@ internal sealed class DirectMcpBridge(HttpClient http, IDirectTokenProvider toke
         await _token.WaitAsync(cancellationToken);
         try
         {
-            return rejected is null
-                ? await tokens.GetAccessToken(target, issuer, cancellationToken)
-                : await tokens.RefreshAccessToken(target, issuer, rejected, cancellationToken);
+            return await access(rejected, cancellationToken);
         }
         finally
         {
@@ -249,7 +247,7 @@ internal sealed class DirectMcpBridge(HttpClient http, IDirectTokenProvider toke
 
     Task<HttpResponseMessage> Post(string line, string token, bool initializing, string? session, CancellationToken cancellationToken)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, target.Resource)
+        var request = new HttpRequestMessage(HttpMethod.Post, resource)
         {
             Content = new StringContent(line, new UTF8Encoding(false), "application/json")
         };
@@ -277,14 +275,21 @@ internal sealed class DirectMcpBridge(HttpClient http, IDirectTokenProvider toke
         }
     }
 
+    void UpdateSession(HttpResponseMessage response, string? method)
+    {
+        response.Headers.TryGetValues("Mcp-Session-Id", out var sessions);
+        var session = sessions?.FirstOrDefault();
+        if (string.IsNullOrEmpty(session))
+        {
+            if (method != "initialize" || !response.IsSuccessStatusCode) return;
+            session = null;
+        }
+        Volatile.Write(ref _sessionId, session);
+    }
+
     async Task Relay(HttpResponseMessage response, DirectMcpExchange exchange, string? sentSession, TextWriter output, CancellationToken cancellationToken)
     {
-        var session = response.Headers.TryGetValues("Mcp-Session-Id", out var sessions) && sessions.FirstOrDefault() is { Length: > 0 } issued ? issued : null;
-        if (session is not null || (exchange.Message.Method == "initialize" && response.IsSuccessStatusCode))
-        {
-            Volatile.Write(ref _sessionId, session);
-        }
-
+        UpdateSession(response, exchange.Message.Method);
         if (!response.IsSuccessStatusCode)
         {
             await RelayFailure(response, exchange, sentSession, output, cancellationToken);
@@ -352,12 +357,14 @@ internal sealed class DirectMcpBridge(HttpClient http, IDirectTokenProvider toke
             return;
         }
 
-        if (exchange.Message.Method == "initialize" && !relay.ContainsKey("method") && relay["result"] is JsonObject result && result["protocolVersion"] is JsonValue version && version.TryGetValue<string>(out var negotiated))
-        {
-            Volatile.Write(ref _protocolVersion, negotiated);
-        }
-
+        if (exchange.Message.Method == "initialize" && !relay.ContainsKey("method")) RecordNegotiatedVersion(relay);
         await Write(output, relay);
+    }
+
+    void RecordNegotiatedVersion(JsonObject relay)
+    {
+        if (relay["result"] is not JsonObject result) return;
+        if (result["protocolVersion"] is JsonValue version && version.TryGetValue<string>(out var negotiated)) Volatile.Write(ref _protocolVersion, negotiated);
     }
 
     async Task RelayFailure(HttpResponseMessage response, DirectMcpExchange exchange, string? sentSession, TextWriter output, CancellationToken cancellationToken)

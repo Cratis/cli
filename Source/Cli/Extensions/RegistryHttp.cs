@@ -21,7 +21,7 @@ public partial class RegistryHttp(HttpClient http, IRegistryCredentials credenti
 {
     static readonly string[] _challengeFields = ["service", "scope"];
 
-    readonly Dictionary<string, string> _tokens = [];
+    readonly Dictionary<string, BearerToken> _tokens = [];
     readonly Dictionary<string, RegistryCredential?> _known = [];
 
     [GeneratedRegex("(?<key>\\w+)=\"(?<value>[^\"]*)\"", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
@@ -38,29 +38,94 @@ public partial class RegistryHttp(HttpClient http, IRegistryCredentials credenti
     /// <exception cref="ExtensionFailure">Thrown when the registry cannot be reached or refuses the credentials.</exception>
     public async Task<HttpResponseMessage> Send(string host, string reference, Func<HttpRequestMessage> request, CancellationToken cancellationToken)
     {
-        _known.TryGetValue(host, out var credential);
+        ExtensionAddresses.RequireReference(reference);
+        using var initial = request();
+        var authority = RequireAuthority(initial.RequestUri, host, reference);
+        var canAuthenticate = ExtensionAddresses.IsHttps(authority);
+        var key = authority.GetLeftPart(UriPartial.Authority);
+        _known.TryGetValue(key, out var credential);
+        var response = await Dispatch(initial, reference, canAuthenticate ? credential : null, cancellationToken);
+        if (response.StatusCode != HttpStatusCode.Unauthorized) return Check(response, () => RegistryRefused(authority, reference, credential));
+        var challenge = response.Headers.WwwAuthenticate.FirstOrDefault();
+        response.Dispose();
+        if (challenge is null) throw RegistryRefused(authority, reference, credential);
+
+        _tokens.Remove(key);
+        credential = await Answer(authority, reference, challenge, cancellationToken);
+        using var retry = request();
+        if (!SameAuthority(authority, RequireAuthority(retry.RequestUri, host, reference))) throw Refused(host, reference, credential);
+        var retried = await Dispatch(retry, reference, credential, cancellationToken);
+        return Check(retried, () => RegistryRefused(authority, reference, credential));
+    }
+
+    internal static HttpClient CreateClient()
+    {
+        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true, UseCookies = false }) { Timeout = TimeSpan.FromSeconds(60) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("cratis-cli");
+        return client;
+    }
+
+    internal static void RequireSuccess(HttpResponseMessage response, string reference)
+    {
+        if (!response.IsSuccessStatusCode) throw new ExtensionFailure(ExtensionFailureKind.Unreachable, reference, $"The registry returned HTTP {(int)response.StatusCode}.");
+    }
+
+    internal static async Task<byte[]> ReadBytes(HttpResponseMessage response, string reference, CancellationToken cancellationToken)
+    {
         try
         {
-            var response = await Dispatch(host, request, credential, cancellationToken);
-            if (response.StatusCode != HttpStatusCode.Unauthorized) return Check(response, host, reference, credential);
-            var challenge = response.Headers.WwwAuthenticate.FirstOrDefault();
-            response.Dispose();
-            if (!_known.ContainsKey(host)) _known[host] = credential = await credentials.For(host, cancellationToken);
-            if (challenge is null) throw Refused(host, reference, credential);
-            await Answer(host, reference, challenge, credential, cancellationToken);
-            return Check(await Dispatch(host, request, credential, cancellationToken), host, reference, credential);
+            return await response.Content.ReadAsByteArrayAsync(cancellationToken);
         }
-        catch (HttpRequestException exception)
+        catch (Exception exception) when (exception is HttpRequestException or IOException || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            throw new ExtensionFailure(ExtensionFailureKind.Unreachable, reference, $"Could not reach {host}: {Redact(exception.Message, credential)}");
-        }
-        catch (TaskCanceledException exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new ExtensionFailure(ExtensionFailureKind.Unreachable, reference, $"Timed out waiting for {host}: {Redact(exception.Message, credential)}");
+            throw new ExtensionFailure(ExtensionFailureKind.Unreachable, reference, "Could not read the registry response.");
         }
     }
 
-    static string Redact(string message, RegistryCredential? credential) => credential?.Redact(message) ?? message;
+    internal static bool SameAuthority(Uri first, Uri second) => first.Scheme == second.Scheme && first.Authority.Equals(second.Authority, StringComparison.OrdinalIgnoreCase);
+
+    internal async Task<HttpResponseMessage> DownloadAnonymously(string reference, Uri target, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, target);
+        return await SendRequest(request, reference, cancellationToken);
+    }
+
+    internal async Task<byte[]> ReadDownload(HttpResponseMessage response, string reference, CancellationToken cancellationToken)
+    {
+        const int maxRedirects = 5;
+        if (!IsRedirect(response))
+        {
+            RequireSuccess(response, reference);
+            return await ReadBytes(response, reference, cancellationToken);
+        }
+
+        var uri = RedirectOf(response, reference);
+        for (var redirect = 0; redirect < maxRedirects; redirect++)
+        {
+            using var redirected = await DownloadAnonymously(reference, uri, cancellationToken);
+            if (!IsRedirect(redirected))
+            {
+                RequireSuccess(redirected, reference);
+                return await ReadBytes(redirected, reference, cancellationToken);
+            }
+
+            uri = RedirectOf(redirected, reference);
+        }
+
+        throw new ExtensionFailure(ExtensionFailureKind.Unreachable, reference, "Too many redirects for the registry download.");
+    }
+
+    static bool IsRedirect(HttpResponseMessage response) => response.StatusCode is HttpStatusCode.MovedPermanently or
+        HttpStatusCode.Found or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
+
+    static Uri RedirectOf(HttpResponseMessage response, string reference) =>
+        response.RequestMessage?.RequestUri is { } source && response.Headers.Location is { } location &&
+        Uri.TryCreate(source, location, out var target) && ExtensionAddresses.IsHttps(target)
+            ? target : throw new ExtensionFailure(ExtensionFailureKind.Mismatched, reference, "The registry supplied an invalid download redirect.");
+
+    static Uri RequireAuthority(Uri? target, string host, string reference) =>
+        target is not null && ExtensionAddresses.IsRegistryUri(target) && Uri.TryCreate($"{target.Scheme}://{host}/", UriKind.Absolute, out var expected) && SameAuthority(expected, target)
+            ? target : throw new ExtensionFailure(ExtensionFailureKind.Mismatched, reference, "The registry request does not target its configured authority.");
 
     static ExtensionFailure Refused(string host, string reference, RegistryCredential? credential)
     {
@@ -83,44 +148,128 @@ public partial class RegistryHttp(HttpClient http, IRegistryCredentials credenti
         return response.TryGetProperty("access_token", out var access) ? access.GetString() ?? string.Empty : string.Empty;
     }
 
-    HttpResponseMessage Check(HttpResponseMessage response, string host, string reference, RegistryCredential? credential)
+    static ExtensionFailure AnonymousRealmRefused(Uri registry, Uri realm, string reference)
+    {
+        var key = ConfiguredRegistryCredentials.KeyOf(registry.Authority, ConfiguredRegistryCredentials.BearerRealmAuthorityField);
+        var origin = realm.GetLeftPart(UriPartial.Authority);
+        return new(ExtensionFailureKind.Unauthorized, reference, $"{registry.Authority} uses a Bearer realm on another authority ({origin}), and anonymous token access did not grant registry access. If you trust that token service, set {key} to {origin} before using registry credentials.");
+    }
+
+    static bool IsAllowedRealm(Uri registry, Uri realm) => ExtensionAddresses.IsHttps(registry)
+        ? ExtensionAddresses.IsHttps(realm)
+        : ExtensionAddresses.IsRegistryUri(realm) && SameAuthority(registry, realm);
+
+    static Uri? TokenEndpoint(string parameters)
+    {
+        var values = ChallengeParameter.Matches(parameters).GroupBy(match => match.Groups["key"].Value).ToDictionary(group => group.Key, group => group.First().Groups["value"].Value);
+        if (!values.TryGetValue("realm", out var realm)) return null;
+        if (!Uri.TryCreate(realm, UriKind.Absolute, out var endpoint) || !ExtensionAddresses.IsRegistryUri(endpoint)) return null;
+        var query = string.Join('&', _challengeFields.Where(values.ContainsKey).Select(key => $"{key}={Uri.EscapeDataString(values[key])}"));
+        return query.Length == 0 ? endpoint : new UriBuilder(endpoint) { Query = endpoint.Query.Length == 0 ? query : $"{endpoint.Query[1..]}&{query}" }.Uri;
+    }
+
+    static Uri RequireRealm(Uri registry, string reference, string challenge)
+    {
+        var realm = TokenEndpoint(challenge);
+        if (realm is null || !IsAllowedRealm(registry, realm))
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.Unauthorized, reference, "The registry supplied an invalid Bearer realm. Token services must use HTTPS, except on the same local HTTP registry.");
+        }
+
+        return realm;
+    }
+
+    static HttpResponseMessage Check(HttpResponseMessage response, Func<ExtensionFailure> refused)
     {
         if (response.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)) return response;
         response.Dispose();
-        throw Refused(host, reference, credential);
+        throw refused();
     }
 
-    async Task Answer(string host, string reference, AuthenticationHeaderValue challenge, RegistryCredential? credential, CancellationToken cancellationToken)
+    ExtensionFailure RegistryRefused(Uri registry, string reference, RegistryCredential? credential) =>
+        _tokens.GetValueOrDefault(registry.GetLeftPart(UriPartial.Authority))?.UnapprovedRealm is { } realm
+            ? AnonymousRealmRefused(registry, realm, reference) : Refused(registry.Authority, reference, credential);
+
+    async Task<RegistryCredential?> Answer(Uri registry, string reference, AuthenticationHeaderValue challenge, CancellationToken cancellationToken)
     {
-        if (!challenge.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+        if (challenge.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
         {
-            if (credential is null) throw Refused(host, reference, credential);
-            return;
+            return await AnswerBearer(registry, reference, challenge.Parameter ?? string.Empty, cancellationToken);
         }
 
-        var token = await Token(challenge.Parameter ?? string.Empty, credential, cancellationToken);
-        if (token.Length == 0) throw Refused(host, reference, credential);
-        _tokens[host] = token;
+        var credential = ExtensionAddresses.IsHttps(registry) ? await CredentialFor(registry, cancellationToken) : null;
+        return credential ?? throw Refused(registry.Authority, reference, credential);
     }
 
-    async Task<HttpResponseMessage> Dispatch(string host, Func<HttpRequestMessage> request, RegistryCredential? credential, CancellationToken cancellationToken)
+    async Task<RegistryCredential?> AnswerBearer(Uri registry, string reference, string challenge, CancellationToken cancellationToken)
     {
-        var message = request();
-        if (_tokens.TryGetValue(host, out var bearer)) message.Headers.Authorization = new("Bearer", bearer);
-        else if (credential is { Password: not null } or { Token: not null }) message.Headers.Authorization = Basic(credential);
-        return await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var realm = RequireRealm(registry, reference, challenge);
+
+        var unapproved = !SameAuthority(registry, realm) && !await IsApprovedRealm(registry, realm, cancellationToken);
+        var credential = !unapproved && ExtensionAddresses.IsHttps(realm) ? await CredentialFor(registry, cancellationToken) : null;
+        var token = await Token(realm, reference, credential, cancellationToken);
+        if (token.Length == 0)
+        {
+            throw unapproved ? AnonymousRealmRefused(registry, realm, reference) : Refused(registry.Authority, reference, credential);
+        }
+
+        _tokens[registry.GetLeftPart(UriPartial.Authority)] = new(token, unapproved ? realm : null);
+        return credential;
     }
 
-    async Task<string> Token(string parameters, RegistryCredential? credential, CancellationToken cancellationToken)
+    Task<bool> IsApprovedRealm(Uri registry, Uri realm, CancellationToken cancellationToken) => credentials is ConfiguredRegistryCredentials configured
+        ? configured.ApprovesBearerRealm(registry, realm, cancellationToken)
+        : Task.FromResult(false);
+
+    async Task<RegistryCredential?> CredentialFor(Uri registry, CancellationToken cancellationToken)
     {
-        var values = ChallengeParameter.Matches(parameters).ToDictionary(match => match.Groups["key"].Value, match => match.Groups["value"].Value);
-        if (!values.TryGetValue("realm", out var realm)) return string.Empty;
-        var query = string.Join('&', _challengeFields.Where(values.ContainsKey).Select(key => $"{key}={Uri.EscapeDataString(values[key])}"));
-        using var request = new HttpRequestMessage(HttpMethod.Get, query.Length == 0 ? realm : $"{realm}?{query}");
+        var key = registry.GetLeftPart(UriPartial.Authority);
+        if (_known.TryGetValue(key, out var credential)) return credential;
+        return _known[key] = await credentials.For(registry.Authority, cancellationToken);
+    }
+
+    Task<HttpResponseMessage> Dispatch(HttpRequestMessage message, string reference, RegistryCredential? credential, CancellationToken cancellationToken)
+    {
+        var key = message.RequestUri!.GetLeftPart(UriPartial.Authority);
+        if (_tokens.TryGetValue(key, out var bearer)) message.Headers.Authorization = new("Bearer", bearer.Value);
+        else message.Headers.Authorization = Basic(credential);
+        return SendRequest(message, reference, cancellationToken);
+    }
+
+    async Task<HttpResponseMessage> SendRequest(HttpRequestMessage request, string reference, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            response.RequestMessage ??= request;
+            return response;
+        }
+        catch (HttpRequestException)
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.Unreachable, reference, $"Could not reach {request.RequestUri!.Authority}.");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new ExtensionFailure(ExtensionFailureKind.Unreachable, reference, $"Timed out waiting for {request.RequestUri!.Authority}.");
+        }
+    }
+
+    async Task<string> Token(Uri endpoint, string reference, RegistryCredential? credential, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
         request.Headers.Authorization = Basic(credential);
-        using var response = await http.SendAsync(request, cancellationToken);
+        using var response = await SendRequest(request, reference, cancellationToken);
         if (!response.IsSuccessStatusCode) return string.Empty;
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        return TokenOf(document.RootElement);
+        try
+        {
+            using var document = JsonDocument.Parse(await ReadBytes(response, reference, cancellationToken));
+            return TokenOf(document.RootElement);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return string.Empty;
+        }
     }
+
+    sealed record BearerToken(string Value, Uri? UnapprovedRealm);
 }

@@ -13,18 +13,18 @@ public class ProjectEnvironment
     readonly ProjectEnvironments _environments;
     readonly IPassphraseSource _passphrase;
     readonly IKeyVaultSecrets? _keyVault;
-    readonly HttpMessageHandler? _vaultHandler;
+    readonly Func<SecretsProviderSpec, string, ISecretsProvider>? _vaultProvider;
     ISecretsProvider? _provider;
     SecretStore? _store;
 
-    ProjectEnvironment(ProjectEnvironments environments, string name, EnvironmentDocument document, IPassphraseSource passphrase, IKeyVaultSecrets? keyVault, HttpMessageHandler? vaultHandler)
+    ProjectEnvironment(ProjectEnvironments environments, string name, EnvironmentDocument document, IPassphraseSource passphrase, IKeyVaultSecrets? keyVault, Func<SecretsProviderSpec, string, ISecretsProvider>? vaultProvider)
     {
         _environments = environments;
         Name = name;
         Document = document;
         _passphrase = passphrase;
         _keyVault = keyVault;
-        _vaultHandler = vaultHandler;
+        _vaultProvider = vaultProvider;
     }
 
     /// <summary>
@@ -64,9 +64,9 @@ public class ProjectEnvironment
     /// <param name="name">The environment name.</param>
     /// <param name="providerSpec">The secrets provider specification, defaulting to the passphrase provider.</param>
     /// <param name="passphrase">The passphrase source; asked for a new passphrase only by the passphrase provider.</param>
-    /// <param name="kdf">Optional key derivation parameters.</param>
+    /// <param name="kdf">Ignored. New environments are always written with the current default key derivation cost.</param>
     /// <param name="keyVault">Optional Key Vault access.</param>
-    /// <param name="vaultHandler">Optional HTTP handler for HashiCorp Vault.</param>
+    /// <param name="vaultHandler">Ignored. HashiCorp Vault requests use the provider's own transport with redirects disabled.</param>
     /// <returns>The new, saved environment.</returns>
     /// <exception cref="EnvironmentException">Thrown when the environment already exists.</exception>
     public static ProjectEnvironment Create(
@@ -76,23 +76,8 @@ public class ProjectEnvironment
         IPassphraseSource passphrase,
         KdfParameters? kdf = null,
         IKeyVaultSecrets? keyVault = null,
-        HttpMessageHandler? vaultHandler = null)
-    {
-        if (environments.Exists(name))
-        {
-            throw new EnvironmentException($"Environment '{name}' already exists.");
-        }
-
-        var spec = SecretsProviderSpec.Parse(providerSpec);
-        var document = new EnvironmentDocument { SecretsProvider = spec.Text };
-        if (spec.Kind == SecretsProviderKind.Passphrase)
-        {
-            PassphraseSecretsProvider.Initialize(document, passphrase.GetNewPassphrase(), kdf);
-        }
-
-        environments.Save(name, document);
-        return new(environments, name, document, passphrase, keyVault, vaultHandler);
-    }
+        HttpMessageHandler? vaultHandler = null) =>
+        CreateWithVaultProvider(environments, name, providerSpec, passphrase, null, kdf, keyVault);
 
     /// <summary>
     /// Opens an existing environment.
@@ -101,7 +86,7 @@ public class ProjectEnvironment
     /// <param name="name">The environment name.</param>
     /// <param name="passphrase">The passphrase source.</param>
     /// <param name="keyVault">Optional Key Vault access, defaulting to <see cref="AzureKeyVaultSecrets"/>.</param>
-    /// <param name="vaultHandler">Optional HTTP handler for HashiCorp Vault.</param>
+    /// <param name="vaultHandler">Ignored. HashiCorp Vault requests use the provider's own transport with redirects disabled.</param>
     /// <returns>The environment.</returns>
     public static ProjectEnvironment Open(
         ProjectEnvironments environments,
@@ -109,7 +94,7 @@ public class ProjectEnvironment
         IPassphraseSource passphrase,
         IKeyVaultSecrets? keyVault = null,
         HttpMessageHandler? vaultHandler = null) =>
-        new(environments, name, environments.Load(name), passphrase, keyVault, vaultHandler);
+        new(environments, name, environments.Load(name), passphrase, keyVault, null);
 
     /// <summary>
     /// Gets the entry stored for a key, without resolving it.
@@ -166,7 +151,7 @@ public class ProjectEnvironment
         var entry = secret ? await Provider_().StoreAsync(key, value, cancellationToken) : ConfigEntry.Plain(value);
         Document.Config[key] = entry;
         _environments.Save(Name, Document);
-        if (previous is { Kind: ConfigEntryKind.Reference } && previous != entry)
+        if (previous is { Kind: ConfigEntryKind.Reference } && previous != entry && !IsReferenced(previous))
         {
             await Provider_().RemoveAsync(key, previous, cancellationToken);
         }
@@ -186,7 +171,7 @@ public class ProjectEnvironment
         }
 
         _environments.Save(Name, Document);
-        if (entry.Kind == ConfigEntryKind.Reference)
+        if (entry.Kind == ConfigEntryKind.Reference && !IsReferenced(entry))
         {
             await Provider_().RemoveAsync(key, entry, cancellationToken);
         }
@@ -233,10 +218,40 @@ public class ProjectEnvironment
             throw new EnvironmentException("Only environments using the passphrase secrets provider have a passphrase.");
         }
 
+        if (Provider_() is PassphraseSecretsProvider current)
+        {
+            current.VerifyPassphrase();
+        }
+
         var newPassphrase = _passphrase.GetNewPassphrase();
         var target = new EnvironmentDocument { SecretsProvider = EnvironmentDocument.PassphraseProvider };
-        PassphraseSecretsProvider.Initialize(target, newPassphrase, Document.Kdf);
+        PassphraseSecretsProvider.Initialize(target, newPassphrase);
         return await MoveAsync(target, PassphraseSources.Fixed(newPassphrase), cancellationToken);
+    }
+
+    internal static ProjectEnvironment CreateWithVaultProvider(
+        ProjectEnvironments environments,
+        string name,
+        string? providerSpec,
+        IPassphraseSource passphrase,
+        Func<SecretsProviderSpec, string, ISecretsProvider>? vaultProvider,
+        KdfParameters? kdf,
+        IKeyVaultSecrets? keyVault)
+    {
+        if (environments.Exists(name))
+        {
+            throw new EnvironmentException($"Environment '{name}' already exists.");
+        }
+
+        var spec = SecretsProviderSpec.Parse(providerSpec);
+        var document = new EnvironmentDocument { SecretsProvider = spec.Text };
+        if (spec.Kind == SecretsProviderKind.Passphrase)
+        {
+            PassphraseSecretsProvider.Initialize(document, passphrase.GetNewPassphrase(), kdf);
+        }
+
+        environments.Save(name, document);
+        return new(environments, name, document, passphrase, keyVault, vaultProvider);
     }
 
     static void ValidateKey(string key)
@@ -247,6 +262,9 @@ public class ProjectEnvironment
         }
     }
 
+    bool IsReferenced(ConfigEntry entry) =>
+        Document.Config.Values.Any(other => other.Kind == ConfigEntryKind.Reference && string.Equals(other.Value, entry.Value, StringComparison.OrdinalIgnoreCase));
+
     ISecretsProvider Provider_()
     {
         if (_provider is not null)
@@ -255,15 +273,16 @@ public class ProjectEnvironment
         }
 
         _store = SecretStore.From(Provider);
-        return _provider = SecretsProviders.Create(Name, Document, _passphrase, _keyVault, _vaultHandler);
+        return _provider = SecretsProviders.CreateWithVaultProvider(Name, Provider, Document, _passphrase, _keyVault, _vaultProvider);
     }
 
     async Task<int> MoveAsync(EnvironmentDocument target, IPassphraseSource targetPassphrase, CancellationToken cancellationToken, string? specification = null)
     {
         var current = Provider_();
         var previousStore = _store!;
-        var nextStore = SecretStore.From(SecretsProviderSpec.Parse(target.SecretsProvider), specification);
-        var next = SecretsProviders.Create(Name, target, targetPassphrase, _keyVault, _vaultHandler);
+        var targetSpec = SecretsProviderSpec.Parse(target.SecretsProvider);
+        var nextStore = SecretStore.From(targetSpec, specification);
+        var next = SecretsProviders.CreateWithVaultProvider(Name, targetSpec, target, targetPassphrase, _keyVault, _vaultProvider);
         var moved = await CopySecretsAsync(current, next, target, cancellationToken);
         var previous = Document;
         _environments.Save(Name, target);
@@ -297,9 +316,10 @@ public class ProjectEnvironment
     {
         SecretsRemoved = 0;
         List<string> warnings = [];
+        var live = Document.Config.Values.Where(entry => entry.Kind == ConfigEntryKind.Reference).ToArray();
         foreach (var (key, entry) in previous.Config.Where(pair => pair.Value.Kind == ConfigEntryKind.Reference))
         {
-            if (previousStore.CanRemove(entry, Document.Config[key], _store!))
+            if (previousStore.CanRemove(entry, live, _store!))
             {
                 await current.RemoveAsync(key, entry, cancellationToken);
                 SecretsRemoved++;

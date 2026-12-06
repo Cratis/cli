@@ -5,6 +5,7 @@ using Cratis.Cli.Commands.Environments;
 using Cratis.Cli.Commands.Extension;
 using Cratis.Cli.Extensions;
 using Cratis.Environments;
+using Cratis.Environments.Secrets;
 using Cratis.Screenplay.Environments;
 using Cratis.Screenplay.Extensions;
 using Cratis.Screenplay.Syntax;
@@ -52,7 +53,29 @@ public static class RunExtensions
     /// <param name="format">The output format.</param>
     /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
     /// <returns>Whether the run may go on.</returns>
-    public static async Task<RunExtensionAdmitted> Admit(RunSettings settings, string modelFolder, bool folderTarget, string format, CancellationToken cancellationToken)
+    public static Task<RunExtensionAdmitted> Admit(RunSettings settings, string modelFolder, bool folderTarget, string format, CancellationToken cancellationToken) =>
+        Admit(settings, modelFolder, folderTarget, format, EnvironmentCommandSupport.Passphrase(creating: false), cancellationToken);
+
+    /// <summary>
+    /// Plans what the Stage is given for the extensions of a model.
+    /// </summary>
+    /// <param name="requirements">What the model needs, with the settings of its extensions.</param>
+    /// <param name="environment">The resolved environment.</param>
+    /// <param name="admitted">The admitted extensions.</param>
+    /// <param name="modelFolder">The folder the model is read from.</param>
+    /// <param name="folderTarget">Whether the target is a folder rather than one file.</param>
+    /// <returns>The plan, or the keys that have no value.</returns>
+    public static (StageExtensions? Plan, IReadOnlyList<string> Missing) Plan(ModelRequirements requirements, RunEnvironment environment, RunExtensionAdmitted admitted, string modelFolder, bool folderTarget)
+    {
+        var values = RunExtensionValues.Resolve(requirements.Application, requirements.Requirements, environment.Values);
+        if (values.Missing.Count > 0) return (null, values.Missing);
+
+        var replaces = folderTarget && File.Exists(ExtensionAllowList.PathFor(modelFolder));
+        return (StageExtensions.Create(values, ExtensionAllowList.Load(admitted.Workspace!.ProjectRoot), admitted.Keys, environment.Values, PackageCache, replaces), []);
+    }
+
+    internal static async Task<RunExtensionAdmitted> Admit(
+        RunSettings settings, string modelFolder, bool folderTarget, string format, IPassphraseSource passphrase, CancellationToken cancellationToken)
     {
         ExtensionWorkspace workspace;
         try
@@ -68,6 +91,8 @@ public static class RunExtensions
         if (workspace.References.Count == 0) return RunExtensionAdmitted.None;
         if (!folderTarget)
         {
+            var invalid = workspace.References.Select(RunExtensionAdmission.InvalidReference).OfType<RunExtensionRefusal>().ToArray();
+            if (invalid.Length > 0) return Refused(format, invalid, ExitCodes.ValidationError);
             return Refused(format, [.. workspace.References.DistinctBy(reference => reference.Reference).Select(reference => new RunExtensionRefusal(reference.Reference, ExtensionFailureKind.NotLocked, $"A single file cannot carry {ExtensionLock.FileName}, which the Stage reads the package from. Run the folder that holds the model and the lock."))], ExitCodes.ValidationError);
         }
 
@@ -76,10 +101,16 @@ public static class RunExtensions
             var refusals = RunExtensionAdmission.Check(workspace.References, workspace.Lock, ExtensionAllowList.Load(workspace.ProjectRoot));
             if (refusals.Count > 0) return Refused(format, refusals, ExitCodes.ValidationError);
 
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("cratis-cli");
             var extensionSettings = new ExtensionSettings { Root = workspace.Root, EnvironmentShort = settings.EnvironmentShort, SelectedEnvironmentName = settings.SelectedEnvironmentName };
-            var (packages, _) = await ExtensionCommandSupport.OpenPackages(extensionSettings, workspace.Root, http, cancellationToken);
+            _ = OpenValidatedEnvironment(extensionSettings, ProjectEnvironments.Discover(modelFolder), passphrase);
+
+            using var http = RegistryHttp.CreateClient();
+            var (packages, _) = await ExtensionCommandSupport.OpenPackages(
+                extensionSettings,
+                workspace.Root,
+                http,
+                () => OpenValidatedEnvironment(extensionSettings, EnvironmentCommandSupport.Project(), passphrase),
+                cancellationToken);
             var service = new ExtensionService(packages, ExtensionCache.Default);
             var report = await service.Restore(workspace, true, cancellationToken);
             if (!report.Succeeded)
@@ -106,22 +137,13 @@ public static class RunExtensions
         }
     }
 
-    /// <summary>
-    /// Plans what the Stage is given for the extensions of a model.
-    /// </summary>
-    /// <param name="requirements">What the model needs, with the settings of its extensions.</param>
-    /// <param name="environment">The resolved environment.</param>
-    /// <param name="admitted">The admitted extensions.</param>
-    /// <param name="modelFolder">The folder the model is read from.</param>
-    /// <param name="folderTarget">Whether the target is a folder rather than one file.</param>
-    /// <returns>The plan, or the keys that have no value.</returns>
-    public static (StageExtensions? Plan, IReadOnlyList<string> Missing) Plan(ModelRequirements requirements, RunEnvironment environment, RunExtensionAdmitted admitted, string modelFolder, bool folderTarget)
+    static ProjectEnvironment? OpenValidatedEnvironment(ExtensionSettings settings, ProjectEnvironments project, IPassphraseSource passphrase)
     {
-        var values = RunExtensionValues.Resolve(requirements.Application, requirements.Requirements, environment.Values);
-        if (values.Missing.Count > 0) return (null, values.Missing);
-
-        var replaces = folderTarget && File.Exists(ExtensionAllowList.PathFor(modelFolder));
-        return (StageExtensions.Create(values, ExtensionAllowList.Load(admitted.Workspace!.ProjectRoot), admitted.Keys, environment.Values, PackageCache, replaces), []);
+        var name = settings.ResolveEnvironment(project).Name;
+        if (!project.Exists(name)) return null;
+        var environment = ProjectEnvironment.Open(project, name, passphrase);
+        RunEnvironment.ValidateMailNames(environment);
+        return environment;
     }
 
     static RunExtensionAdmitted Refused(string format, IReadOnlyList<RunExtensionRefusal> refusals, int exitCode)

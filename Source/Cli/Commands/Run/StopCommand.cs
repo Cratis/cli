@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Run;
 /// <summary>
 /// Stops a Stage sandbox that <c language="csharp">cratis run</c> started, typically one left running by <c language="csharp">--detach</c>.
 /// </summary>
-[LlmDescription("Stops a Stage sandbox started by 'cratis run' (typically with --detach), by the container name the run reported. Only containers named cratis-stage-* can be stopped. With no name it stops the only running sandbox; with several it lists them and exits with a validation error unless --all is given. Exits with a not-found error when no sandbox is running, a connection error when Docker is not available, and a server error when a container is still running after 30 seconds.")]
+[LlmDescription("Stops a Stage sandbox started by 'cratis run' (typically with --detach), by the container name the run reported. Only containers named cratis-stage-* can be stopped. With no name it stops the only running sandbox; with several it lists them and exits with a validation error unless --all is given. Exits with a not-found error when no sandbox is running, a connection error when Docker is not available, and a server error when a container is not confirmed gone after 30 seconds.")]
 [CommandEffect(CommandEffect.Local)]
 [CliCommand("stop", "Stop a Stage sandbox started by cratis run")]
 [CliExample("stop")]
@@ -16,7 +16,10 @@ namespace Cratis.Cli.Commands.Run;
 [LlmOption("--all", "bool", "Stop every running Stage sandbox.")]
 public class StopCommand : AsyncCommand<StopSettings>
 {
-    static readonly TimeSpan _stopTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// The total time each sandbox gets to be stopped and confirmed gone.
+    /// </summary>
+    internal static TimeSpan StopTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <inheritdoc/>
     public override async Task<int> ExecuteAsync(CommandContext context, StopSettings settings, CancellationToken cancellationToken)
@@ -39,12 +42,12 @@ public class StopCommand : AsyncCommand<StopSettings>
         var remaining = new List<string>();
         foreach (var name in targets)
         {
-            (await StageSandboxes.Stop(name, _stopTimeout) ? stopped : remaining).Add(name);
+            (await StageSandboxes.Stop(name, StopTimeout) ? stopped : remaining).Add(name);
         }
 
         if (remaining.Count > 0)
         {
-            OutputFormatter.WriteError(format, $"Still running after {_stopTimeout.TotalSeconds:F0} seconds: {string.Join(", ", remaining)}", "Check 'docker ps'", ExitCodes.ServerErrorCode);
+            OutputFormatter.WriteError(format, $"Could not confirm stopped within {StopTimeout.TotalSeconds:F0} seconds: {string.Join(", ", remaining)}", "Check 'docker ps', or run 'docker rm -f <name>'", ExitCodes.ServerErrorCode);
             return ExitCodes.ServerError;
         }
 

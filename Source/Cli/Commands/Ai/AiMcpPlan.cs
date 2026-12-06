@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Cli.Commands.Direct;
+
 namespace Cratis.Cli.Commands.Ai;
 
 /// <summary>
@@ -12,10 +14,14 @@ internal sealed class AiMcpPlan
     readonly AiMcpMembers _members;
     readonly List<string> _roots = [];
 
-    AiMcpPlan(string project)
+    AiMcpPlan(string project, bool restoreMissing = false)
     {
         _project = AiProjectPaths.PhysicalRoot(project, requireExists: false);
-        _members = new(_project, userOwnedRemedy: entry => $"rename or remove your entry, or set mcpServers.{entry.Id}.enabled=false in .cratis/ai.json");
+        _members = new(
+            _project,
+            removedOwnedIsAbsent: restoreMissing,
+            userOwnedRemedy: entry => $"rename or remove your entry, or set mcpServers.{entry.Id}.enabled=false in .cratis/ai.json",
+            reportRestored: restoreMissing);
     }
 
     internal List<AiManagedMcpServer> Installed => _members.Installed;
@@ -26,7 +32,7 @@ internal sealed class AiMcpPlan
 
     internal static AiMcpPlan Create(string project, AiMcpCatalog catalog, AiConfiguration configuration, ISet<string> selectedProfiles, AiInstallationManifest previous, bool hasPiBridge)
     {
-        var plan = new AiMcpPlan(project);
+        var plan = new AiMcpPlan(project, restoreMissing: true);
         var desired = new List<AiManagedMcpServer>();
         foreach (var settings in (configuration.McpServers ?? new Dictionary<string, AiMcpConfiguration>()).Values)
         {
@@ -36,29 +42,7 @@ internal sealed class AiMcpPlan
         foreach (var skipped in catalog.Skipped.Where(skipped => skipped.Profiles.Any(selectedProfiles.Contains))) plan.Unsupported.Add($"MCP server '{skipped.Id}' skipped: {skipped.Reason}.");
         foreach (var descriptor in catalog.Servers.Where(descriptor => descriptor.Profiles.Any(selectedProfiles.Contains)))
         {
-            if (configuration.McpServers?.GetValueOrDefault(descriptor.Id)?.Enabled == false) continue;
-            var root = descriptor.Root(configuration);
-            if (root is not null)
-            {
-                var rootPath = AiProjectPaths.Within(plan._project, root);
-                if (File.Exists(rootPath) && !Directory.Exists(rootPath)) throw new AiMcpConfigurationInvalid($"MCP model root is not a directory: {root}");
-            }
-            foreach (var harness in configuration.Harnesses.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                if (string.Equals(harness, "pi", StringComparison.OrdinalIgnoreCase) && hasPiBridge && descriptor.Id == "screenplay")
-                {
-                    plan.Extensions.Add($"pi/{descriptor.Id}");
-                    if (!(previous.McpExtensions ?? []).Contains($"pi/{descriptor.Id}", StringComparer.Ordinal)) plan.Actions.Add($"Configured MCP pi/{descriptor.Id} through the native cratis-mcp extension");
-                    continue;
-                }
-                var entry = AiMcpHarnesses.Render(plan._project, harness.ToLowerInvariant(), descriptor);
-                if (entry is null) plan.Unsupported.Add(AiMcpHarnesses.Unsupported(harness, descriptor.Id));
-                else desired.Add(entry);
-            }
-            if (desired.Exists(entry => entry.Id == descriptor.Id) || plan.Extensions.Contains($"pi/{descriptor.Id}", StringComparer.Ordinal))
-            {
-                if (root is not null) plan._roots.Add(root);
-            }
+            desired.AddRange(plan.PlanServer(descriptor, configuration, previous.McpExtensions ?? [], hasPiBridge));
         }
         plan.Prepare(desired, previous.McpServers ?? []);
         return plan;
@@ -88,14 +72,8 @@ internal sealed class AiMcpPlan
         var problems = new List<string>();
         foreach (var id in (manifest.McpServers ?? []).Select(server => server.Id).Concat((manifest.McpExtensions ?? []).Select(extension => extension.Split('/')[1])).Distinct(StringComparer.Ordinal))
         {
-            var settings = configuration.McpServers?.GetValueOrDefault(id);
-            if (settings?.Enabled == false)
-            {
-                problems.Add($"MCP {id} is disabled but still registered; run 'cratis ai update'.");
-                continue;
-            }
-            var root = settings?.Root;
-            if (root is not null && !Directory.Exists(AiProjectPaths.Within(physical, root))) problems.Add($"MCP model directory missing: {root}");
+            var problem = RootProblem(physical, id, configuration.McpServers?.GetValueOrDefault(id));
+            if (problem is not null) problems.Add(problem);
         }
         return problems;
     }
@@ -108,7 +86,30 @@ internal sealed class AiMcpPlan
             var path = AiProjectPaths.Within(_project, root);
             if (!Directory.Exists(path)) operations.CreateDirectory(path);
         }
-        _members.Apply(operations);
+        if (operations.DryRun)
+        {
+            _members.Apply(operations);
+            return;
+        }
+
+        ApplyPreservingProtection(operations);
+    }
+
+    /// <summary>Removes backups best effort; a leftover protected backup must neither mask a failure nor abort a finished sync.</summary>
+    /// <param name="backups">The backups keyed by configuration path.</param>
+    static void DeleteBackups(Dictionary<string, string> backups)
+    {
+        foreach (var backup in backups.Values)
+        {
+            try
+            {
+                File.Delete(backup);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // Intentionally ignored: the backup stays protected and unreferenced.
+            }
+        }
     }
 
     static string LaunchProblem(AiManagedMcpServer entry, IReadOnlyList<AiMcpDescriptor> descriptors)
@@ -117,6 +118,85 @@ internal sealed class AiMcpPlan
         return descriptors.Any(descriptor => descriptor.Id == entry.Id)
             ? "managed MCP launch differs from the corpus descriptor"
             : "managed MCP launch: descriptor no longer present";
+    }
+
+    static string? RootProblem(string project, string id, AiMcpConfiguration? settings)
+    {
+        if (settings?.Enabled == false) return $"MCP {id} is disabled but still registered; run 'cratis ai update'.";
+        var root = settings?.Root;
+        return root is not null && !Directory.Exists(AiProjectPaths.Within(project, root)) ? $"MCP model directory missing: {root}" : null;
+    }
+
+    /// <summary>
+    /// Rewrites existing MCP client files in place after a protected backup, exactly as a direct registration does,
+    /// so they keep their inode and complete access control. Ordinary corpus assets never take this path.
+    /// </summary>
+    /// <param name="operations">The file operations, which are not a dry run.</param>
+    void ApplyPreservingProtection(AiFileOperations operations)
+    {
+        Dictionary<string, string> backups = [with(StringComparer.Ordinal)];
+        try
+        {
+            BackUpExistingFiles(backups);
+            _members.Apply(operations with { PreserveConfigurationProtection = true, CreateNewConfigurationFilesPrivately = false, ConfigurationBackups = backups });
+        }
+        catch (AiConfigurationIncomplete)
+        {
+            // The error names the protected backup needed to restore the file, so it is kept.
+            throw;
+        }
+        catch
+        {
+            DeleteBackups(backups);
+            throw;
+        }
+        DeleteBackups(backups);
+    }
+
+    /// <summary>Makes a protected backup of every planned MCP client file that already exists.</summary>
+    /// <param name="backups">The backups made so far, keyed by configuration path.</param>
+    void BackUpExistingFiles(Dictionary<string, string> backups)
+    {
+        foreach (var relative in _members.Changes.Select(change => change.Path).Distinct(StringComparer.Ordinal))
+        {
+            var file = AiProjectPaths.Within(_project, relative);
+            if (File.Exists(file)) DirectMcpRegistration.BackUpConfiguration(file, backups);
+        }
+    }
+
+    List<AiManagedMcpServer> PlanServer(AiMcpDescriptor descriptor, AiConfiguration configuration, IReadOnlyList<string> previousExtensions, bool hasPiBridge)
+    {
+        var desired = new List<AiManagedMcpServer>();
+        if (configuration.McpServers?.GetValueOrDefault(descriptor.Id)?.Enabled == false) return desired;
+        var root = descriptor.Root(configuration);
+        ValidateRoot(root);
+        foreach (var harness in configuration.Harnesses.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var entry = PlanHarness(harness, descriptor, previousExtensions, hasPiBridge);
+            if (entry is not null) desired.Add(entry);
+        }
+        if (root is not null && (desired.Count > 0 || Extensions.Contains($"pi/{descriptor.Id}", StringComparer.Ordinal))) _roots.Add(root);
+        return desired;
+    }
+
+    void ValidateRoot(string? root)
+    {
+        if (root is null) return;
+        var path = AiProjectPaths.Within(_project, root);
+        if (File.Exists(path) && !Directory.Exists(path)) throw new AiMcpConfigurationInvalid($"MCP model root is not a directory: {root}");
+    }
+
+    AiManagedMcpServer? PlanHarness(string harness, AiMcpDescriptor descriptor, IReadOnlyList<string> previousExtensions, bool hasPiBridge)
+    {
+        if (string.Equals(harness, "pi", StringComparison.OrdinalIgnoreCase) && hasPiBridge && descriptor.Id == "screenplay")
+        {
+            Extensions.Add($"pi/{descriptor.Id}");
+            if (!previousExtensions.Contains($"pi/{descriptor.Id}", StringComparer.Ordinal)) Actions.Add($"Configured MCP pi/{descriptor.Id} through the native cratis-mcp extension");
+            return null;
+        }
+        var entry = AiMcpHarnesses.Render(_project, harness.ToLowerInvariant(), descriptor);
+        if (entry is null) Unsupported.Add(AiMcpHarnesses.Unsupported(harness, descriptor.Id));
+        return entry;
     }
 
     void Prepare(IReadOnlyList<AiManagedMcpServer> desired, IReadOnlyList<AiManagedMcpServer> previous)

@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Screenplay.Diagnostics;
 using Cratis.Screenplay.Extensions;
 using Cratis.Screenplay.Syntax;
 
@@ -21,43 +22,8 @@ public static class ExtensionContractDiff
     /// <param name="previous">The contract the model was written against.</param>
     /// <param name="next">The contract that replaces it.</param>
     /// <returns>One message per member.</returns>
-    public static string[] Removed(ExtensionContract previous, ExtensionContract next)
-    {
-        var found = new List<string>();
-        foreach (var ability in previous.Abilities)
-        {
-            var other = next.Abilities.FirstOrDefault(candidate => candidate.Name == ability.Name);
-            if (other is null) found.Add($"ability '{ability.Name}' is not offered");
-            else if (Shape(ability.Inputs) != Shape(other.Inputs) || Shape(ability.Returns) != Shape(other.Returns)) found.Add($"ability '{ability.Name}' has different inputs or returns");
-        }
-
-        foreach (var trigger in previous.Triggers)
-        {
-            var other = next.Triggers.FirstOrDefault(candidate => candidate.Name == trigger.Name);
-            if (other is null) found.Add($"trigger '{trigger.Name}' is not offered");
-            else if (Shape(trigger.Payload) != Shape(other.Payload)) found.Add($"trigger '{trigger.Name}' has a different payload");
-        }
-
-        foreach (var component in previous.Components)
-        {
-            var other = next.Components.FirstOrDefault(candidate => candidate.Name == component.Name);
-            if (other is null)
-            {
-                found.Add($"component '{component.Name}' is not offered");
-                continue;
-            }
-
-            if (Shape(component.Properties) != Shape(other.Properties)) found.Add($"component '{component.Name}' has different properties");
-            foreach (var signal in component.Signals)
-            {
-                var raised = other.Signals.FirstOrDefault(candidate => candidate.Name == signal.Name);
-                if (raised is null) found.Add($"component '{component.Name}' does not raise '{signal.Name}'");
-                else if (Shape(signal.Values) != Shape(raised.Values)) found.Add($"component '{component.Name}' raises '{signal.Name}' with different values");
-            }
-        }
-
-        return [.. found];
-    }
+    public static string[] Removed(ExtensionContract previous, ExtensionContract next) =>
+        [.. ExtensionCompatibility.Mismatches(WithoutTypeLocations(previous), WithoutTypeLocations(next))];
 
     /// <summary>
     /// Lists what <paramref name="next"/> offers that <paramref name="previous"/> did not.
@@ -72,6 +38,22 @@ public static class ExtensionContractDiff
         .. next.Components.Where(component => previous.Components.All(candidate => candidate.Name != component.Name)).Select(component => $"component '{component.Name}' is new")
     ];
 
-    static string Shape(IEnumerable<PropertySyntax> properties) =>
-        string.Join(';', properties.OrderBy(property => property.Name, StringComparer.Ordinal).Select(property => $"{property.Name}:{property.Type.Name}{(property.Type.IsCollection ? "[]" : string.Empty)}{(property.Type.IsOptional ? "?" : string.Empty)}"));
+    /// <summary>
+    /// Normalizes type references because Screenplay 7.1 stringifies them with their source locations when comparing shapes.
+    /// </summary>
+    /// <param name="contract">The contract whose shape to compare.</param>
+    /// <returns>The contract with location-independent type references.</returns>
+    static ExtensionContract WithoutTypeLocations(ExtensionContract contract) => contract with
+    {
+        Abilities = [.. contract.Abilities.Select(ability => ability with { Inputs = [.. ability.Inputs.Select(WithoutTypeLocation)], Returns = [.. ability.Returns.Select(WithoutTypeLocation)] })],
+        Triggers = [.. contract.Triggers.Select(trigger => trigger with { Payload = [.. trigger.Payload.Select(WithoutTypeLocation)] })],
+        Components = [.. contract.Components.Select(component => component with
+        {
+            Properties = [.. component.Properties.Select(WithoutTypeLocation)],
+            Signals = [.. component.Signals.Select(signal => signal with { Values = [.. signal.Values.Select(WithoutTypeLocation)] })]
+        })]
+    };
+
+    static PropertySyntax WithoutTypeLocation(PropertySyntax property) =>
+        property with { Type = new(property.Type.Name, property.Type.IsCollection, property.Type.IsOptional, SourceLocation.Start) };
 }

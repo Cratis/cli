@@ -44,8 +44,7 @@ public static class ExtensionCommandSupport
             var current = Directory.GetCurrentDirectory();
             var root = ScreenplayMcpRoot.Resolve(settings.Root, null, null, current, Environment.GetEnvironmentVariable) ?? current;
             var workspace = ExtensionWorkspace.Load(root);
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("cratis-cli");
+            using var http = RegistryHttp.CreateClient();
             var (packages, registry) = await OpenPackages(settings, workspace.Root, http, cancellationToken);
             var report = await operation(new(workspace, new ExtensionService(packages, ExtensionCache.Default), registry), cancellationToken);
             OutputFormatter.WriteObject(format, report, render);
@@ -76,17 +75,8 @@ public static class ExtensionCommandSupport
     /// <param name="http">The HTTP client the registries use.</param>
     /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
     /// <returns>The packages, and the registry client.</returns>
-    public static async Task<(ExtensionPackages Packages, RegistryHttp Registry)> OpenPackages(ExtensionSettings settings, string root, HttpClient http, CancellationToken cancellationToken)
-    {
-        var environment = new Lazy<ProjectEnvironment?>(() => OpenEnvironment(settings));
-        var credentials = new ConfiguredRegistryCredentials(async (key, token) => environment.Value is { } open && open.GetEntry(key) is not null ? await open.GetValueAsync(key, token) : null);
-        var registry = new RegistryHttp(http, credentials);
-        var npm = environment.Value is { } configured && configured.GetEntry("extensions.npm.registry") is not null ? await configured.GetValueAsync("extensions.npm.registry", cancellationToken) : null;
-        var origin = new RoutingExtensionRegistry(new OciExtensionRegistry(registry), new NpmExtensionRegistry(registry, npm ?? NpmExtensionRegistry.DefaultRegistry));
-        var projectRoot = ExtensionWorkspace.ProjectRootOf(root);
-        var trust = new ExtensionTrust(ExtensionAllowList.Load(projectRoot), projectRoot, new ConsolePublisherPrompt());
-        return (new ExtensionPackages(origin, OpenSource(settings.Source, registry), new VendoredExtensionStore(Path.Combine(root, ExtensionContractResolver.VendorFolder)), trust), registry);
-    }
+    public static Task<(ExtensionPackages Packages, RegistryHttp Registry)> OpenPackages(ExtensionSettings settings, string root, HttpClient http, CancellationToken cancellationToken) =>
+        OpenPackages(settings, root, http, () => OpenEnvironment(settings), cancellationToken);
 
     /// <summary>
     /// Opens a package source from its option value.
@@ -106,24 +96,58 @@ public static class ExtensionCommandSupport
     /// <param name="value">A folder, or <c language="csharp">oci://host/prefix</c>.</param>
     /// <param name="http">The registry client.</param>
     /// <returns>The destination.</returns>
-    public static IExtensionDestination OpenDestination(string value, RegistryHttp http) =>
-        value.StartsWith("oci://", StringComparison.Ordinal) ? Mirror(value, http) : new VendoredExtensionStore(Path.GetFullPath(value));
+    /// <exception cref="ExtensionFailure">The OCI location is not valid.</exception>
+    public static IExtensionDestination OpenDestination(string value, RegistryHttp http)
+    {
+        if (value.StartsWith("oci://", StringComparison.OrdinalIgnoreCase)) return Mirror(value, http);
+        if (value.Contains("://", StringComparison.Ordinal)) throw InvalidSource();
+        return new VendoredExtensionStore(Path.GetFullPath(value));
+    }
 
     /// <summary>
     /// Writes one outcome line.
     /// </summary>
     /// <param name="outcome">The outcome.</param>
-    public static void WriteOutcome(ExtensionOutcome outcome)
+    public static void WriteOutcome(ExtensionOutcome outcome) => WriteOutcome(Console.Out, outcome);
+
+    internal static async Task<(ExtensionPackages Packages, RegistryHttp Registry)> OpenPackages(
+        ExtensionSettings settings, string root, HttpClient http, Func<ProjectEnvironment?> openEnvironment, CancellationToken cancellationToken)
+    {
+        var environment = new Lazy<ProjectEnvironment?>(openEnvironment);
+        var credentials = new ConfiguredRegistryCredentials(async (key, token) => environment.Value is { } open && open.GetEntry(key) is not null ? await open.GetValueAsync(key, token) : null);
+        var registry = new RegistryHttp(http, credentials);
+        var npm = environment.Value is { } configured && configured.GetEntry("extensions.npm.registry") is not null ? await configured.GetValueAsync("extensions.npm.registry", cancellationToken) : null;
+        var origin = new RoutingExtensionRegistry(new OciExtensionRegistry(registry), new NpmExtensionRegistry(registry, npm ?? NpmExtensionRegistry.DefaultRegistry));
+        var projectRoot = ExtensionWorkspace.ProjectRootOf(root);
+        var prompt = settings is UpdateExtensionSettings && IsJson(settings.ResolveOutputFormat())
+            ? new ConsolePublisherPrompt(Console.Error)
+            : new ConsolePublisherPrompt();
+        var trust = new ExtensionTrust(ExtensionAllowList.Load(projectRoot), projectRoot, prompt);
+        return (new ExtensionPackages(origin, OpenSource(settings.Source, registry), new VendoredExtensionStore(Path.Combine(root, ExtensionContractResolver.VendorFolder)), trust), registry);
+    }
+
+    internal static bool IsJson(string format) =>
+        string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) ||
+        string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal) ||
+        string.Equals(format, OutputFormats.JsonQuiet, StringComparison.Ordinal);
+
+    internal static void WriteOutcome(TextWriter output, ExtensionOutcome outcome)
     {
         var detail = outcome.Failure is null ? $"{outcome.Version} {outcome.Digest}".Trim() : $"{outcome.Failure}: {outcome.Message}";
-        Console.WriteLine($"{outcome.Status,-10} {outcome.Reference} {detail}".TrimEnd());
+        output.WriteLine($"{outcome.Status,-10} {outcome.Reference} {detail}".TrimEnd());
     }
 
     static OciExtensionRegistry Mirror(string value, RegistryHttp http)
     {
-        var uri = new Uri(value);
+        if (!ExtensionAddresses.TryRegistrySource(value, out var uri))
+        {
+            throw InvalidSource();
+        }
+
         return new(http, uri.AbsolutePath.Trim('/'), uri.Authority);
     }
+
+    static ExtensionFailure InvalidSource() => new(ExtensionFailureKind.Mismatched, "extension source", "An extension source must be a folder or an OCI location without credentials or URL options.");
 
     static ProjectEnvironment? OpenEnvironment(ExtensionSettings settings)
     {

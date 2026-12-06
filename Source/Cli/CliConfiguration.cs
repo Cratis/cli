@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.Json.Serialization;
+using Cratis.Cli.Commands.Direct;
 
 namespace Cratis.Cli;
 
@@ -46,10 +47,13 @@ public class CliConfiguration
 
     /// <summary>
     /// Gets or sets the Cratis Studio connection used by 'cratis build' and 'cratis studio'. It contains no credentials;
-    /// the builder token and the MCP client secret are in the operating system's credential store.
+    /// the builder token and the Studio sign-in grant are in the operating system's credential store.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public StudioConfiguration? Studio { get; set; }
+
+    /// <summary>Gets or sets a registered builder awaiting verification; never used for active tool or builder calls.</summary>
+    public StudioConfiguration? PendingStudio { get; set; }
 
     /// <summary>
     /// Gets the name of the active context, falling back to the default name.
@@ -68,7 +72,7 @@ public class CliConfiguration
 
     /// <summary>
     /// Gets the path to the token cache file for the given cache key.
-    /// The key should uniquely identify the context and credentials (e.g. "{contextName}_{clientId}").
+    /// Use a versioned, hashed key binding the context and client ID to the token endpoint and Chronicle origin.
     /// </summary>
     /// <param name="key">The cache key to derive the file path from.</param>
     /// <returns>The full path to the token cache file.</returns>
@@ -85,26 +89,8 @@ public class CliConfiguration
     /// <returns>The loaded <see cref="CliConfiguration"/>.</returns>
     public static CliConfiguration Load()
     {
-        var path = GetConfigPath();
-        if (!File.Exists(path))
-        {
-            return new CliConfiguration();
-        }
-
-        var json = File.ReadAllText(path);
-        using var document = JsonDocument.Parse(json);
-        var root = document.RootElement;
-
-        // Detect legacy flat format: has "defaultServer" or "clientId" but no "contexts".
-        if (root.TryGetProperty("defaultServer", out _) || root.TryGetProperty("clientId", out _))
-        {
-            if (!root.TryGetProperty("contexts", out _))
-            {
-                return MigrateLegacy(root);
-            }
-        }
-
-        return JsonSerializer.Deserialize<CliConfiguration>(json, _jsonOptions) ?? new CliConfiguration();
+        var (config, migrated) = Read();
+        return migrated ? UpdateSynchronously((latest, _) => latest) : config;
     }
 
     /// <summary>
@@ -128,9 +114,25 @@ public class CliConfiguration
     /// <summary>
     /// Saves the configuration to disk, creating the directory if needed.
     /// </summary>
-    public void Save()
+    public void Save() => Save(GetConfigPath());
+
+    internal static Task<T> Update<T>(Func<CliConfiguration, Action, T> update, CancellationToken cancellationToken) =>
+        DirectConfigurationStore.Open().Update((latest, save) => Task.FromResult(update(latest, save)), cancellationToken);
+
+    internal static T UpdateSynchronously<T>(Func<CliConfiguration, Action, T> update) =>
+        Task.Run(() => Update(update, CancellationToken.None)).GetAwaiter().GetResult();
+
+    internal static CliConfiguration LoadUnderLock()
     {
-        var path = GetConfigPath();
+        var (config, migrated) = Read();
+        if (migrated) config.Save();
+        return config;
+    }
+
+    /// <summary>Saves the configuration at a specified path with private file access.</summary>
+    /// <param name="path">The path to the configuration file.</param>
+    internal void Save(string path)
+    {
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
         if (!OperatingSystem.IsWindows())
@@ -146,12 +148,19 @@ public class CliConfiguration
         }
 
         var json = JsonSerializer.Serialize(this, _jsonOptions);
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            WindowsPrivateConfiguration.Write(path, json);
+            return;
         }
+
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+        };
 
         try
         {
@@ -176,6 +185,36 @@ public class CliConfiguration
         }
     }
 
+    internal CliContext? FindContextForUpdate(string name)
+    {
+        if (Contexts.TryGetValue(name, out var context)) return context;
+        return ActiveContextName == name ? GetCurrentContext() : null;
+    }
+
+    static (CliConfiguration Configuration, bool Migrated) Read()
+    {
+        var path = GetConfigPath();
+        if (!File.Exists(path))
+        {
+            return (new CliConfiguration(), false);
+        }
+
+        var json = File.ReadAllText(path);
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        // Detect legacy flat format: has "defaultServer" or "clientId" but no "contexts".
+        if (root.TryGetProperty("defaultServer", out _) || root.TryGetProperty("clientId", out _))
+        {
+            if (!root.TryGetProperty("contexts", out _))
+            {
+                return (MigrateLegacy(root), true);
+            }
+        }
+
+        return (JsonSerializer.Deserialize<CliConfiguration>(json, _jsonOptions) ?? new CliConfiguration(), false);
+    }
+
     /// <summary>
     /// Migrates a legacy flat config to context-based format.
     /// </summary>
@@ -196,15 +235,11 @@ public class CliConfiguration
             LoggedInUser = GetStringProperty(root, "loggedInUser")
         };
 
-        var config = new CliConfiguration
+        return new CliConfiguration
         {
             ActiveContext = DefaultContextName,
             Contexts = new Dictionary<string, CliContext> { [DefaultContextName] = ctx }
         };
-
-        // Save the migrated format immediately so we don't re-migrate every load.
-        config.Save();
-        return config;
     }
 
     static string? GetStringProperty(JsonElement root, string name)

@@ -14,7 +14,7 @@ public class an_auth_status : a_temp_config_directory
     protected JsonDocument _status = null!;
     protected int _result;
     TextWriter _previousOutput = null!;
-    StringWriter _output = null!;
+    protected StringWriter _output = null!;
     string? _previousEnvironment;
 
     void Establish()
@@ -23,7 +23,16 @@ public class an_auth_status : a_temp_config_directory
         {
             Contexts = new Dictionary<string, CliContext>
             {
-                ["default"] = new() { Server = "chronicle://production:35000", LoggedInUser = "admin", TokenServer = "production:35000", AccessToken = "private-token" }
+                ["default"] = new()
+                {
+                    Server = "chronicle://production:35000",
+                    LoggedInUser = "admin",
+                    TokenServer = "production:35000",
+                    TokenBindingVersion = ChronicleDestination.TlsBindingVersion,
+                    TokenTlsTrustBinding = ChronicleDestination.Resolve("chronicle://production")!.TlsTrustBinding,
+                    TokenExpiry = DateTimeOffset.UtcNow.AddHours(1).ToString("O"),
+                    AccessToken = "private-token"
+                }
             }
         };
         _settings = new ChronicleSettings { Output = OutputFormats.JsonCompact };
@@ -36,10 +45,15 @@ public class an_auth_status : a_temp_config_directory
 
     protected async Task Execute()
     {
+        await ExecuteStatus();
+        _status = JsonDocument.Parse(_output.ToString());
+    }
+
+    protected async Task ExecuteStatus()
+    {
         _configuration.Save();
         _result = await ((ICommand<ChronicleSettings>)new AuthStatusCommand()).ExecuteAsync(
             new CommandContext([], Substitute.For<IRemainingArguments>(), "status", null), _settings, CancellationToken.None);
-        _status = JsonDocument.Parse(_output.ToString());
     }
 
     protected override void CleanUp()

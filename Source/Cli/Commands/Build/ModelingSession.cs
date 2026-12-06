@@ -51,32 +51,21 @@ public sealed class ModelingSession(
     /// <exception cref="ModelingSessionRefused">Studio refused to connect the agent.</exception>
     public async Task<int> Run(CancellationToken cancellationToken)
     {
-        var connected = await studio(
-            "studio_connect_local_agent",
-            new JsonObject { ["eventModelId"] = options.EventModelId, ["name"] = options.Name, ["mode"] = options.Mode },
-            cancellationToken);
-        if (!IsTrue(connected?["connected"]) || connected?["sessionId"]?.ToString() is not { Length: > 0 } sessionId)
-        {
-            throw new ModelingSessionRefused(connected?["outcome"]?.ToString() is { Length: > 0 } outcome ? outcome : "Studio did not connect the agent.");
-        }
-
-        _sessionId = sessionId;
-        log($"{options.Name} is connected to the board{(options.Unattended ? ", acting without asking" : ", proposing changes for a person to confirm")}. Mention it in the board chat.");
-
+        var sessionId = await Connect(cancellationToken);
         var answered = 0;
         var agent = start(sessionId);
         try
         {
             while (!cancellationToken.IsCancellationRequested && !_ended)
             {
-                foreach (var prompt in await Poll(Idle, cancellationToken))
-                {
-                    if (_ended || cancellationToken.IsCancellationRequested) break;
-                    if (await Deliver(agent, prompt, cancellationToken)) answered++;
-                }
-
+                await AnswerPrompts(agent, () => answered++, cancellationToken);
                 if (!_ended) await _delay(PollInterval, cancellationToken);
             }
+        }
+        catch (StudioSignInRequired)
+        {
+            _ended = true;
+            throw;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -96,6 +85,31 @@ public sealed class ModelingSession(
             .Replace(session.Project, "the project", StringComparison.Ordinal));
 
     static bool IsTrue(JsonNode? node) => node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+
+    async Task<string> Connect(CancellationToken cancellationToken)
+    {
+        var connected = await studio(
+            "studio_connect_local_agent",
+            new JsonObject { ["eventModelId"] = options.EventModelId, ["name"] = options.Name, ["mode"] = options.Mode },
+            cancellationToken);
+        if (!IsTrue(connected?["connected"]) || connected?["sessionId"]?.ToString() is not { Length: > 0 } sessionId)
+        {
+            throw new ModelingSessionRefused(connected?["outcome"]?.ToString() is { Length: > 0 } outcome ? outcome : "Studio did not connect the agent.");
+        }
+
+        _sessionId = sessionId;
+        log($"{options.Name} is connected to the board{(options.Unattended ? ", acting without asking" : ", proposing changes for a person to confirm")}. Mention it in the board chat.");
+        return sessionId;
+    }
+
+    async Task AnswerPrompts(ModelingAgent agent, Action answered, CancellationToken cancellationToken)
+    {
+        foreach (var prompt in await Poll(Idle, cancellationToken))
+        {
+            if (_ended || cancellationToken.IsCancellationRequested) break;
+            if (await Deliver(agent, prompt, cancellationToken)) answered();
+        }
+    }
 
     async Task<bool> Deliver(ModelingAgent agent, ModelingPrompt prompt, CancellationToken cancellationToken)
     {
@@ -158,6 +172,12 @@ public sealed class ModelingSession(
         }
         catch (OperationCanceledException)
         {
+        }
+        catch (StudioSignInRequired)
+        {
+            _ended = true;
+            stopWorking();
+            throw;
         }
         catch (StudioMcpError error)
         {

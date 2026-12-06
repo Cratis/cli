@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.Json;
+using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Ai;
 
@@ -21,30 +22,35 @@ sealed class AiOwnershipPlan
     readonly Dictionary<string, string> _files;
     readonly HashSet<string> _pendingDeletes = [with(StringComparer.Ordinal)];
 
-    AiOwnershipPlan(DirectoryInfo project, AiOwnershipSelection selection, AiFileOperations operations)
+    AiOwnershipPlan(DirectoryInfo project, AiOwnershipSelection selection, AiFileOperations operations, List<string>? warnings)
     {
         var (previous, desired, harnesses) = selection;
         _project = project;
         _operations = operations;
         ValidateManifest(previous);
-        ValidateFiles(previous.Files.Select(file => file.Destination));
+        Previous = warnings is null ? previous : FilterManifest(previous, warnings);
+        ValidateFiles(Previous.Files.Select(file => file.Destination));
         ValidateFiles(desired.Select(asset => asset.Destination));
-        _files = previous.Files.Select(file => file.Destination).Concat(desired.Select(asset => asset.Destination))
+        _files = Previous.Files.Select(file => file.Destination).Concat(desired.Select(asset => asset.Destination))
             .Distinct(StringComparer.Ordinal).ToDictionary(destination => destination, destination => Path.Combine(project.FullName, AiCorpusSynchronizer.ManagedRoot, destination), StringComparer.Ordinal);
-        var registry = AiHarnessIntegrations.Registry(previous.Files.Select(file => file.Destination));
-        ValidateIntegrations(previous.Integrations ?? [], registry);
+        var registry = warnings is null ? AiHarnessIntegrations.Registry(Previous.Files.Select(file => file.Destination)) : null;
+        ValidateIntegrations(Previous.Integrations ?? [], registry);
         var withoutInstructions = AiHarnessIntegrations.Plan(harnesses, desired.Select(asset => asset.Destination), false).Values;
         var withInstructions = AiHarnessIntegrations.Plan(harnesses, desired.Select(asset => asset.Destination), true).Values;
         ValidateIntegrations(withoutInstructions, null);
         ValidateIntegrations(withInstructions, null);
-        _integrations = [.. previous.Integrations ?? [], .. withoutInstructions, .. withInstructions];
-        _previous = (previous.Integrations ?? []).ToDictionary(integration => integration.Path, StringComparer.Ordinal);
+        _integrations = [.. Previous.Integrations ?? [], .. withoutInstructions, .. withInstructions];
+        _previous = (Previous.Integrations ?? []).ToDictionary(integration => integration.Path, StringComparer.Ordinal);
         ValidateFiles(_files.Keys);
     }
 
-    internal static AiOwnershipPlan Create(DirectoryInfo project, AiOwnershipSelection selection, AiFileOperations operations)
+    internal string ProjectPath => _project.FullName;
+
+    internal AiInstallationManifest Previous { get; }
+
+    internal static AiOwnershipPlan Create(DirectoryInfo project, AiOwnershipSelection selection, AiFileOperations operations, List<string>? warnings = null)
     {
-        var plan = new AiOwnershipPlan(project, selection, operations);
+        var plan = new AiOwnershipPlan(project, selection, operations, warnings);
         plan.Preflight();
         operations.Ownership = plan;
         return plan;
@@ -54,8 +60,7 @@ sealed class AiOwnershipPlan
 
     internal static void Canonical(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path)) throw Invalid("path", path);
-        if (IsInvalidPath(path)) throw Invalid("path", path);
+        if (!IsCanonical(path)) throw Invalid("path", path);
     }
 
     internal static void ValidateSources(string corpus, IEnumerable<AiCorpusAsset> assets)
@@ -69,12 +74,12 @@ sealed class AiOwnershipPlan
         }
     }
 
-    internal string ReadFile(string destination)
+    internal byte[] ReadFileBytes(string destination)
     {
         var path = FilePath(destination);
         _operations.Observe("read", path);
         path = FilePath(destination);
-        return File.ReadAllText(path);
+        return File.ReadAllBytes(path);
     }
 
     internal string FilePath(string destination)
@@ -121,12 +126,11 @@ sealed class AiOwnershipPlan
 
     static void RequireNoLinks(FileSystemInfo path)
     {
-        if (path.LinkTarget is not null || IsReparsePoint(path)) throw Invalid("linked route", path.FullName);
+        if (FileSystemLinks.IsLink(path)) throw Invalid("linked route", path.FullName);
     }
 
-    static bool IsReparsePoint(FileSystemInfo path) => AiCorpusSynchronizer.PathExists(path.FullName) && File.GetAttributes(path.FullName).HasFlag(FileAttributes.ReparsePoint);
-
-    static bool IsInvalidPath(string path) => !path.IsNormalized() || HasInvalidCharacters(path) || path.Split('/').Any(InvalidComponent);
+    static bool IsCanonical(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && path.IsNormalized() && !HasInvalidCharacters(path) && !path.Split('/').Any(InvalidComponent);
 
     static bool HasInvalidCharacters(string path) => path.IndexOfAny(['\\', ':', '<', '>', '"', '|', '?', '*']) >= 0 || path.Any(char.IsControl);
 
@@ -157,10 +161,32 @@ sealed class AiOwnershipPlan
         }
     }
 
-    static bool IsProjectOwned(string path) =>
-        path.Equals("rules/project.md", StringComparison.OrdinalIgnoreCase) ||
-        path.Equals("rules/project", StringComparison.OrdinalIgnoreCase) ||
-        path.StartsWith("rules/project/", StringComparison.OrdinalIgnoreCase);
+    static AiInstallationManifest FilterManifest(AiInstallationManifest manifest, List<string> warnings)
+    {
+        var files = manifest.Files.Where(file => ShouldKeepFile(file, warnings)).ToArray();
+        var registry = AiHarnessIntegrations.Registry(files.Select(file => file.Destination));
+        var integrations = (manifest.Integrations ?? []).Where(integration =>
+        {
+            ValidateIntegrationShape(integration);
+            if (IsCanonical(integration.Path) && registry.Contains(integration)) return true;
+            warnings.Add($"Ignored AI installation manifest integration {JsonSerializer.Serialize(integration.Path)}: not a path and target installed by the CLI.");
+            return false;
+        }).ToArray();
+        return manifest with { Files = files, Integrations = integrations };
+    }
+
+    static bool ShouldKeepFile(AiManagedFile file, List<string> warnings)
+    {
+        var path = file.Destination;
+        if (path is null) throw Invalid("path", path);
+        if (CanOwnFile(path)) return true;
+        warnings.Add($"Ignored AI installation manifest file {JsonSerializer.Serialize(path)}: not a path installed by the corpus.");
+        return false;
+    }
+
+    static bool CanOwnFile(string path) => IsCanonical(path) && !IsProjectOwned(path) && AiCorpusResolver.CanInstallDestination(path);
+
+    static bool IsProjectOwned(string path) => AiProjectInstructions.IsProjectOwned($"{AiCorpusSynchronizer.ManagedRoot}/{path}");
 
     static void ValidateFiles(IEnumerable<string> files)
     {
@@ -179,11 +205,17 @@ sealed class AiOwnershipPlan
         HashSet<string> paths = [with(StringComparer.Ordinal)];
         foreach (var integration in integrations)
         {
-            if (integration is null || string.IsNullOrWhiteSpace(integration.Target)) throw Invalid("integration", integration?.Path);
+            ValidateIntegrationShape(integration);
             Canonical(integration.Path);
             if (!paths.Add(integration.Path) || registry?.Contains(integration) == false) throw Invalid("integration", integration.Path);
         }
         ValidateCollisions(paths);
+    }
+
+    static void ValidateIntegrationShape(AiManagedIntegration integration)
+    {
+        if (integration is null || string.IsNullOrWhiteSpace(integration.Target)) throw Invalid("integration", integration?.Path);
+        if (integration.Path is null) throw Invalid("path", integration.Path);
     }
 
     static void ValidateCollisions(HashSet<string> paths)
@@ -215,7 +247,7 @@ sealed class AiOwnershipPlan
     {
         foreach (var file in _files.Keys) FilePath(file);
         foreach (var integration in _integrations) IntegrationPath(integration);
-        foreach (var path in new[] { ".cratis/ai.json", ".cratis/ai.manifest.json", AiProjectInstructions.RelativePath, ".cratis/ai/rules/project", ".cratis/PROJECT.md", ".ai/PROJECT.md", ".agents/PROJECT.md" }) Route(new FileInfo(Path.Combine(_project.FullName, path)));
+        foreach (var path in new[] { ".cratis/ai.json", ".cratis/ai.manifest.json", AiSyncJournal.RelativePath, AiSyncJournal.LockPath, AiProjectInstructions.RelativePath, ".cratis/ai/rules/project", ".cratis/PROJECT.md", ".ai/PROJECT.md", ".agents/PROJECT.md" }) Route(new FileInfo(Path.Combine(_project.FullName, path)));
     }
 
     void Route(FileSystemInfo path, AiOwnershipPathKind kind = AiOwnershipPathKind.Ancillary)

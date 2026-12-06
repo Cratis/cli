@@ -23,5 +23,5 @@ public class and_the_package_is_already_cached : given_a_store
 
     [Fact] void should_resolve_from_the_cache_offline() => _second.ShouldEqual(_first);
 
-    [Fact] void should_not_re_extract() => Directory.Exists(Path.Combine(StoreRoot, "Test.Pkg", "1.1.0")).ShouldBeTrue();
+    [Fact] void should_not_re_extract() => Directory.Exists(Path.Combine(ScopeRoot(Feed), "Test.Pkg", "1.1.0")).ShouldBeTrue();
 }

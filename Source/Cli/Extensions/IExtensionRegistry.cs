@@ -39,7 +39,7 @@ public interface IExtensionDestination
     string Description { get; }
 
     /// <summary>
-    /// Copies a package, replacing an earlier copy of the same digest.
+    /// Copies a package without overwriting a conflicting copy.
     /// </summary>
     /// <param name="package">The package.</param>
     /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>

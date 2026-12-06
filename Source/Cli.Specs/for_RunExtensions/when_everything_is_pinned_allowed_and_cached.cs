@@ -10,7 +10,7 @@ public class when_everything_is_pinned_allowed_and_cached : given.an_admission
     void Establish()
     {
         Restore();
-        var key = Convert.ToBase64String(ExtensionPackageFactory.PublicKeyOf("https://github.com/cratis"));
+        var key = Convert.ToBase64String(ExtensionPackageFactory.PublicKeyOf("https://github.com/other"));
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(Project.Cache.PathOf(Pinned.Digest))!, ExtensionService.KeyFileName), key);
     }
 

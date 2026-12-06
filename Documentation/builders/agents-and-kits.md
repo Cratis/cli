@@ -29,20 +29,25 @@ cratis build run --agent claude --verify "dotnet test"
 - **A prompt** filled from the order, telling it which slices to build and where to write its outcome. The order itself is in a folder outside the project.
 - **The Screenplay session guidance**, the version Studio pins, unless you add `--no-guidance`.
 - **The kit's instructions and skills**, when the project has a kit.
-- **Tools**: Screenplay's tools on the order's model, and Studio's board tools when the organization's MCP credential is configured.
+- **Tools**: Screenplay's tools on the order's model, and Studio's board tools when Studio sign-in is configured.
 
 The agent writes the same [outcome](write-a-generator.mdx#the-outcome) a generator does. If it stops without one, the CLI asks it to go on, up to twice.
 
 An agent is never run with its permission checks switched off. It may read the project and the folders handed to it, write only the paths the kit permits, and run only the commands the kit permits and the verification commands. Web fetches are refused. No credential is written into a prompt, a file the agent reads, an outcome or the log.
 
+### Build progress
+
+For build contract 2 orders, the CLI reports preparation, building, verification and commit activity to Studio. ACP agents also supply tool-call titles and status changes while running. Message chunks, thoughts and raw tool arguments or results are not used as progress. Other agents still receive the host's lifecycle steps; generators can [append steps to a progress file](write-a-generator.mdx#optional-progress).
+
+Progress is redacted and best effort: a bounded queue may drop updates with a local diagnostic, and connection errors do not turn a successful build into a failure. Progress does not renew the lease; heartbeats continue independently. When Studio reports that the lease is gone, the CLI cancels the build and sends no outcome. Contract 1 orders behave as before, without progress requests.
+
 ### Give agents Studio's tools
 
 ```bash
-export CRATIS_STUDIO_MCP_SECRET=...   # the organization's MCP client secret
-cratis build connect --studio --organization acme --mcp-client-id <client id>
+cratis build connect --studio --organization acme
 ```
 
-The client id and secret come from **Organization settings › MCP** in Studio. The secret is read from `CRATIS_STUDIO_MCP_SECRET`, or asked for in the terminal; it is never taken on the command line. The same credential lets `cratis studio fetch` export the context of a slice, feature, event model or domain.
+Sign in through the browser and select the same organization. The CLI stores the renewable Studio grant in your OS credential store. A CLI bridge renews access for agent tools; the agent never receives the Studio bearer. Prompt confirmation and the agent’s read-tool list are unchanged.
 
 ## Build kits
 
@@ -57,6 +62,25 @@ Without a kit, a builder builds the backend of every slice type, may write anywh
 | `git` | The branch and commit message when Studio does not name them. |
 | `instructions`, `skills`, `prompt` | What an agent is told. |
 | `scaffold`, `requires`, `existingCodebase` | How `init` sets up a new or existing project. |
+
+### Build contract versions
+
+The host supports build contracts `"1"`, `"2"` and `"3"`. A kit without `contract.versions` still accepts only `"1"`; the CLI offers only versions supported by both host and kit. A compatible kit can opt into progress with:
+
+```yaml
+contract:
+  versions: ["1", "2"]
+```
+
+Studio chooses the version for each order. Build-contract versions are separate from connection-protocol versions: contract 2 progress also works over connection protocol 1.
+
+Contract 3 keeps contract 2's progress and adds removal orders. A kit that lists `"3"` in `contract.versions` accepts them.
+
+### Removal orders
+
+When slices leave the model, Studio sends a contract 3 order whose `part` is `removal`, with no slices in `scope.slices` and one `removed` entry in `changes` for each slice. Each entry carries the slice identifier, its former name when known, and the names of its declarations. These are names, not file paths: the CLI never guesses a path from a declaration name and never deletes anything itself.
+
+Your agent or generator resolves the files it built for those slices and removes them, then reports every path it deleted or edited in the outcome's `files`. A file shared with other slices stays. Removing something already gone is not a failure. Report `nothingToDo` only when everything was already absent, and `blocked` when you cannot tell which files belong to a slice. The built-in Code and Screenplay levels have no agent to resolve ownership, so they report `blocked` and remove nothing; the AI levels hand the removal to the agent. The CLI commits the deletions with only the files you reported. A normal build order can also carry `removed` changes, and its agent is told to clean those up too.
 
 ### Install a kit
 

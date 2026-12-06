@@ -30,60 +30,14 @@ public static class BuildProcess
     /// <param name="onLine">Receives each line of output as it is written, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Kills the process and its children.</param>
     /// <returns>What it came to.</returns>
-    public static async Task<BuildProcessResult> Run(
+    public static Task<BuildProcessResult> Run(
         string program,
         IEnumerable<string> arguments,
         string workingDirectory,
         IReadOnlyDictionary<string, string>? environment = null,
         string? input = null,
         Action<string>? onLine = null,
-        CancellationToken cancellationToken = default)
-    {
-        var start = new ProcessStartInfo(program)
-        {
-            WorkingDirectory = workingDirectory,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        foreach (var (name, value) in environment ?? new Dictionary<string, string>()) start.Environment[name] = value;
-
-        using var process = new Process { StartInfo = start };
-        var output = new StringBuilder();
-        var error = new StringBuilder();
-        process.OutputDataReceived += (_, line) => Append(output, line.Data, onLine);
-        process.ErrorDataReceived += (_, line) => Append(error, line.Data, onLine);
-
-        try
-        {
-            process.Start();
-        }
-        catch (System.ComponentModel.Win32Exception exception)
-        {
-            return new(127, string.Empty, $"{program} could not be started: {exception.Message}");
-        }
-
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        if (input is not null) await process.StandardInput.WriteAsync(input);
-        process.StandardInput.Close();
-
-        try
-        {
-            await process.WaitForExitAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
-            throw;
-        }
-
-        return new(process.ExitCode, output.ToString(), error.ToString());
-    }
+        CancellationToken cancellationToken = default) => Execute(BuildChildEnvironment.Start(program, arguments, workingDirectory, environment), input, onLine, cancellationToken);
 
     /// <summary>
     /// Runs a command line through the platform's shell, the way a kit's verification commands and an exec hook are written.
@@ -103,6 +57,69 @@ public static class BuildProcess
         OperatingSystem.IsWindows()
             ? Run("cmd.exe", ["/d", "/s", "/c", command], workingDirectory, environment, null, onLine, cancellationToken)
             : Run("/bin/sh", ["-c", command], workingDirectory, environment, null, onLine, cancellationToken);
+
+    internal static async Task<BuildProcessResult> Execute(ProcessStartInfo start, string? input, Action<string>? onLine, CancellationToken cancellationToken, bool preserveOutput = false)
+    {
+        using var process = new Process { StartInfo = start };
+        var output = new StringBuilder();
+        var error = new StringBuilder();
+        process.OutputDataReceived += (_, line) => Append(output, line.Data, onLine);
+        process.ErrorDataReceived += (_, line) => Append(error, line.Data, onLine);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            process.Start();
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            return new(127, string.Empty, $"{start.FileName} could not be started: {exception.Message}");
+        }
+
+        // A machine-readable response may distinguish CR/LF or an initial BOM from the expected value.
+        using var exactOutput = preserveOutput
+            ? new StreamReader(process.StandardOutput.BaseStream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false, leaveOpen: true)
+            : null;
+        var rawOutput = exactOutput?.ReadToEndAsync(cancellationToken);
+        if (!preserveOutput) process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        // Kill the reader even if an in-flight OS pipe write cannot itself be interrupted by the token.
+        await using var stopOnCancellation = cancellationToken.UnsafeRegister(static state => Stop((Process)state!), process);
+        await using var inputPipe = process.StandardInput.BaseStream;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (input is not null)
+            {
+                await process.StandardInput.WriteAsync(input.AsMemory(), cancellationToken);
+                await process.StandardInput.FlushAsync(cancellationToken);
+            }
+
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(process.ExitCode, rawOutput is null ? output.ToString() : await rawOutput, error.ToString());
+        }
+        catch (IOException)
+        {
+            Stop(process);
+            cancellationToken.ThrowIfCancellationRequested();
+            throw;
+        }
+    }
+
+    static void Stop(Process process)
+    {
+        try
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // The process may exit concurrently. Do not replace the cancellation or I/O failure.
+        }
+    }
 
     static void Append(StringBuilder builder, string? line, Action<string>? onLine)
     {
