@@ -17,6 +17,11 @@ public sealed record StageRuntimeStatus(string State, string? Engine = null, IRe
     public IReadOnlyList<StageRuntimeNote>? Notes { get; init; }
 
     /// <summary>
+    /// Gets the artifacts the Stage refused without blocking the model, reported by newer Stage images. Empty for older images.
+    /// </summary>
+    public IReadOnlyList<StageRuntimeRefusal>? Refusals { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether runtime admission has refused the model.
     /// </summary>
     public bool IsUnsupported => string.Equals(State, "unsupported", StringComparison.Ordinal);
@@ -52,11 +57,11 @@ public sealed record StageRuntimeStatus(string State, string? Engine = null, IRe
         try
         {
             var status = JsonSerializer.Deserialize<StageRuntimeStatus>(body, JsonSerializerOptions.Web);
-            return status is not null && (status.IsPending || status.IsUnsupported || string.Equals(status.State, "ready", StringComparison.Ordinal)) &&
+            var recognized = status is not null && (status.IsPending || status.IsUnsupported || string.Equals(status.State, "ready", StringComparison.Ordinal)) &&
                 status.Issues?.Any(issue => issue is null || issue.Capability is null || issue.Artifact is null || issue.Details is null) != true &&
-                status.Notes?.Any(note => note is null || note.Code is null || note.Message is null) != true
-                    ? status
-                    : null;
+                status.Notes?.Any(note => note is null || note.Code is null || note.Message is null) != true;
+            if (!recognized) return null;
+            return status!.Refusals is null ? status : status with { Refusals = [.. status.Refusals.Where(IsComplete)] };
         }
         catch (JsonException)
         {
@@ -64,4 +69,7 @@ public sealed record StageRuntimeStatus(string State, string? Engine = null, IRe
             return null;
         }
     }
+
+    static bool IsComplete(StageRuntimeRefusal? refusal) =>
+        refusal is { Kind: not null, Artifact: not null, Capability: not null, Details: not null };
 }

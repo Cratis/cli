@@ -32,6 +32,7 @@ namespace Cratis.Cli.Commands.Run;
 [CliExample("run", "./screenplays", "-e", "staging")]
 [CliExample("run", "./screenplays", "--auth-port", "8090", "--lobby-port", "8091")]
 [CliExample("run", "./screenplays", "--detach", "--output", "json")]
+[CliExample("run", "./screenplays", "--verify", "-o", "json")]
 [LlmOption("--tag", "string", "The cratis/stage image tag to run (default: the Stage version this CLI renders with).")]
 [LlmOption("--stage-setting", "string[]", "Repeatable Stage configuration KEY=VALUE, for example Sandbox:Users=true. Colon-separated keys relative to Stage; mapped to Stage__ environment variables. Not for secrets. Modeled users in Docker also need Sandbox:UsersAllowRemote=true; incompatible with AuthProxy.")]
 [LlmOption("--engine", "string", "Stage runtime engine: semantic (default) or eventmodel (explicit fallback), case-insensitive. A refused model exits without switching engines.")]
@@ -46,9 +47,14 @@ namespace Cratis.Cli.Commands.Run;
 [LlmOption("--ante-tag", "string", "The ghcr.io/cratis/ante image tag to run when the model declares onboarding (default: 1.6.0).")]
 [LlmOption("--verbose", "bool", "Stream the container's output instead of showing startup progress.")]
 [LlmOption("--detach", "bool", "Wait until the Stage is ready, print its addresses and the container name, and exit with the sandbox left running; stop it with 'cratis stop'. Refused for models with authentication, onboarding, extensions or --sample-data.")]
+[LlmOption("--verify", "bool", "Verify the model in a disposable sandbox and write exactly one JSON report (schema cratis.run.verify/1): compile, Cratis target admission, Stage ready with no refused artifacts, specs, an optional command and query call, and a confirmed stop. Exit 0 passed, 1 a defect, 2 Docker unavailable, 3 sandbox failure or timeout, 5 model refused, 8 inconclusive or interrupted.")]
+[LlmOption("--verify-command", "string", "With --verify, call this command once on the running Stage (a name from /stage/routes).")]
+[LlmOption("--verify-args", "string", "With --verify-command, the JSON object sent as the command body (default: {}).")]
+[LlmOption("--verify-query", "string", "With --verify, call this query once on the running Stage (a name from /stage/routes).")]
+[LlmOption("--verify-params", "string", "With --verify-query, a JSON object of scalar values sent as the query string.")]
 [LlmOption("--timeout", "int", "Seconds to wait for the Stage to become ready before stopping it and exiting with a server error (default: 300 with --detach; foreground runs wait indefinitely unless set). With --detach, pulling the image is not counted.")]
 [LlmOption("--sample-data", "string", "Seed user-authored sample data into the disposable semantic sandbox. Optional PACK overrides profile bindings and active pack; omitted PACK uses them. Scalar projections only; collection properties remain empty (Cratis/Screenplay#1000). Does not change rendered production applications.")]
-public class RunCommand : AsyncCommand<RunSettings>
+public partial class RunCommand : AsyncCommand<RunSettings>
 {
     /// <summary>
     /// How long to wait for the container to go away on its own after the command is interrupted, before
@@ -82,6 +88,8 @@ public class RunCommand : AsyncCommand<RunSettings>
     public override async Task<int> ExecuteAsync(CommandContext context, RunSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
+        if (settings.Verify) return await Verify(settings, format, cancellationToken);
+
         var input = RunInput.Resolve(settings.Path ?? Directory.GetCurrentDirectory());
 
         if (input.Target is not { } target)
@@ -338,7 +346,7 @@ public class RunCommand : AsyncCommand<RunSettings>
     {
         var settings = launch.Settings;
         var warnings = await StageAdmissionWarnings.Fetch(new Uri($"{launch.Endpoints.Api}/stage/semantic/admission"), cancellationToken);
-        RunOutput.WriteReady(launch.Format, new(session.Startup, launch.Target.FullName, launch.Endpoints, session.RuntimeStatus?.Engine, session.RuntimeStatus?.Notes, launch.Stack, settings.Detach ? session.Name : null) { Warnings = [.. warnings.Select(launch.SourceLocation.Translate)] }, settings.Verbose);
+        RunOutput.WriteReady(launch.Format, new(session.Startup, launch.Target.FullName, launch.Endpoints, session.RuntimeStatus?.Engine, session.RuntimeStatus?.Notes, launch.Stack, settings.Detach ? session.Name : null) { Warnings = [.. warnings.Select(launch.SourceLocation.Translate)], Refusals = session.RuntimeStatus?.Refusals ?? [] }, settings.Verbose);
         if (!settings.Detach) return await WaitForRunExit(session, host, launch.Format, cancellationToken);
 
         session.Detach();
@@ -628,16 +636,9 @@ public class RunCommand : AsyncCommand<RunSettings>
         }
     }
 
-    sealed record StackPreparation(RunStackPlan? Stack, DirectoryInfo? Directory, int ExitCode)
-    {
-        public PreparedExtensions? Extensions { get; init; }
-    }
+    internal sealed record PreparedExtensions(StageExtensions Plan, StageExtensionFiles Files);
 
-    sealed record PreparedExtensions(StageExtensions Plan, StageExtensionFiles Files);
-
-    sealed record ExtensionPreparation(ModelRequirements Requirements, RunEnvironment Environment, RunExtensionAdmitted Admitted);
-
-    sealed record RunLaunch(FileSystemInfo Target, RunSettings Settings, string Format)
+    internal sealed record RunLaunch(FileSystemInfo Target, RunSettings Settings, string Format)
     {
         public RunSourceLocation SourceLocation => new(Target, SampleDataFile is not null);
         public StagePackageMounts? Packages { get; init; }
@@ -649,4 +650,11 @@ public class RunCommand : AsyncCommand<RunSettings>
         public PreparedExtensions? Extensions { get; init; }
         public string? Name { get; init; }
     }
+
+    sealed record StackPreparation(RunStackPlan? Stack, DirectoryInfo? Directory, int ExitCode)
+    {
+        public PreparedExtensions? Extensions { get; init; }
+    }
+
+    sealed record ExtensionPreparation(ModelRequirements Requirements, RunEnvironment Environment, RunExtensionAdmitted Admitted);
 }
