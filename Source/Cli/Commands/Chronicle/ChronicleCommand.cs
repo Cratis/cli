@@ -167,8 +167,8 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
     /// A call such as performing a recommendation that does not exist no longer surfaces an
     /// <see cref="RpcException"/> to the connection-level handler — the command itself has to inspect the
     /// result or a failure is silently reported as success. This inspects the result and, on failure, writes the
-    /// server's message to the error stream and returns <see cref="ExitCodes.ServerError"/>. On success it
-    /// returns <see langword="null"/> so the caller can continue with its normal success path.
+    /// authorization or validation message to the error stream; exception text is replaced by a fixed message and the correlation ID.
+    /// It then returns <see cref="ExitCodes.ServerError"/>. On success it returns <see langword="null"/> so the caller can continue with its normal success path.
     /// </remarks>
     /// <param name="result">The command result returned by the Chronicle server.</param>
     /// <param name="format">The resolved output format.</param>
@@ -190,9 +190,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
             return null;
         }
 
-        var message = DescribeFailure(result.ExceptionMessages, result.AuthorizationFailureReason, result.ValidationResults.Select(_ => _.Message));
-        OutputFormatter.WriteError(format, $"Server error: {message}", AdministratorRequired.HintFor(requiresAdministrator, result.IsAuthorized), ExitCodes.ServerErrorCode);
-        return ExitCodes.ServerError;
+        return ReportFailedCommand(format, requiresAdministrator, result.IsAuthorized, result.CorrelationId, result.ExceptionMessages, result.AuthorizationFailureReason, result.ValidationResults.Select(_ => _.Message));
     }
 
     /// <summary>
@@ -214,10 +212,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
             return null;
         }
 
-        const string failure = "Server error: The Chronicle server could not complete the query.";
-        var message = result.CorrelationId == Guid.Empty
-            ? failure
-            : $"{failure} Correlation ID: {result.CorrelationId}.";
+        var message = WithCorrelationId("Server error: The Chronicle server could not complete the query.", result.CorrelationId);
         OutputFormatter.WriteError(format, message, AdministratorRequired.HintFor(requiresAdministrator, result.IsAuthorized), ExitCodes.ServerErrorCode);
         return ExitCodes.ServerError;
     }
@@ -247,10 +242,7 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
             return null;
         }
 
-        var message = DescribeFailure(result.ExceptionMessages, result.AuthorizationFailureReason, result.ValidationResults.Select(_ => _.Message));
-
-        OutputFormatter.WriteError(format, $"Server error: {message}", AdministratorRequired.HintFor(requiresAdministrator, result.IsAuthorized), ExitCodes.ServerErrorCode);
-        return ExitCodes.ServerError;
+        return ReportFailedCommand(format, requiresAdministrator, result.IsAuthorized, result.CorrelationId, result.ExceptionMessages, result.AuthorizationFailureReason, result.ValidationResults.Select(_ => _.Message));
     }
 
     /// <summary>
@@ -341,14 +333,20 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
             ? ("Invalid CLI configuration", "Check the active CLI configuration file.")
             : ("Invalid Chronicle server connection string", "Check the active context and --server value.");
 
-    static string DescribeFailure(IEnumerable<string> exceptionMessages, string? authorizationFailure, IEnumerable<string> validationMessages)
+    static int ReportFailedCommand(string format, bool requiresAdministrator, bool isAuthorized, Guid correlationId, IEnumerable<string> exceptionMessages, string? authorizationFailure, IEnumerable<string> validationMessages)
     {
-        var exceptions = exceptionMessages.ToArray();
-        if (exceptions.Length > 0)
-        {
-            return string.Join("; ", exceptions);
-        }
+        var message = exceptionMessages.Any()
+            ? WithCorrelationId("Server error: The Chronicle server could not complete the command.", correlationId)
+            : $"Server error: {DescribeFailure(authorizationFailure, validationMessages)}";
+        OutputFormatter.WriteError(format, message, AdministratorRequired.HintFor(requiresAdministrator, isAuthorized), ExitCodes.ServerErrorCode);
+        return ExitCodes.ServerError;
+    }
 
+    static string WithCorrelationId(string failure, Guid correlationId) =>
+        correlationId == Guid.Empty ? failure : $"{failure} Correlation ID: {correlationId}.";
+
+    static string DescribeFailure(string? authorizationFailure, IEnumerable<string> validationMessages)
+    {
         if (authorizationFailure is { Length: > 0 })
         {
             return authorizationFailure;

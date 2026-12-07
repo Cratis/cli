@@ -19,6 +19,6 @@ public class and_the_failure_is_another_error : given.an_administrative_command_
     async Task Because() => _result = await AddUser();
 
     [Fact] void should_report_a_server_error() => _result.ShouldEqual(ExitCodes.ServerError);
-    [Fact] void should_surface_the_message() => _error.ToString().ShouldContain("already exists");
+    [Fact] void should_not_surface_the_exception_text() => _error.ToString().ShouldNotContain("already exists");
     [Fact] void should_not_mention_the_login() => _error.ToString().ShouldNotContain("login");
 }

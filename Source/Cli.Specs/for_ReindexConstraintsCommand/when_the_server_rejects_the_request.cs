@@ -17,6 +17,7 @@ public class when_the_server_rejects_the_request : given.a_reindex_context
     Task Because() => Run("Nope");
 
     [Fact] void should_return_a_server_error() => _result.ShouldEqual(ExitCodes.ServerError);
-    [Fact] void should_report_the_server_message() => _error.ToString().ShouldContain("Unknown constraint");
+    [Fact] void should_report_that_the_command_failed() => _error.ToString().ShouldContain("could not complete the command");
+    [Fact] void should_not_expose_the_exception_text() => _error.ToString().ShouldNotContain("Unknown constraint");
     [Fact] void should_not_announce_a_job() => _output.ToString().ShouldNotContain(_jobId.ToString());
 }

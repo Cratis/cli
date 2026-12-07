@@ -14,6 +14,7 @@ public class and_the_kernel_fails_the_deletion : given.a_delete_job_command
     async Task Because() => _result = await Delete();
 
     [Fact] void should_report_a_server_error() => _result.ShouldEqual(ExitCodes.ServerError);
-    [Fact] void should_surface_the_server_failure() => _error.ToString().ShouldContain("Deletion could not be persisted");
+    [Fact] void should_report_that_the_command_failed() => _error.ToString().ShouldContain("could not complete the command");
+    [Fact] void should_not_expose_the_exception_text() => _error.ToString().ShouldNotContain("Deletion could not be persisted");
     [Fact] void should_not_report_success() => _output.ToString().ShouldBeEmpty();
 }
