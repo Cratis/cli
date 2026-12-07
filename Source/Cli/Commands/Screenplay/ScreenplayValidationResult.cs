@@ -25,6 +25,12 @@ internal static class ScreenplayValidationResult
             return;
         }
 
+        if (string.Equals(format, OutputFormats.Plain, StringComparison.Ordinal))
+        {
+            WritePlain(targetPath, validated, gate, success);
+            return;
+        }
+
         OutputFormatter.WriteObject(
             format,
             new
@@ -118,6 +124,35 @@ internal static class ScreenplayValidationResult
             ? "Fix the reported errors and warnings in the Screenplay document"
             : "Fix the reported errors in the Screenplay document";
         OutputFormatter.WriteError(format, message, suggestion, ExitCodes.ValidationErrorCode);
+    }
+
+    static void WritePlain(string targetPath, ValidatedScreenplay validated, EffectiveValidationGate gate, bool success)
+    {
+        var errors = validated.Diagnostics.Count(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error);
+        var warnings = validated.Diagnostics.Count(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Warning);
+        var information = validated.Diagnostics.Count - errors - warnings;
+        var status = (success, validated.Executable) switch
+        {
+            (false, _) => "invalid",
+            (_, null) => "valid",
+            _ => "valid and executable"
+        };
+        var checkedPart = validated.Executable is null ? "source only" : "source and executable binding";
+        Console.WriteLine($"{status} {targetPath}: {validated.FileCount} file(s), {errors} error(s), {warnings} warning(s), {information} information; {checkedPart}");
+        if (validated.Scoped is { } scope)
+        {
+            var warningsAsErrors = gate.WarningsAsErrors.Value;
+            var wholeValid = scope.WholeApplicationErrorCount == 0 && (!warningsAsErrors || scope.WholeApplicationWarningCount == 0);
+            Console.WriteLine($"whole application {(wholeValid ? "valid" : "invalid")}: {scope.WholeApplicationErrorCount} error(s), {scope.WholeApplicationWarningCount} warning(s)");
+        }
+        if (!validated.Checks.Selected.IsEmpty)
+        {
+            Console.WriteLine($"completeness {validated.CompletenessStatus}: {string.Join(", ", validated.Checks.Selected.Select(CheckName).Order(StringComparer.Ordinal))}");
+        }
+        if (validated.CompletenessNote is not null)
+        {
+            Console.WriteLine(validated.CompletenessNote);
+        }
     }
 
     static string CheckName(CompletenessCheck check) => check switch

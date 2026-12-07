@@ -28,6 +28,21 @@ public class and_diagnostics_are_filtered : given.a_completeness_cli_process
     }
 
     [Theory]
+    [InlineData("plain")]
+    public async Task should_write_the_plain_summary_on_one_line(string format)
+    {
+        WriteInformationalModel();
+        _format = format;
+
+        await Run("--executable", "--min-severity", "warning");
+
+        var lines = _output.ReplaceLineEndings("\n").Trim('\n').Split('\n');
+        lines.Length.ShouldEqual(1);
+        lines[0].ShouldContain("valid and executable ");
+        lines[0].ShouldContain(": 1 file(s), 0 error(s), 0 warning(s), 2 information; source and executable binding");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task should_keep_the_json_fields_and_count_only_hidden_diagnostics(bool hideInformation)

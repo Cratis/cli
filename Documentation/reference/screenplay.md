@@ -730,12 +730,12 @@ Projects:    Library.Api, Library.Domain, Library.ReadModels
 
 Anything the generator cannot express in Screenplay is reported rather than silently dropped — a projection operator with no counterpart, a validator rule that has no equivalent, a construct only available as compiled metadata because it lives in a referenced package.
 
-Diagnostics go to **standard error**, most severe first, so redirecting standard output to a `.play` file never mixes them in. Table output groups diagnostics by severity. With `-o plain`, each diagnostic occupies one line. A model address, when available instead of a file and position, appears before the code:
+Diagnostics go to **standard error**, most severe first, so redirecting standard output to a `.play` file never mixes them in. Table output groups diagnostics by severity. With `-o plain`, each diagnostic occupies one line as `severity CODE location: message`. A model address, when available instead of a file and position, is the location:
 
 ```text
-Library.Lending.Reserving SP0203 projection uses $combine, which has no Screenplay counterpart
-Library.Authors SP0110 command handler body is not available in this compilation
-Library.Authors.Registration SP0141 validator rule Must() cannot be expressed
+error SP0203 Library.Lending.Reserving: projection uses $combine, which has no Screenplay counterpart
+warning SP0110 Library.Authors: command handler body is not available in this compilation
+warning SP0141 Library.Authors.Registration: validator rule Must() cannot be expressed
 ```
 
 Text output flushes stage-start and stage-completion messages to standard error for workspace/project loading, resource source preparation, compilation/source generators, and Screenplay generation. Workspace loading includes MSBuild's design-time resource targets: Roslyn does not expose their individual progress. The separate resource source preparation stage adds any missing generated resource sources before compilation. Progress uses fixed labels, not evaluated properties, environment values, or configuration. An interrupted stage reports `incomplete` where cancellation can unwind it; synchronous MSBuild or generator work may take time to observe cancellation. Cancellation does not accept or write the generated document. JSON and quiet modes suppress progress.
@@ -1173,7 +1173,7 @@ error PLAY0027 MyApp.play(5,5): Invalid slice declaration 'slice Reserving' - ex
 error PLAY0166 MyApp.play(787,11): Unknown event 'InvitationToJoinAdaAccepted' - declare it with 'event InvitationToJoinAdaAccepted'
 ```
 
-Use `--min-severity error` for errors only, `--min-severity warning` for warnings and errors, or `--min-severity information` (the default) for all diagnostics. If diagnostics are hidden, text output includes one line with their count. With `-o json` or `-o json-compact`, the diagnostic object instead contains the filtered `diagnostics` array and adds a `suppressed` count when nonzero. The filter affects output only, not the totals, validation gates, or exit codes.
+Use `--min-severity error` for errors only, `--min-severity warning` for warnings and errors, or `--min-severity information` (the default) for all diagnostics. If diagnostics are hidden, text output includes one line with their count. With `-o plain`, the validation summary is also one line, for example `valid ./plays: 1 file(s), 0 error(s), 0 warning(s), 4 information; source only`. With `-o json` or `-o json-compact`, the diagnostic object instead contains the filtered `diagnostics` array and adds a `suppressed` count when nonzero. The filter affects output only, not the totals, validation gates, or exit codes.
 
 **Warnings and information do not fail the command by default. An error does.** Pass `--warnings-as-errors` when a CI gate must also reject compiler warnings.
 
