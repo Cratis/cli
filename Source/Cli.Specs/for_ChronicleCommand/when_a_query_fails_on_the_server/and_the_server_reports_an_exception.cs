@@ -4,9 +4,9 @@
 using Cratis.Chronicle.Contracts.Queries;
 using Cratis.Chronicle.Contracts.Security;
 
-namespace Cratis.Cli.for_ChronicleCommand;
+namespace Cratis.Cli.for_ChronicleCommand.when_a_query_fails_on_the_server;
 
-public class when_a_query_fails_on_the_server : when_administrator_is_required.given.an_administrative_command_context
+public class and_the_server_reports_an_exception : when_administrator_is_required.given.an_administrative_command_context
 {
     const string ServerDetail = "Internal user query detail";
     const string ValidationDetail = "Internal user query validation detail";
