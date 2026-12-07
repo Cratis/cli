@@ -32,6 +32,7 @@ public class ExtensionPackageVerification(ExtensionVerifier verifier, Func<strin
     /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
     /// <returns>The report.</returns>
     /// <exception cref="ExtensionFailure">Thrown when the package cannot be fetched or trusted.</exception>
+    /// <exception cref="InvalidDataException">Thrown when the package cannot be laid out unambiguously.</exception>
     public async Task<ExtensionVerifyReport> VerifyReference(string reference, string? range, ExtensionLockEntry? locked, ExtensionVerifyOptions options, CancellationToken cancellationToken)
     {
         RegistryPackage package;
@@ -42,18 +43,44 @@ public class ExtensionPackageVerification(ExtensionVerifier verifier, Func<strin
         catch (ExtensionFailure failure) when (failure.Kind == ExtensionFailureKind.Mismatched && locked is not null)
         {
             var finding = new VerifyDiagnostic(ExtensionVerifyCodes.DigestsCheck, ExtensionVerifyCodes.DigestMismatch, VerifySeverity.Error, failure.Message);
-            return new(reference, [.. ExtensionVerifyCodes.Checks.Select(check => check == ExtensionVerifyCodes.DigestsCheck ? new VerifyCheckResult(check, VerifyStatus.Failed, [finding]) : new VerifyCheckResult(check, VerifyStatus.NotApplicable, []))]);
+            return Refused(reference, finding);
         }
 
+        var target = $"{package.Resolved} {package.Version}";
         var folder = Path.Combine(Path.GetTempPath(), "cratis-extension-verify", Guid.NewGuid().ToString("N"));
         try
         {
             ExtensionPackageExtractor.Extract(package, folder);
-            return await verifier.Verify($"{package.Resolved} {package.Version}", folder, options with { PackageDigest = package.Digest, PackageVersion = package.Version, Locked = locked }, cancellationToken);
+            var root = ExtensionVerifier.FindRoot(folder);
+            if (root is null)
+            {
+                // OCI parts are named by digest, so a titled contract layer may not have been extracted.
+                await File.WriteAllBytesAsync(Path.Combine(folder, ExtensionVerifier.ContractFile), package.Contract, cancellationToken);
+            }
+            else
+            {
+                var contract = await File.ReadAllBytesAsync(Path.Combine(root, ExtensionVerifier.ContractFile), cancellationToken);
+                if (!contract.AsSpan().SequenceEqual(package.Contract))
+                {
+                    return Refused(target, new(
+                        ExtensionVerifyCodes.DigestsCheck,
+                        ExtensionVerifyCodes.ContractHashMismatch,
+                        VerifySeverity.Error,
+                        "The contract the package lays out differs from the contract admitted for it.",
+                        ExtensionVerifier.ContractFile));
+                }
+            }
+
+            return await verifier.Verify(target, folder, options with { PackageDigest = package.Digest, PackageVersion = package.Version, Locked = locked }, cancellationToken);
         }
         finally
         {
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
     }
+
+    static ExtensionVerifyReport Refused(string target, VerifyDiagnostic finding) =>
+        new(target, [.. ExtensionVerifyCodes.Checks.Select(check => check == ExtensionVerifyCodes.DigestsCheck
+            ? new VerifyCheckResult(check, VerifyStatus.Failed, [finding])
+            : new VerifyCheckResult(check, VerifyStatus.NotApplicable, []))]);
 }
