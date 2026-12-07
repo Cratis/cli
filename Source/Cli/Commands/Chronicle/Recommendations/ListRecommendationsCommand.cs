@@ -22,6 +22,16 @@ public class ListRecommendationsCommand : ChronicleCommand<EventStoreSettings>
             Namespace = settings.ResolveNamespace()
         });
 
+        if (!recommendations.IsSuccess)
+        {
+            const string failure = "Server error: Could not list recommendations.";
+            var message = recommendations.CorrelationId == Guid.Empty
+                ? failure
+                : $"{failure} Correlation ID: {recommendations.CorrelationId}.";
+            OutputFormatter.WriteError(format, message, null, ExitCodes.ServerErrorCode);
+            return ExitCodes.ServerError;
+        }
+
         var list = (recommendations.Data ?? []).ToList();
 
         OutputFormatter.Write(
