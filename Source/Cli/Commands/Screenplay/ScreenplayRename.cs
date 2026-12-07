@@ -10,7 +10,7 @@ internal static class ScreenplayRename
     internal static ScreenplayRenameOutcome Run(string folder, RenameScreenplaySettings request, IScreenplayMcpRunner runner)
     {
         var path = AiProjectPaths.PhysicalRoot(folder);
-        using var session = new ScreenplayMcpSession(runner);
+        using var session = new ScreenplayMcpSession(runner, path);
         session.Initialize();
         var workspace = session.Call("open-workspace", new { path });
         var expectedRevision = workspace.GetProperty("revision").GetString();

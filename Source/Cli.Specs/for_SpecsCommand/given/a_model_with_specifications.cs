@@ -85,11 +85,13 @@ public class a_model_with_specifications : Specification
         ScreenplayRename.Run(_root, new() { Address = RejectionSpecification, NewName = "RefusingAShortCode" }, new ScreenplayMcpRunner())
             .ExitCode.ShouldEqual(0);
 
-    protected async Task<CommandOutcome> Run(params string[] arguments)
+    protected Task<CommandOutcome> Run(params string[] arguments) => RunFrom(_root, arguments);
+
+    protected static async Task<CommandOutcome> RunFrom(string directory, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
         {
-            WorkingDirectory = _root,
+            WorkingDirectory = directory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false

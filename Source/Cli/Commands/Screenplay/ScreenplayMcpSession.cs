@@ -13,9 +13,9 @@ internal sealed class ScreenplayMcpSession : IDisposable
     readonly Task _server;
     int _id;
 
-    internal ScreenplayMcpSession(IScreenplayMcpRunner runner)
+    internal ScreenplayMcpSession(IScreenplayMcpRunner runner, string root)
     {
-        _server = Task.Run(() => Serve(runner));
+        _server = Task.Run(() => Serve(runner, root));
     }
 
     public void Dispose()
@@ -70,13 +70,13 @@ internal sealed class ScreenplayMcpSession : IDisposable
         content.TryGetProperty("failureKind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() != "StaleRevision" &&
         !content.TryGetProperty("proposalId", out _);
 
-    void Serve(IScreenplayMcpRunner runner)
+    void Serve(IScreenplayMcpRunner runner, string root)
     {
         try
         {
             using var input = new RequestReader(_requests);
             using var output = new ResponseWriter(_responses);
-            runner.Run(null, input, output);
+            runner.Run(root, input, output);
         }
         finally
         {
