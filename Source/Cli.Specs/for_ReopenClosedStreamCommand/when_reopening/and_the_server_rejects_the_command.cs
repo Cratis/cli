@@ -8,10 +8,10 @@ namespace Cratis.Cli.for_ReopenClosedStreamCommand.when_reopening;
 public class and_the_server_rejects_the_command : given.a_reopen_closed_stream_command
 {
     [Theory]
-    [InlineData("authorization")]
-    [InlineData("validation")]
-    [InlineData("exception")]
-    async Task should_not_trust_the_response_of_a_failed_command(string failure)
+    [InlineData("authorization", "Authenticated principal required")]
+    [InlineData("validation", "Authenticated principal required")]
+    [InlineData("exception", "could not complete the command")]
+    async Task should_not_trust_the_response_of_a_failed_command(string failure, string reported)
     {
         switch (failure)
         {
@@ -29,7 +29,7 @@ public class and_the_server_rejects_the_command : given.a_reopen_closed_stream_c
 
         var result = await Execute();
         result.ShouldEqual(ExitCodes.ServerError);
-        _error.ToString().ShouldContain("Authenticated principal required");
+        _error.ToString().ShouldContain(reported);
         _output.ToString().ShouldBeEmpty();
     }
 }
