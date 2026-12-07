@@ -12,6 +12,6 @@ public class EnvChangeSecretsProviderSettings : EnvironmentSettings
     /// Gets or sets the target provider.
     /// </summary>
     [CommandArgument(0, "<PROVIDER>")]
-    [Description("Target secrets provider: passphrase, azurekeyvault://<vault> or hashivault://<address>/<mount>[/<path>]")]
+    [Description("Target secrets provider: passphrase, azurekeyvault://<vault>[/<prefix>] or hashivault://<address>/<mount>[/<path>]")]
     public string Provider { get; set; } = string.Empty;
 }

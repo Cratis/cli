@@ -9,7 +9,7 @@ internal sealed record SecretStore(SecretsProviderKind Kind, Uri? Endpoint, stri
 {
     public static SecretStore From(SecretsProviderSpec spec, string? specification = null) => spec.Kind switch
     {
-        SecretsProviderKind.AzureKeyVault => new(spec.Kind, AzureKeyVaultSecrets.ToUri(spec.Target), string.Empty, string.Empty, specification ?? spec.Text),
+        SecretsProviderKind.AzureKeyVault => new(spec.Kind, AzureKeyVaultSecrets.ToUri(SecretsProviderSpec.ParseAzureTarget(spec.Target).Vault), string.Empty, string.Empty, specification ?? spec.Text),
         SecretsProviderKind.HashiCorpVault => Vault(spec, specification ?? spec.Text),
         _ => new(spec.Kind, null, string.Empty, string.Empty, specification ?? spec.Text)
     };

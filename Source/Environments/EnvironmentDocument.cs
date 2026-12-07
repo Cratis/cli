@@ -14,7 +14,7 @@ public class EnvironmentDocument
     public const string PassphraseProvider = "passphrase";
 
     /// <summary>
-    /// Gets or sets the secrets provider: <c language="csharp">passphrase</c>, <c language="csharp">azurekeyvault://&lt;vault&gt;</c> or <c language="csharp">hashivault://&lt;address&gt;/&lt;mount&gt;[/&lt;path&gt;]</c>.
+    /// Gets or sets the secrets provider: <c language="csharp">passphrase</c>, <c language="csharp">azurekeyvault://&lt;vault&gt;[/&lt;prefix&gt;]</c> or <c language="csharp">hashivault://&lt;address&gt;/&lt;mount&gt;[/&lt;path&gt;]</c>.
     /// </summary>
     public string SecretsProvider { get; set; } = PassphraseProvider;
 

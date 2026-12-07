@@ -45,8 +45,7 @@ internal sealed class SecretCleanupJournal
         foreach (var entry in _scheduled)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var kind = SecretsProviderSpec.Parse(entry.Provider).Kind;
-            if (await TryRemoveAsync(entry, kind, () => provider().RemoveAsync(entry.Key, Reference(entry), cancellationToken), warn))
+            if (await TryRemoveAsync(entry, () => provider().RemoveAsync(entry.Key, Reference(entry), cancellationToken), warn, cancellationToken))
             {
                 _pending.Remove(entry);
                 removed++;
@@ -98,11 +97,26 @@ internal sealed class SecretCleanupJournal
         var spec = SecretsProviderSpec.Parse(entry.Provider);
         var store = SecretStore.From(spec);
         var previous = store with { Namespace = entry.Namespace };
-        var current = _environments.Read(entry.Environment)?.Document;
+        EnvironmentDocument? current;
+        try
+        {
+            current = _environments.Read(entry.Environment)?.Document;
+        }
+        catch (EnvironmentException)
+        {
+            warn($"Could not read the configuration for environment '{entry.Environment}'. Its secret cleanup remains pending.");
+            return false;
+        }
+
         var target = current is null ? previous : SecretStore.From(SecretsProviderSpec.Parse(current.SecretsProvider));
         IEnumerable<ConfigEntry> live = current is null ? [] : current.Config.Values;
         if (!previous.CanRemove(Reference(entry), live, target))
         {
+            if (previous.Endpoint != target.Endpoint && previous.KeptWarning(entry.Key, Reference(entry), target) is { } warning)
+            {
+                warn(warning);
+            }
+
             return true;
         }
 
@@ -112,18 +126,19 @@ internal sealed class SecretCleanupJournal
             return false;
         }
 
-        return await TryRemoveAsync(entry, spec.Kind, () => RemoveWithProviderAsync(entry, createProvider(entry.Environment, spec), cancellationToken), warn);
+        return await TryRemoveAsync(entry, () => RemoveWithProviderAsync(entry, createProvider(entry.Environment, spec), cancellationToken), warn, cancellationToken);
     }
 
-    async Task<bool> TryRemoveAsync(Entry entry, SecretsProviderKind kind, Func<Task> remove, Action<string> warn)
+    async Task<bool> TryRemoveAsync(Entry entry, Func<Task> remove, Action<string> warn, CancellationToken cancellationToken)
     {
         try
         {
             await remove();
             return true;
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            var kind = SecretsProviderSpec.Parse(entry.Provider).Kind;
             warn($"Could not remove the previous {kind} entry '{entry.Reference}' for key '{entry.Key}' ({exception.GetType().Name}). It will be retried on the next change to this project's environments; pending cleanup is recorded in {_path}.");
             return false;
         }

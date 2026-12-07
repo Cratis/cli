@@ -11,30 +11,44 @@ namespace Cratis.Environments.Secrets;
 /// </summary>
 /// <param name="environment">The environment name, used to keep environments apart in one vault.</param>
 /// <param name="secrets">The vault access.</param>
-public class AzureKeyVaultSecretsProvider(string environment, IKeyVaultSecrets secrets) : ISecretsProvider
+/// <param name="prefix">An optional name prefix that replaces the default <c language="csharp">cratis</c>.</param>
+/// <exception cref="EnvironmentException">Thrown when the prefix is invalid.</exception>
+public class AzureKeyVaultSecretsProvider(string environment, IKeyVaultSecrets secrets, string? prefix) : ISecretsProvider
 {
+    readonly string? _prefix = SecretsProviderSpec.ValidateAzurePrefix(prefix);
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AzureKeyVaultSecretsProvider"/> class with the default name prefix.
+    /// </summary>
+    /// <param name="environment">The environment name, used to keep environments apart in one vault.</param>
+    /// <param name="secrets">The vault access.</param>
+    public AzureKeyVaultSecretsProvider(string environment, IKeyVaultSecrets secrets)
+        : this(environment, secrets, null)
+    {
+    }
+
     /// <summary>
     /// Builds the Key Vault secret name for a key: letters, digits and dashes only, with a hash suffix that keeps different keys apart.
     /// </summary>
     /// <param name="environment">The environment name.</param>
     /// <param name="key">The configuration key.</param>
     /// <returns>The secret name.</returns>
-    public static string NameFor(string environment, string key)
-    {
-        var readable = string.Concat($"cratis-{environment}-{key}".Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')).Trim('-');
-        if (readable.Length > 100)
-        {
-            readable = readable[..100].TrimEnd('-');
-        }
+    public static string NameFor(string environment, string key) => NameFor(environment, key, null);
 
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{environment}\n{key}")))[..8];
-        return $"{readable}-{hash}";
-    }
+    /// <summary>
+    /// Builds the Key Vault secret name for a key with an optional prefix and a hash suffix.
+    /// </summary>
+    /// <param name="environment">The environment name.</param>
+    /// <param name="key">The configuration key.</param>
+    /// <param name="prefix">An optional name prefix that replaces the default <c language="csharp">cratis</c>.</param>
+    /// <returns>The secret name.</returns>
+    /// <exception cref="EnvironmentException">Thrown when the prefix is invalid.</exception>
+    public static string NameFor(string environment, string key, string? prefix) => BuildName(environment, key, SecretsProviderSpec.ValidateAzurePrefix(prefix));
 
     /// <inheritdoc/>
     public async Task<ConfigEntry> StoreAsync(string key, string value, CancellationToken cancellationToken = default)
     {
-        var name = NameFor(environment, key);
+        var name = BuildName(environment, key, _prefix);
         try
         {
             await secrets.SetAsync(name, value, cancellationToken);
@@ -66,4 +80,17 @@ public class AzureKeyVaultSecretsProvider(string environment, IKeyVaultSecrets s
     /// <inheritdoc/>
     public Task RemoveAsync(string key, ConfigEntry entry, CancellationToken cancellationToken = default) =>
         entry.Kind == ConfigEntryKind.Reference ? secrets.DeleteAsync(entry.Value, cancellationToken) : Task.CompletedTask;
+
+    static string BuildName(string environment, string key, string? prefix)
+    {
+        var readable = string.Concat($"{prefix ?? "cratis"}-{environment}-{key}".Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')).Trim('-');
+        if (readable.Length > 100)
+        {
+            readable = readable[..100].TrimEnd('-');
+        }
+
+        var hashInput = prefix is null ? $"{environment}\n{key}" : $"{prefix}\n{environment}\n{key}";
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput)))[..8];
+        return $"{readable}-{hash}";
+    }
 }

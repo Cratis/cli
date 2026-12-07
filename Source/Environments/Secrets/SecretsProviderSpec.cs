@@ -4,7 +4,7 @@
 namespace Cratis.Environments.Secrets;
 
 /// <summary>
-/// A parsed secrets provider specification such as <c language="csharp">passphrase</c>, <c language="csharp">azurekeyvault://my-vault</c> or <c language="csharp">hashivault://vault.example.com:8200/secret/cratis</c>.
+/// A parsed secrets provider specification such as <c language="csharp">passphrase</c>, <c language="csharp">azurekeyvault://my-vault/my-project</c> or <c language="csharp">hashivault://vault.example.com:8200/secret/cratis</c>.
 /// </summary>
 /// <param name="Kind">The provider kind.</param>
 /// <param name="Target">The part after the scheme, empty for the passphrase provider.</param>
@@ -12,7 +12,7 @@ namespace Cratis.Environments.Secrets;
 public record SecretsProviderSpec(SecretsProviderKind Kind, string Target, string Text)
 {
     /// <summary>
-    /// Parses a provider specification. <c language="csharp">azure-keyvault://</c> is accepted as an alias of <c language="csharp">azurekeyvault://</c>;
+    /// Parses a provider specification. <c language="csharp">azure-keyvault://</c> is accepted as an alias of <c language="csharp">azurekeyvault://</c>, with syntax <c language="csharp">azurekeyvault://&lt;vault&gt;[/&lt;prefix&gt;]</c>;
     /// <c language="csharp">hashivault+http://</c> selects plain HTTP for development servers.
     /// </summary>
     /// <param name="text">The specification.</param>
@@ -26,13 +26,9 @@ public record SecretsProviderSpec(SecretsProviderKind Kind, string Target, strin
             return new(SecretsProviderKind.Passphrase, string.Empty, EnvironmentDocument.PassphraseProvider);
         }
 
-        foreach (var prefix in new[] { "azurekeyvault://", "azure-keyvault://" })
+        if (ParseAzure(text) is { } azure)
         {
-            if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && text.Length > prefix.Length)
-            {
-                var vault = text[prefix.Length..].TrimEnd('/');
-                return new(SecretsProviderKind.AzureKeyVault, vault, $"azurekeyvault://{vault}");
-            }
+            return azure;
         }
 
         foreach (var prefix in new[] { "hashivault://", "hashivault+http://" })
@@ -45,8 +41,24 @@ public record SecretsProviderSpec(SecretsProviderKind Kind, string Target, strin
             }
         }
 
-        throw new EnvironmentException($"Unknown secrets provider '{text}'. Use passphrase, azurekeyvault://<vault> or hashivault://<address>/<mount>[/<path>].");
+        throw new EnvironmentException($"Unknown secrets provider '{text}'. Use passphrase, azurekeyvault://<vault>[/<prefix>] or hashivault://<address>/<mount>[/<path>].");
     }
+
+    internal static (string Vault, string? Prefix) ParseAzureTarget(string target)
+    {
+        if (target.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return ParseAzureUrl(target);
+        }
+
+        var parts = target.Split('/', 2);
+        var prefix = parts.Length == 2 && parts[1].Length > 0 ? parts[1] : null;
+        return (parts[0], ValidateAzurePrefix(prefix));
+    }
+
+    internal static string? ValidateAzurePrefix(string? prefix) => prefix is null || IsValidAzurePrefix(prefix)
+        ? prefix
+        : throw new EnvironmentException("An Azure Key Vault prefix must be 1-63 letters, digits or dashes, not starting or ending with a dash: azurekeyvault://<vault>[/<prefix>]");
 
     internal static (string Authority, string Mount, string? Prefix) ParseVaultTarget(string target)
     {
@@ -66,6 +78,39 @@ public record SecretsProviderSpec(SecretsProviderKind Kind, string Target, strin
         var prefix = segments.Length == 2 && segments[1].Length > 0 ? TrimEdgeSlash(segments[1]) : null;
         return (parts[0], segments[0], prefix);
     }
+
+    static SecretsProviderSpec? ParseAzure(string text)
+    {
+        foreach (var scheme in new[] { "azurekeyvault://", "azure-keyvault://" })
+        {
+            if (text.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) && text.Length > scheme.Length)
+            {
+                var target = text[scheme.Length..].TrimEnd('/');
+                ParseAzureTarget(target);
+                return new(SecretsProviderKind.AzureKeyVault, target, $"azurekeyvault://{target}");
+            }
+        }
+
+        return null;
+    }
+
+    static (string Vault, string? Prefix) ParseAzureUrl(string target)
+    {
+        if (!Uri.TryCreate(target, UriKind.Absolute, out var uri))
+        {
+            throw new EnvironmentException("Invalid Azure Key Vault URL. Use azurekeyvault://<vault>[/<prefix>].");
+        }
+
+        // Validate the supplied path before Uri can decode or remove path segments.
+        var originAndPath = target.Split(['?', '#'], 2)[0];
+        var pathStart = originAndPath.IndexOfAny(['/', '\\'], "https://".Length);
+        var path = pathStart < 0 ? string.Empty : originAndPath[pathStart..].Trim('/');
+        return path.Length == 0 ? (target, null) : (uri.GetLeftPart(UriPartial.Authority), ValidateAzurePrefix(path));
+    }
+
+    static bool IsValidAzurePrefix(string prefix) =>
+        prefix.Length is >= 1 and <= 63 && prefix[0] != '-' && prefix[^1] != '-' &&
+        prefix.All(character => char.IsAsciiLetterOrDigit(character) || character == '-');
 
     static EnvironmentException MissingVaultAddressOrMount() =>
         new("A HashiCorp Vault provider needs an address and a KV v2 mount: hashivault://<address>/<mount>[/<path>]");

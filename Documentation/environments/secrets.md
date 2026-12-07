@@ -65,9 +65,11 @@ This re-encrypts every secret with a new passphrase and salt, without changing t
 
 ## Azure Key Vault provider
 
-Use `azurekeyvault://<vault>` to keep the secret values in Azure Key Vault and only their names in the environment file as `ref:` entries. The vault target can be a name (`my-vault` means `https://my-vault.vault.azure.net`), a full vault host or a URL.
+Use `azurekeyvault://<vault>[/<prefix>]` to keep secret values in Azure Key Vault and only their names in the environment file as `ref:` entries. The vault target can be a name (`my-vault` means `https://my-vault.vault.azure.net`), a full vault host or an HTTPS URL. A prefix must be 1–63 ASCII letters, digits or dashes, and cannot start or end with a dash.
 
-The provider builds secret names from `cratis-<environment>-<key>`, replaces characters other than ASCII letters and digits with dashes, and adds a short hash suffix. Authentication uses `DefaultAzureCredential`, which supports Azure CLI login, managed identity and workload identity. Configure credentials with access to the vault before storing or reading a secret.
+Without a prefix, secret names follow `cratis-<environment>-<key>-<hash>`. With a prefix, they follow `<prefix>-<environment>-<key>-<hash>`. The provider replaces characters other than ASCII letters and digits with dashes in the part before the hash.
+
+Authentication uses `DefaultAzureCredential`, which supports Azure CLI login, managed identity and workload identity. Configure credentials with access to the vault before storing or reading a secret.
 
 ## HashiCorp Vault provider
 
@@ -97,6 +99,14 @@ Configure authentication through environment variables. The provider checks toke
 | Kubernetes | `VAULT_K8S_ROLE`, and the service account token from `VAULT_K8S_TOKEN_FILE` (use an absolute path; default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
 
 For a destination trusted via `VAULT_ADDR`, `VAULT_AUTH_MOUNT` overrides the auth method mount (defaults: `approle` and `kubernetes`). `VAULT_NAMESPACE` sets the Vault namespace.
+
+## Sharing a vault between projects
+
+The default names (`cratis-<environment>-<key>-<hash>` in Azure Key Vault and `cratis/<environment>/<key>` in HashiCorp Vault) do not include the project name. Two projects that use the same vault, environment name and key read and overwrite the same secret. Removing or moving the secret in one project can delete it for the other.
+
+Use a separate vault or a unique prefix for each project, such as `azurekeyvault://my-vault/my-project` or `hashivault://vault.example.com:8200/secret/my-project`.
+
+To switch an existing environment, run `cratis env change-secrets-provider <spec-with-prefix>`. It moves the secrets and removes the old names when safe. If projects already share a secret, coordinate the move first: cleanup can remove a name that another project still uses.
 
 ## Changing the provider
 

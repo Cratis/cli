@@ -55,8 +55,14 @@ public static class SecretsProviders
         spec.Kind switch
         {
             SecretsProviderKind.Passphrase => new PassphraseSecretsProvider(document, passphrase),
-            SecretsProviderKind.AzureKeyVault => new AzureKeyVaultSecretsProvider(environment, keyVault ?? new AzureKeyVaultSecrets(spec.Target)),
+            SecretsProviderKind.AzureKeyVault => CreateAzureProvider(environment, spec, keyVault),
             SecretsProviderKind.HashiCorpVault => vaultProvider?.Invoke(spec, environment) ?? new HashiCorpVaultSecretsProvider(spec, environment),
             _ => throw new EnvironmentException($"Unsupported secrets provider '{spec.Text}'.")
         };
+
+    static AzureKeyVaultSecretsProvider CreateAzureProvider(string environment, SecretsProviderSpec spec, IKeyVaultSecrets? keyVault)
+    {
+        var (vault, prefix) = SecretsProviderSpec.ParseAzureTarget(spec.Target);
+        return new(environment, keyVault ?? new AzureKeyVaultSecrets(vault), prefix);
+    }
 }
