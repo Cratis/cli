@@ -198,6 +198,10 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
     /// <summary>
     /// Surfaces a server-side failure carried by a <see cref="QueryResult{TData}"/>, or reports success.
     /// </summary>
+    /// <remarks>
+    /// The failure is reported with a fixed message and the correlation ID only; the server's exception and validation
+    /// text is not shown, and the failed result's data is never read.
+    /// </remarks>
     /// <typeparam name="TData">The type of the data the query returns.</typeparam>
     /// <param name="result">The query result returned by the Chronicle server.</param>
     /// <param name="format">The resolved output format.</param>
@@ -210,8 +214,11 @@ public abstract class ChronicleCommand<TSettings> : AsyncCommand<TSettings>
             return null;
         }
 
-        var message = DescribeFailure(result.ExceptionMessages, null, result.ValidationResults.Select(_ => _.Message));
-        OutputFormatter.WriteError(format, $"Server error: {message}", AdministratorRequired.HintFor(requiresAdministrator, result.IsAuthorized), ExitCodes.ServerErrorCode);
+        const string failure = "Server error: The Chronicle server could not complete the query.";
+        var message = result.CorrelationId == Guid.Empty
+            ? failure
+            : $"{failure} Correlation ID: {result.CorrelationId}.";
+        OutputFormatter.WriteError(format, message, AdministratorRequired.HintFor(requiresAdministrator, result.IsAuthorized), ExitCodes.ServerErrorCode);
         return ExitCodes.ServerError;
     }
 
