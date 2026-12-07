@@ -67,4 +67,12 @@ public static class EnvironmentCommandSupport
     /// <returns>The opened environment.</returns>
     public static ProjectEnvironment Open(EnvironmentSettings settings, ProjectEnvironments project) =>
         ProjectEnvironment.Open(project, settings.ResolveEnvironment(project).Name, Passphrase(creating: false));
+
+    internal static async Task WriteWarnings(ProjectEnvironment environment)
+    {
+        foreach (var warning in environment.SecretRemovalWarnings)
+        {
+            await Console.Error.WriteLineAsync($"Warning: {warning}");
+        }
+    }
 }

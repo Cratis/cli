@@ -53,9 +53,10 @@ public class ConfigSetCommand : AsyncCommand<ConfigSetSettings>
             var project = EnvironmentCommandSupport.Project();
             var environment = EnvironmentCommandSupport.Open(settings, project);
             await environment.SetAsync(settings.Key, value, secret, cancellationToken);
+            await EnvironmentCommandSupport.WriteWarnings(environment);
             OutputFormatter.WriteObject(
                 format,
-                new { environment = environment.Name, key = settings.Key, secret },
+                new { environment = environment.Name, key = settings.Key, secret, warnings = environment.SecretRemovalWarnings },
                 _ => OutputFormatter.WriteMessage(format, secret ? $"Stored secret '{settings.Key}' in '{environment.Name}'" : $"Set '{settings.Key}' in '{environment.Name}'"));
             return ExitCodes.Success;
         });

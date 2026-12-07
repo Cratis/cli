@@ -14,17 +14,26 @@ public class ProjectEnvironment
     readonly IPassphraseSource _passphrase;
     readonly IKeyVaultSecrets? _keyVault;
     readonly Func<SecretsProviderSpec, string, ISecretsProvider>? _vaultProvider;
+    readonly List<string> _secretRemovalWarnings = [];
     ISecretsProvider? _provider;
     SecretStore? _store;
+    string _revision;
 
-    ProjectEnvironment(ProjectEnvironments environments, string name, EnvironmentDocument document, IPassphraseSource passphrase, IKeyVaultSecrets? keyVault, Func<SecretsProviderSpec, string, ISecretsProvider>? vaultProvider)
+    ProjectEnvironment(
+        ProjectEnvironments environments,
+        string name,
+        (EnvironmentDocument Document, string Revision) saved,
+        IPassphraseSource passphrase,
+        IKeyVaultSecrets? keyVault,
+        Func<SecretsProviderSpec, string, ISecretsProvider>? vaultProvider)
     {
         _environments = environments;
         Name = name;
-        Document = document;
+        (Document, _revision) = saved;
         _passphrase = passphrase;
         _keyVault = keyVault;
         _vaultProvider = vaultProvider;
+        SecretRemovalWarnings = _secretRemovalWarnings.AsReadOnly();
     }
 
     /// <summary>
@@ -48,14 +57,14 @@ public class ProjectEnvironment
     public SecretsProviderSpec Provider => SecretsProviderSpec.Parse(Document.SecretsProvider);
 
     /// <summary>
-    /// Gets the number of previous vault entries removed by the last move.
+    /// Gets the number of successful removal requests for previous vault entries in the last change.
     /// </summary>
     public int SecretsRemoved { get; private set; }
 
     /// <summary>
-    /// Gets warnings for previous entries retained because their storage identity was uncertain.
+    /// Gets warnings for previous vault entries retained or pending cleanup.
     /// </summary>
-    public IReadOnlyList<string> SecretRemovalWarnings { get; private set; } = [];
+    public IReadOnlyList<string> SecretRemovalWarnings { get; }
 
     /// <summary>
     /// Creates a new environment file with the given secrets provider.
@@ -88,13 +97,17 @@ public class ProjectEnvironment
     /// <param name="keyVault">Optional Key Vault access, defaulting to <see cref="AzureKeyVaultSecrets"/>.</param>
     /// <param name="vaultHandler">Ignored. HashiCorp Vault requests use the provider's own transport with redirects disabled.</param>
     /// <returns>The environment.</returns>
+    /// <exception cref="EnvironmentNotFoundException">Thrown when the environment does not exist.</exception>
     public static ProjectEnvironment Open(
         ProjectEnvironments environments,
         string name,
         IPassphraseSource passphrase,
         IKeyVaultSecrets? keyVault = null,
-        HttpMessageHandler? vaultHandler = null) =>
-        new(environments, name, environments.Load(name), passphrase, keyVault, null);
+        HttpMessageHandler? vaultHandler = null)
+    {
+        var saved = environments.Read(name) ?? throw new EnvironmentNotFoundException(name);
+        return new(environments, name, saved, passphrase, keyVault, null);
+    }
 
     /// <summary>
     /// Gets the entry stored for a key, without resolving it.
@@ -144,18 +157,8 @@ public class ProjectEnvironment
     /// <param name="secret">True to protect the value with the secrets provider.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
-    public async Task SetAsync(string key, string value, bool secret, CancellationToken cancellationToken = default)
-    {
-        ValidateKey(key);
-        var previous = GetEntry(key);
-        var entry = secret ? await Provider_().StoreAsync(key, value, cancellationToken) : ConfigEntry.Plain(value);
-        Document.Config[key] = entry;
-        _environments.Save(Name, Document);
-        if (previous is { Kind: ConfigEntryKind.Reference } && previous != entry && !IsReferenced(previous))
-        {
-            await Provider_().RemoveAsync(key, previous, cancellationToken);
-        }
-    }
+    public Task SetAsync(string key, string value, bool secret, CancellationToken cancellationToken = default) =>
+        MutateAsync(journal => SetCoreAsync(journal, key, value, secret, cancellationToken), cancellationToken);
 
     /// <summary>
     /// Removes a key and any secret material stored for it, then saves the file.
@@ -163,21 +166,8 @@ public class ProjectEnvironment
     /// <param name="key">The key.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True when the key existed.</returns>
-    public async Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default)
-    {
-        if (!Document.Config.Remove(key, out var entry))
-        {
-            return false;
-        }
-
-        _environments.Save(Name, Document);
-        if (entry.Kind == ConfigEntryKind.Reference && !IsReferenced(entry))
-        {
-            await Provider_().RemoveAsync(key, entry, cancellationToken);
-        }
-
-        return true;
-    }
+    public Task<bool> RemoveAsync(string key, CancellationToken cancellationToken = default) =>
+        MutateAsync(journal => RemoveCoreAsync(journal, key, cancellationToken), cancellationToken);
 
     /// <summary>
     /// Moves every secret to another secrets provider and removes previous material when safe. No clear text is written.
@@ -185,12 +175,157 @@ public class ProjectEnvironment
     /// <param name="providerSpec">The new provider specification.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The number of secrets moved.</returns>
-    public async Task<int> ChangeSecretsProviderAsync(string providerSpec, CancellationToken cancellationToken = default)
+    public Task<int> ChangeSecretsProviderAsync(string providerSpec, CancellationToken cancellationToken = default) =>
+        MutateAsync(journal => ChangeSecretsProviderCoreAsync(journal, providerSpec, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Re-encrypts every secret under a new passphrase and a new salt.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The number of secrets re-encrypted.</returns>
+    /// <exception cref="EnvironmentException">Thrown when the environment does not use the passphrase provider.</exception>
+    public Task<int> ChangePassphraseAsync(CancellationToken cancellationToken = default) =>
+        MutateAsync(journal => ChangePassphraseCoreAsync(journal, cancellationToken), cancellationToken);
+
+    internal static ProjectEnvironment CreateWithVaultProvider(
+        ProjectEnvironments environments,
+        string name,
+        string? providerSpec,
+        IPassphraseSource passphrase,
+        Func<SecretsProviderSpec, string, ISecretsProvider>? vaultProvider,
+        KdfParameters? kdf,
+        IKeyVaultSecrets? keyVault)
+    {
+        using var held = EnvironmentLock.Acquire(environments.StateDirectory);
+        if (environments.Exists(name))
+        {
+            throw new EnvironmentException($"Environment '{name}' already exists.");
+        }
+
+        var spec = SecretsProviderSpec.Parse(providerSpec);
+        var document = new EnvironmentDocument { SecretsProvider = spec.Text };
+        if (spec.Kind == SecretsProviderKind.Passphrase)
+        {
+            PassphraseSecretsProvider.Initialize(document, passphrase.GetNewPassphrase(), kdf);
+        }
+
+        var revision = environments.Save(name, document, expectedRevision: null);
+        return new(environments, name, (document, revision), passphrase, keyVault, vaultProvider);
+    }
+
+    static void ValidateKey(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl))
+        {
+            throw new EnvironmentException("A configuration key must not be empty or contain control characters.");
+        }
+    }
+
+    static (string Provider, string? Salt, string? Check, KdfParameters? Kdf) SecretsSettings(EnvironmentDocument document) =>
+        (document.SecretsProvider, document.EncryptionSalt, document.EncryptionCheck, document.Kdf);
+
+    static bool SameReference(ConfigEntry? candidate, ConfigEntry entry) =>
+        candidate is { Kind: ConfigEntryKind.Reference } && string.Equals(candidate.Value, entry.Value, StringComparison.OrdinalIgnoreCase);
+
+    async Task<T> MutateAsync<T>(Func<SecretCleanupJournal, Task<T>> mutate, CancellationToken cancellationToken)
+    {
+        using var held = EnvironmentLock.Acquire(_environments.StateDirectory);
+        SecretsRemoved = 0;
+        _secretRemovalWarnings.Clear();
+        var journal = new SecretCleanupJournal(_environments);
+        await journal.ResumeAsync(CreateCleanupProvider, _secretRemovalWarnings.Add, cancellationToken);
+        Refresh();
+        return await mutate(journal);
+    }
+
+    void Refresh()
+    {
+        if (_environments.Read(Name) is not { } fresh)
+        {
+            throw new EnvironmentException(ProjectEnvironments.ChangedMessage(Name));
+        }
+
+        if (string.Equals(fresh.Revision, _revision, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (SecretsSettings(fresh.Document) != SecretsSettings(Document))
+        {
+            throw new EnvironmentException(ProjectEnvironments.ChangedMessage(Name));
+        }
+
+        (_provider as IDisposable)?.Dispose();
+        _provider = null;
+        _store = null;
+        (Document, _revision) = fresh;
+    }
+
+    async Task<bool> SetCoreAsync(SecretCleanupJournal journal, string key, string value, bool secret, CancellationToken cancellationToken)
+    {
+        ValidateKey(key);
+        var previous = GetEntry(key);
+        var entry = secret ? await Provider_().StoreAsync(key, value, cancellationToken) : ConfigEntry.Plain(value);
+        await SaveEntryAsync(journal, key, entry, previous, cancellationToken);
+        return true;
+    }
+
+    async Task<bool> RemoveCoreAsync(SecretCleanupJournal journal, string key, CancellationToken cancellationToken)
+    {
+        if (GetEntry(key) is not { } previous)
+        {
+            return false;
+        }
+
+        await SaveEntryAsync(journal, key, null, previous, cancellationToken);
+        return true;
+    }
+
+    async Task SaveEntryAsync(SecretCleanupJournal journal, string key, ConfigEntry? entry, ConfigEntry? previous, CancellationToken cancellationToken)
+    {
+        if (previous is { Kind: ConfigEntryKind.Reference } && !SameReference(entry, previous) && !IsReferencedByAnotherKey(key, previous))
+        {
+            journal.Schedule(Name, _store ?? SecretStore.From(Provider), [(key, previous)]);
+        }
+
+        SetEntry(key, entry);
+        try
+        {
+            _revision = _environments.Save(Name, Document, _revision);
+        }
+        catch
+        {
+            SetEntry(key, previous);
+            throw;
+        }
+
+        SecretsRemoved = await journal.CompleteAsync(Provider_, _secretRemovalWarnings.Add, cancellationToken);
+    }
+
+    void SetEntry(string key, ConfigEntry? entry)
+    {
+        if (entry is null)
+        {
+            Document.Config.Remove(key);
+        }
+        else
+        {
+            Document.Config[key] = entry;
+        }
+    }
+
+    bool IsReferencedByAnotherKey(string key, ConfigEntry entry) =>
+        Document.Config.Any(other => !string.Equals(other.Key, key, StringComparison.Ordinal) && SameReference(other.Value, entry));
+
+    ISecretsProvider CreateCleanupProvider(string environment, SecretsProviderSpec spec) =>
+        SecretsProviders.CreateWithVaultProvider(environment, spec, new EnvironmentDocument { SecretsProvider = spec.Text }, _passphrase, _keyVault, _vaultProvider);
+
+    async Task<int> ChangeSecretsProviderCoreAsync(SecretCleanupJournal journal, string providerSpec, CancellationToken cancellationToken)
     {
         var spec = SecretsProviderSpec.Parse(providerSpec);
         if (spec.Kind == SecretsProviderKind.Passphrase && Provider.Kind == SecretsProviderKind.Passphrase)
         {
-            return await ChangePassphraseAsync(cancellationToken);
+            return await ChangePassphraseCoreAsync(journal, cancellationToken);
         }
 
         var target = new EnvironmentDocument { SecretsProvider = spec.Text };
@@ -202,16 +337,10 @@ public class ProjectEnvironment
             targetPassphrase = PassphraseSources.Fixed(newPassphrase);
         }
 
-        return await MoveAsync(target, targetPassphrase, cancellationToken, providerSpec);
+        return await MoveAsync(journal, target, targetPassphrase, cancellationToken, providerSpec);
     }
 
-    /// <summary>
-    /// Re-encrypts every secret under a new passphrase and a new salt.
-    /// </summary>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The number of secrets re-encrypted.</returns>
-    /// <exception cref="EnvironmentException">Thrown when the environment does not use the passphrase provider.</exception>
-    public async Task<int> ChangePassphraseAsync(CancellationToken cancellationToken = default)
+    async Task<int> ChangePassphraseCoreAsync(SecretCleanupJournal journal, CancellationToken cancellationToken)
     {
         if (Provider.Kind != SecretsProviderKind.Passphrase)
         {
@@ -226,44 +355,8 @@ public class ProjectEnvironment
         var newPassphrase = _passphrase.GetNewPassphrase();
         var target = new EnvironmentDocument { SecretsProvider = EnvironmentDocument.PassphraseProvider };
         PassphraseSecretsProvider.Initialize(target, newPassphrase);
-        return await MoveAsync(target, PassphraseSources.Fixed(newPassphrase), cancellationToken);
+        return await MoveAsync(journal, target, PassphraseSources.Fixed(newPassphrase), cancellationToken);
     }
-
-    internal static ProjectEnvironment CreateWithVaultProvider(
-        ProjectEnvironments environments,
-        string name,
-        string? providerSpec,
-        IPassphraseSource passphrase,
-        Func<SecretsProviderSpec, string, ISecretsProvider>? vaultProvider,
-        KdfParameters? kdf,
-        IKeyVaultSecrets? keyVault)
-    {
-        if (environments.Exists(name))
-        {
-            throw new EnvironmentException($"Environment '{name}' already exists.");
-        }
-
-        var spec = SecretsProviderSpec.Parse(providerSpec);
-        var document = new EnvironmentDocument { SecretsProvider = spec.Text };
-        if (spec.Kind == SecretsProviderKind.Passphrase)
-        {
-            PassphraseSecretsProvider.Initialize(document, passphrase.GetNewPassphrase(), kdf);
-        }
-
-        environments.Save(name, document);
-        return new(environments, name, document, passphrase, keyVault, vaultProvider);
-    }
-
-    static void ValidateKey(string key)
-    {
-        if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsControl))
-        {
-            throw new EnvironmentException("A configuration key must not be empty or contain control characters.");
-        }
-    }
-
-    bool IsReferenced(ConfigEntry entry) =>
-        Document.Config.Values.Any(other => other.Kind == ConfigEntryKind.Reference && string.Equals(other.Value, entry.Value, StringComparison.OrdinalIgnoreCase));
 
     ISecretsProvider Provider_()
     {
@@ -276,7 +369,7 @@ public class ProjectEnvironment
         return _provider = SecretsProviders.CreateWithVaultProvider(Name, Provider, Document, _passphrase, _keyVault, _vaultProvider);
     }
 
-    async Task<int> MoveAsync(EnvironmentDocument target, IPassphraseSource targetPassphrase, CancellationToken cancellationToken, string? specification = null)
+    async Task<int> MoveAsync(SecretCleanupJournal journal, EnvironmentDocument target, IPassphraseSource targetPassphrase, CancellationToken cancellationToken, string? specification = null)
     {
         var current = Provider_();
         var previousStore = _store!;
@@ -284,12 +377,12 @@ public class ProjectEnvironment
         var nextStore = SecretStore.From(targetSpec, specification);
         var next = SecretsProviders.CreateWithVaultProvider(Name, targetSpec, target, targetPassphrase, _keyVault, _vaultProvider);
         var moved = await CopySecretsAsync(current, next, target, cancellationToken);
-        var previous = Document;
-        _environments.Save(Name, target);
+        journal.Schedule(Name, previousStore, PlanCleanup(target, previousStore, nextStore));
+        _revision = _environments.Save(Name, target, _revision);
         Document = target;
         _provider = next;
         _store = nextStore;
-        await RemovePreviousSecretsAsync(previous, current, previousStore, cancellationToken);
+        SecretsRemoved = await journal.CompleteAsync(() => current, _secretRemovalWarnings.Add, cancellationToken);
         return moved;
     }
 
@@ -312,24 +405,21 @@ public class ProjectEnvironment
         return moved;
     }
 
-    async Task RemovePreviousSecretsAsync(EnvironmentDocument previous, ISecretsProvider current, SecretStore previousStore, CancellationToken cancellationToken)
+    List<(string Key, ConfigEntry Reference)> PlanCleanup(EnvironmentDocument target, SecretStore previous, SecretStore next)
     {
-        SecretsRemoved = 0;
-        List<string> warnings = [];
-        var live = Document.Config.Values.Where(entry => entry.Kind == ConfigEntryKind.Reference).ToArray();
-        foreach (var (key, entry) in previous.Config.Where(pair => pair.Value.Kind == ConfigEntryKind.Reference))
+        var removals = new List<(string Key, ConfigEntry Reference)>();
+        foreach (var (key, entry) in Document.Config.Where(pair => pair.Value.Kind == ConfigEntryKind.Reference))
         {
-            if (previousStore.CanRemove(entry, live, _store!))
+            if (previous.CanRemove(entry, target.Config.Values, next))
             {
-                await current.RemoveAsync(key, entry, cancellationToken);
-                SecretsRemoved++;
+                removals.Add((key, entry));
             }
-            else if (previousStore.KeptWarning(key, entry, _store!) is { } warning)
+            else if (previous.KeptWarning(key, entry, next) is { } warning)
             {
-                warnings.Add(warning);
+                _secretRemovalWarnings.Add(warning);
             }
         }
 
-        SecretRemovalWarnings = warnings.AsReadOnly();
+        return removals;
     }
 }

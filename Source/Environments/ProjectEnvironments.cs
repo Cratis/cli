@@ -1,6 +1,9 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Cratis.Environments;
 
 /// <summary>
@@ -19,11 +22,13 @@ public class ProjectEnvironments
     public const string LocalIgnoreEntry = ".cratis/local/";
 
     readonly ProjectEnvironmentFiles _files;
+    string? _stateDirectory;
 
-    ProjectEnvironments(string projectRoot)
+    ProjectEnvironments(string projectRoot, string? stateDirectory = null)
     {
         ProjectRoot = projectRoot;
         _files = new(projectRoot);
+        _stateDirectory = stateDirectory;
     }
 
     /// <summary>
@@ -40,6 +45,8 @@ public class ProjectEnvironments
     /// Gets the path of the per-user selection file.
     /// </summary>
     public string SelectionFile => Path.Combine(ProjectRoot, ".cratis", "local", "selected-environment");
+
+    internal string StateDirectory => _stateDirectory ??= EnvironmentStateDirectory.For(ProjectRoot);
 
     string IgnoreFile => Path.Combine(ProjectRoot, ".gitignore");
 
@@ -135,11 +142,7 @@ public class ProjectEnvironments
     /// <param name="name">The environment name.</param>
     /// <returns>The document.</returns>
     /// <exception cref="EnvironmentNotFoundException">Thrown when the environment does not exist.</exception>
-    public EnvironmentDocument Load(string name)
-    {
-        var text = _files.ReadText(PathFor(name)) ?? throw new EnvironmentNotFoundException(name);
-        return EnvironmentYaml.Parse(text);
-    }
+    public EnvironmentDocument Load(string name) => Read(name)?.Document ?? throw new EnvironmentNotFoundException(name);
 
     /// <summary>
     /// Saves the document of an environment, replacing the file atomically.
@@ -223,6 +226,32 @@ public class ProjectEnvironments
         _files.AppendText(IgnoreFile, $"{prefix}{LocalIgnoreEntry}{Environment.NewLine}");
         return true;
     }
+
+    internal static ProjectEnvironments ForProject(string projectRoot, string stateDirectory) => new(Path.GetFullPath(projectRoot), stateDirectory);
+
+    internal static string ChangedMessage(string name) => $"The configuration of environment '{name}' was changed by another process. Run the command again.";
+
+    internal (EnvironmentDocument Document, string Revision)? Read(string name)
+    {
+        var text = _files.ReadText(PathFor(name));
+        return text is null ? null : (EnvironmentYaml.Parse(text), RevisionOf(text));
+    }
+
+    internal string Save(string name, EnvironmentDocument document, string? expectedRevision)
+    {
+        var path = PathFor(name);
+        var output = EnvironmentYaml.Write(document);
+        var current = _files.ReadText(path);
+        if (!string.Equals(current is null ? null : RevisionOf(current), expectedRevision, StringComparison.Ordinal))
+        {
+            throw new EnvironmentException(ChangedMessage(name));
+        }
+
+        _files.WriteText(path, output);
+        return RevisionOf(output);
+    }
+
+    static string RevisionOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     static bool HasProjectMarker(DirectoryInfo directory)
     {

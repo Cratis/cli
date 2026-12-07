@@ -36,6 +36,7 @@ public class EnvRemoveCommand : AsyncCommand<EnvNameSettings>
             foreach (var key in document.Config.Where(pair => pair.Value.Kind == ConfigEntryKind.Reference).Select(pair => pair.Key).ToArray())
             {
                 await environment.RemoveAsync(key, cancellationToken: default);
+                await EnvironmentCommandSupport.WriteWarnings(environment);
             }
 
             project.Delete(settings.Name);

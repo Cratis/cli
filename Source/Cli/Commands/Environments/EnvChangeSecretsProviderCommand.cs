@@ -33,10 +33,7 @@ public class EnvChangeSecretsProviderCommand : AsyncCommand<EnvChangeSecretsProv
 
     internal static async Task WriteMoveResult(string format, ProjectEnvironment environment, int moved)
     {
-        foreach (var warning in environment.SecretRemovalWarnings)
-        {
-            await Console.Error.WriteLineAsync($"Warning: {warning}");
-        }
+        await EnvironmentCommandSupport.WriteWarnings(environment);
 
         OutputFormatter.WriteObject(
             format,
