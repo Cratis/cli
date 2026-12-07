@@ -78,7 +78,8 @@ public static partial class ScreenplayDiagnosticsWriter
         var location = UnknownCoordinates.Replace(OneLine(diagnostic.Location ?? string.Empty), string.Empty);
         if (InternalHash.IsMatch(location)) location = string.Empty;
         var message = OneLine(InternalHash.Replace(diagnostic.Message, "<internal id>"));
-        return string.Join(' ', new[] { location, OneLine(diagnostic.Code), message }.Where(value => value.Length > 0));
+        var prefix = string.Join(' ', new[] { LabelFor(diagnostic.Severity), OneLine(diagnostic.Code), location }.Where(value => value.Length > 0));
+        return $"{prefix}: {message}";
     }
 
     internal static void Write(string format, ScreenplayDiagnosticOutput.Selection selection, ScreenplayGenerationProvenance? provenance)

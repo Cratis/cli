@@ -1166,11 +1166,11 @@ The JSON summary includes `valid` (whether validation passed), `errors` and `war
 
 ### Compiler diagnostics
 
-Diagnostics go to **standard error**, most severe first. Table output groups diagnostics by severity. Use `-o plain` for `file(line,col) CODE message`, omitting the coordinates when unknown:
+Diagnostics go to **standard error**, most severe first. Table output groups diagnostics by severity. Use `-o plain` for one line per diagnostic, `severity CODE file(line,col): message`, omitting the coordinates when unknown:
 
 ```text
-MyApp.play(5,5) PLAY0027 Invalid slice declaration 'slice Reserving' - expected 'slice <Type> <Name>'
-MyApp.play(787,11) PLAY0166 Unknown event 'InvitationToJoinAdaAccepted' - declare it with 'event InvitationToJoinAdaAccepted'
+error PLAY0027 MyApp.play(5,5): Invalid slice declaration 'slice Reserving' - expected 'slice <Type> <Name>'
+error PLAY0166 MyApp.play(787,11): Unknown event 'InvitationToJoinAdaAccepted' - declare it with 'event InvitationToJoinAdaAccepted'
 ```
 
 Use `--min-severity error` for errors only, `--min-severity warning` for warnings and errors, or `--min-severity information` (the default) for all diagnostics. If diagnostics are hidden, text output includes one line with their count. With `-o json` or `-o json-compact`, the diagnostic object instead contains the filtered `diagnostics` array and adds a `suppressed` count when nonzero. The filter affects output only, not the totals, validation gates, or exit codes.
