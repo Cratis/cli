@@ -32,7 +32,7 @@ The run itself is the Screenplay library's own reference evaluator, reached thro
 |---|---|
 | `--filter <ADDRESS_OR_ID>` | Run one specification instead of all of them. Takes its exact, case-sensitive dotted address or its exact semantic id. |
 | `--format <FORMAT>` | `text` (the default, even when redirected) or `json`, case-sensitive. `--format json` writes the report as one compact line. |
-| `-o/--output <FORMAT>` | The generic CLI report format: `plain` and `table` select text, `json` and `json-compact` select JSON. `-o json` indents the report; `-o json-compact` writes one line. If both this and `--format` are given, they must agree. |
+| `-o/--output <FORMAT>` | `plain` writes one line per specification; `table` keeps the default full text detail. `json` indents the report; `json-compact` writes one line. If both this and `--format` are given, they must agree. |
 
 Global options such as `-o/--output` are also accepted — see [Global Options](global-options.md).
 
@@ -70,15 +70,17 @@ Each row in `results` holds:
 | `capability` | The capability the evaluator lacks, when the run is unsupported; otherwise `null`. |
 | `reason` | Why that capability is needed, when the run is unsupported; otherwise `null`. |
 
-The text report writes the model's diagnostics as `path(line,column): Severity CODE: message`, then one `outcome: address` line per specification with each failure indented two spaces beneath it — and, for an unsupported run, a final `Capability: reason` line — and ends with the counts:
+Text output includes model diagnostics and a final totals line. By default (or with `-o table`), each specification's failures and unsupported capability details are shown beneath its result. Use `-o plain` for one result line per specification:
 
 ```text
 application.play(11,11): Information PLAY0469: Event 'ProjectRegistered' copies command identifier 'code' into payload property 'code' although it already identifies the event source
-passed: Projects.Registration.Lookup.ShowingARegisteredProject
-passed: Projects.Registration.Register.RegisteringAProject
-passed: Projects.Registration.Register.RejectingAShortCode
+PASS Projects.Registration.Lookup.ShowingARegisteredProject
+PASS Projects.Registration.Register.RegisteringAProject
+PASS Projects.Registration.Register.RejectingAShortCode
 passed: 3 discovered, 3 selected, 3 executed; 3 passed, 0 failed, 0 unsupported
 ```
+
+A failing result uses `FAIL address: first failure line`. An unsupported result uses `UNSUPPORTED address: reason` and does not count as failed.
 
 The report goes to standard output in both forms. A usage error, an unknown selection and a read refusal go to standard error, and nothing is written to standard output.
 
