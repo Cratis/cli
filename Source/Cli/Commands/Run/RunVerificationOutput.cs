@@ -20,7 +20,7 @@ internal static class RunVerificationOutput
             case OutputFormats.Plain:
                 foreach (var step in report.Steps)
                 {
-                    Console.WriteLine($"{step.Name}\t{step.Status}\t{step.DurationMs}\t{Flatten(step.Error?.Message)}");
+                    Console.WriteLine($"{step.Name}\t{step.Status}\t{step.DurationMs}\t{Detail(step)}");
                 }
                 break;
             case OutputFormats.Table:
@@ -42,11 +42,20 @@ internal static class RunVerificationOutput
                 VerifyStep.Failed => ("✗", OutputFormatter.Danger),
                 _ => ("-", OutputFormatter.Muted)
             };
-            var detail = step.Error is null ? string.Empty : $" {Flatten(step.Error.Message).EscapeMarkup()}";
-            AnsiConsole.MarkupLine($"  [{color.ToMarkup()}]{mark}[/] {step.Name} [{OutputFormatter.Muted.ToMarkup()}]{step.DurationMs}ms[/]{detail}");
+            var detail = Detail(step);
+            var suffix = detail.Length == 0 ? string.Empty : $" {detail.EscapeMarkup()}";
+            AnsiConsole.MarkupLine($"  [{color.ToMarkup()}]{mark}[/] {step.Name} [{OutputFormatter.Muted.ToMarkup()}]{step.DurationMs}ms[/]{suffix}");
         }
 
         AnsiConsole.MarkupLine(report.Ok ? $"  [{OutputFormatter.Success.ToMarkup()}]Verified[/]" : $"  [{OutputFormatter.Danger.ToMarkup()}]Failed at {report.FailedStep}[/]");
+    }
+
+    static string Detail(VerifyStep step)
+    {
+        var error = Flatten(step.Error?.Message);
+        if (step.Name != "stop" || step.Diagnostics is not { } cleanup) return error;
+        var notes = cleanup.Items.Select(note => Flatten(note.Message));
+        return string.Join("; ", error.Length == 0 ? notes : notes.Prepend(error));
     }
 
     static string Flatten(string? text) => text is null ? string.Empty : text.ReplaceLineEndings(" ").Replace('\t', ' ');

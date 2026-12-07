@@ -51,9 +51,7 @@ public partial class RunCommand
         finally
         {
             // Cleanup runs however the steps ended, outside the budget and without the interrupt.
-            await state.Stop();
-            await state.Settle();
-            if (state.SeedDirectory is { } directory) directory.Delete(true);
+            await state.Cleanup();
         }
 
         var report = state.Report(Stopwatch.GetElapsedTime(started), (int)timeout.TotalSeconds);
@@ -74,7 +72,7 @@ public partial class RunCommand
 
     static async Task<VerifyStep> VerifyCompile(VerifyState state, CancellationToken cancellationToken)
     {
-        var input = RunInput.Resolve(state.Settings.Path ?? Directory.GetCurrentDirectory());
+        var input = await state.Offload(() => RunInput.Resolve(state.Settings.Path ?? Directory.GetCurrentDirectory()), cancellationToken);
         if (input.Target is not { } target)
         {
             return VerifyStep.Failure("compile", ExitCodes.ValidationError, new("invalid-path", input.Error!));
@@ -136,7 +134,7 @@ public partial class RunCommand
         var read = await ApprovedPackageSetFile.Read(setFile, cancellationToken);
         if (read.Error is { } error)
         {
-            return VerifyStep.Failure("settings", ExitCodes.ValidationError, new("package-set", error));
+            return VerifyStep.Failure("settings", read.NotFound ? ExitCodes.NotFound : ExitCodes.ValidationError, new("package-set", error));
         }
 
         state.Approved = read.Set!;

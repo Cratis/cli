@@ -380,9 +380,9 @@ cratis stop cratis-stage-a1b2c3d4
 
 `--verify` answers one question in one call: does this model work? It compiles
 the model, checks Cratis target admission, starts a disposable Stage, runs the
-model's specifications, optionally calls one command and one query, stops the
-sandbox and confirms it is gone, then writes **one** report. Combine it with
-`-o json`; stdout is exactly one JSON document.
+model's specifications, optionally calls one command and one query, attempts to
+stop the sandbox and confirm it is gone, then writes **one** report. Combine it
+with `-o json`; stdout is exactly one JSON document.
 
 ```bash
 cratis run ./screenplays --verify -o json
@@ -407,13 +407,13 @@ the run, so verifications do not collide with a running sandbox.
 
 | Step | What it checks |
 |---|---|
-| `settings` | The options are consistent (for example no `--detach`, and `--packages` comes with `--package-set` naming a readable set). A problem here is reported in the report, with exit code `5`, before anything starts. |
+| `settings` | The options are consistent (for example no `--detach`, and `--packages` comes with `--package-set` naming a readable set). A missing package-set file gives exit code `1`; invalid options or package-set content give exit code `5`. Neither reaches Docker. |
 | `compile` | The model compiles into an executable model. |
 | `admission` | The Cratis target admits the model (the same check as `cratis screenplay validate --target cratis`). |
 | `ready` | The Stage starts, becomes ready, and reports no refused artifact. |
 | `specs` | The model's specifications pass. |
 | `smoke` | The requested command and query calls succeed. Skipped when none is requested. |
-| `stop` | The container is confirmed gone. This always runs when a sandbox was started: each attempt is bounded, `docker rm --force` is the last resort, and the log follower is always ended. A failed stop is reported and, if nothing else failed, makes the exit code `3`. |
+| `stop` | The container is confirmed gone. This always runs when a sandbox was started, with `docker rm --force` as the last resort. Stopping the sandbox, waiting for background work and deleting temporary seed data each have separate time limits. Cleanup failures are reported here without changing the verification exit code. |
 
 The first failing step ends the verification; later steps are reported as
 `skipped`, except `stop`.
@@ -422,8 +422,8 @@ The first failing step ends the verification; later steps are reported as
 
 | Code | Meaning |
 |---|---|
-| `0` | Every step passed or was skipped. |
-| `1` | A defect: a specification failed or a smoke call did not succeed. |
+| `0` | Verification passed. Check the `stop` step separately for cleanup failures. |
+| `1` | A package-set file was not found, a specification failed, or a smoke call did not succeed. |
 | `2` | Docker is unavailable. |
 | `3` | The sandbox failed or the budget ran out. |
 | `5` | The model or the options were refused: the options are invalid, it does not compile, the target does not admit it, or the Stage refused part of it. |
@@ -449,7 +449,7 @@ The first failing step ends the verification; later steps are reported as
 }
 ```
 
-`ok` is authoritative. Fields are only ever added to the schema. Each step has
+`ok` is authoritative for verification; `stop` reports cleanup separately. Fields are only ever added to the schema. Each step has
 `name`, `status` (`passed`, `failed` or `skipped`), `ok` and `durationMs`; a
 failed step has an `error`, and steps carry their `diagnostics`, `outcome`,
 `failures`, `calls` or `container` where they apply.

@@ -19,6 +19,28 @@ internal sealed class CliInvocation(string[] arguments)
 
     internal bool IsCompletion { get; } = arguments.Length > 0 && string.Equals(arguments[0], "_complete", StringComparison.OrdinalIgnoreCase);
 
+    internal bool IsRunVerification()
+    {
+        if (Arguments is not ["run", ..]) return false;
+
+        var verify = false;
+        for (var index = 1; index < Arguments.Length && Arguments[index] != "--"; index++)
+        {
+            const string option = "--verify";
+            var argument = Arguments[index];
+            if (string.Equals(argument, option, StringComparison.Ordinal))
+            {
+                verify = FlagEnabled(Arguments.ElementAtOrDefault(index + 1), defaultValue: true);
+            }
+            else if (argument.AsSpan().IndexOfAny('=', ':') == option.Length && argument.StartsWith(option, StringComparison.Ordinal))
+            {
+                verify = FlagEnabled(argument.AsSpan(option.Length + 1), defaultValue: false);
+            }
+        }
+
+        return verify;
+    }
+
     internal bool ShowsInteractiveContext() => Arguments.Length == 0 && HasInteractiveOutput();
 
     internal bool ShowsCommunityPointer() => Arguments.Length == 1 && !GlobalSettings.IsAiAgentEnvironment() && IsRootHelp();
@@ -26,6 +48,8 @@ internal sealed class CliInvocation(string[] arguments)
     internal bool StartsAiUpdateCheck() => ChecksForUpdates() && AiUpdateCheck.AppliesTo(Arguments) && HasInteractiveOutput();
 
     internal bool ShowsUpdateHints() => ChecksForUpdates() && HasInteractiveOutput();
+
+    static bool FlagEnabled(ReadOnlySpan<char> value, bool defaultValue) => bool.TryParse(value, out var enabled) ? enabled : defaultValue;
 
     static bool HasInteractiveOutput() => !Console.IsOutputRedirected && !GlobalSettings.IsAiAgentEnvironment();
 

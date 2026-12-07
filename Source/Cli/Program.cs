@@ -10,7 +10,10 @@ using Cratis.Cli.Commands.Screenplay;
 using Cratis.Cli.Commands.Version;
 
 args = DesktopMcpRoute.Normalize(args);
-return await RunInteractiveCli(new CliInvocation(args));
+var invocation = new CliInvocation(args);
+
+// Verification owns its entire output and must validate before any Docker inspection.
+return invocation.IsRunVerification() ? await RunCommand(invocation) : await RunInteractiveCli(invocation);
 
 static async Task<int> RunInteractiveCli(CliInvocation invocation)
 {

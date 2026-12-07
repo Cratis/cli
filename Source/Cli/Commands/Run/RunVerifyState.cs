@@ -19,6 +19,7 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
     static readonly TimeSpan _attempt = TimeSpan.FromSeconds(20);
     static readonly TimeSpan _confirm = TimeSpan.FromSeconds(10);
     static readonly TimeSpan _settle = TimeSpan.FromSeconds(2);
+    static readonly TimeSpan _stopLimit = (2 * (_attempt + _confirm)) + _settle + TimeSpan.FromSeconds(3);
 
     readonly List<VerifyStep> _steps = [];
     readonly List<Task> _offloaded = [];
@@ -88,7 +89,8 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
             interrupt.ThrowIfCancellationRequested();
             budget.ThrowIfCancellationRequested();
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (exception is OperationCanceledException ||
+            (exception is not OutOfMemoryException && (interrupt.IsCancellationRequested || budget.IsCancellationRequested)))
         {
             step = interrupt.IsCancellationRequested
                 ? VerifyStep.Failure(name, ExitCodes.Inconclusive, new("interrupted", $"The verification was interrupted during {name}"))
@@ -115,53 +117,29 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
     {
         var task = Task.Run(work, CancellationToken.None);
         _offloaded.Add(task);
+        ObserveFault(task);
         return await task.WaitAsync(cancellationToken);
     }
 
     /// <summary>
-    /// Gives work that was abandoned on a deadline a moment to finish, and observes its outcome so nothing is left unobserved.
+    /// Makes a separate bounded attempt at each cleanup action, outside the verification budget.
     /// </summary>
     /// <returns>A task representing the asynchronous operation.</returns>
-    internal async Task Settle()
+    internal async Task Cleanup()
     {
-        try
+        var stop = await Stop();
+        var notes = new List<VerifyDiagnostic>();
+        if (!await TryCleanup(Settle, _settle))
         {
-            await Task.WhenAll(_offloaded).WaitAsync(_settle);
-        }
-        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
-        {
-            // Abandoned work is left to finish on its own.
+            notes.Add(new("warning", "settle-unconfirmed", "Verification work did not settle during cleanup"));
         }
 
-        foreach (var task in _offloaded.Where(task => !task.IsCompleted)) _ = task.ContinueWith(static finished => finished.Exception, TaskScheduler.Default);
-    }
-
-    /// <summary>
-    /// Stops the sandbox and confirms it is gone. This is outside the budget and never skipped when a sandbox was started.
-    /// </summary>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    internal async Task Stop()
-    {
-        if (Session is not { } session)
+        if (SeedDirectory is { } directory && !await TryCleanup(() => Delete(directory), _settle))
         {
-            _steps.Add(VerifyStep.Skip("stop", "no sandbox was started"));
-            return;
+            notes.Add(new("warning", "seed-cleanup-unconfirmed", "The temporary seed directory could not be confirmed deleted"));
         }
 
-        var started = Stopwatch.GetTimestamp();
-        var stopped = false;
-        try
-        {
-            // Stopping a container that is already gone is not an error. Each attempt is bounded, and removal is the last resort.
-            stopped = await Remove(session.Name, ["stop", session.Name]) || await Remove(session.Name, ["rm", "--force", session.Name]);
-        }
-        finally
-        {
-            await Reap(session);
-        }
-
-        var step = new VerifyStep { Name = "stop", Container = session.Name, Stopped = stopped, DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds };
-        _steps.Add(stopped ? step : step with { Status = VerifyStep.Failed, ExitCode = ExitCodes.ServerError, Error = new("stop-unconfirmed", $"The container {session.Name} could not be confirmed gone; check 'docker ps -a'") });
+        _steps.Add(notes.Count == 0 ? stop : stop with { Diagnostics = VerifyDiagnostics.Of(notes) });
     }
 
     /// <summary>
@@ -173,7 +151,7 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
     internal RunVerificationReport Report(TimeSpan elapsed, int timeoutSeconds)
     {
         var steps = _order.Select(name => _steps.FirstOrDefault(step => step.Name == name) ?? VerifyStep.Skip(name)).ToArray();
-        var failed = steps.FirstOrDefault(step => step.Status == VerifyStep.Failed);
+        var failed = steps.FirstOrDefault(step => step.Name != "stop" && step.Status == VerifyStep.Failed);
         var stage = Session is { } session && Launch is { } launch
             ? new VerifyStage($"{StageContainer.Image}:{Settings.Tag}", Engine ?? launch.Engine, session.Name, launch.Endpoints.Api)
             : null;
@@ -188,6 +166,43 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
             stage,
             steps);
     }
+
+    static async Task<bool> StopSandbox(StageSession session)
+    {
+        try
+        {
+            // Stopping a container that is already gone is not an error. Each attempt is bounded, and removal is the last resort.
+            return await Remove(session.Name, ["stop", session.Name]) || await Remove(session.Name, ["rm", "--force", session.Name]);
+        }
+        finally
+        {
+            await Reap(session);
+        }
+    }
+
+    static Task<bool> Delete(DirectoryInfo directory)
+    {
+        directory.Delete(true);
+        return Task.FromResult(true);
+    }
+
+    static async Task<bool> TryCleanup(Func<Task<bool>> action, TimeSpan limit)
+    {
+        var work = Task.Run(action);
+        try
+        {
+            return await work.WaitAsync(limit);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Own any fault that arrives after the wait has timed out, without delaying the report further.
+            ObserveFault(work);
+            return false;
+        }
+    }
+
+    static void ObserveFault(Task task) =>
+        _ = task.ContinueWith(static finished => finished.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 
     static async Task<bool> Remove(string name, IReadOnlyList<string> arguments)
     {
@@ -212,13 +227,30 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
             using var limit = new CancellationTokenSource(_settle);
             await session.WaitForExit(limit.Token);
         }
-        catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException)
+        catch (InvalidOperationException)
         {
-            // The follower already exited, or did not exit in time and is left to the operating system.
+            // The follower already exited.
         }
         finally
         {
             session.Dispose();
         }
+    }
+
+    async Task<VerifyStep> Stop()
+    {
+        if (Session is not { } session) return VerifyStep.Skip("stop", "no sandbox was started");
+
+        var started = Stopwatch.GetTimestamp();
+        var stopped = await TryCleanup(() => StopSandbox(session), _stopLimit);
+        var step = new VerifyStep { Name = "stop", Container = session.Name, Stopped = stopped, DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds };
+        return stopped ? step : step with { Status = VerifyStep.Failed, Error = new("stop-unconfirmed", $"Cleanup of sandbox {session.Name} or its log follower could not be confirmed; check 'docker ps -a'") };
+    }
+
+    async Task<bool> Settle()
+    {
+        // This await observes faults even after TryCleanup has stopped waiting. A verifier step owns its result.
+        await Task.WhenAll(_offloaded).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return true;
     }
 }

@@ -10,9 +10,9 @@ namespace Cratis.Cli.Commands.Run;
 /// </summary>
 /// <param name="Schema">The schema identifier. Fields are only ever added to it.</param>
 /// <param name="Path">The model that was verified.</param>
-/// <param name="Ok">Whether every step passed or was skipped. This is authoritative.</param>
-/// <param name="FailedStep">The first step that failed, when one did.</param>
-/// <param name="ExitCode">The process exit code, which names the failed step's category.</param>
+/// <param name="Ok">Whether the verification passed, independently of cleanup. This is authoritative.</param>
+/// <param name="FailedStep">The first verification step that failed, when one did.</param>
+/// <param name="ExitCode">The process exit code, which names the failed verification step's category.</param>
 /// <param name="DurationMs">How long the whole verification took, in milliseconds.</param>
 /// <param name="TimeoutSeconds">The budget the verification was given up to and including the specifications and smoke calls.</param>
 /// <param name="Stage">The sandbox, when one was started.</param>
