@@ -48,6 +48,7 @@ namespace Cratis.Cli.Commands.Run;
 [LlmOption("--detach", "bool", "Wait until the Stage is ready, print its addresses and the container name, and exit with the sandbox left running; stop it with 'cratis stop'. Refused for models with authentication, onboarding, extensions or --sample-data.")]
 [LlmOption("--timeout", "int", "Seconds to wait for the Stage to become ready before stopping it and exiting with a server error (default: 300 with --detach; foreground runs wait indefinitely unless set). With --detach, pulling the image is not counted.")]
 [LlmOption("--sample-data", "string", "Seed user-authored sample data into the disposable semantic sandbox. Optional PACK overrides profile bindings and active pack; omitted PACK uses them. Scalar projections only; collection properties remain empty (Cratis/Screenplay#1000). Does not change rendered production applications.")]
+[LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class RunCommand : AsyncCommand<RunSettings>
 {
     /// <summary>
@@ -102,14 +103,19 @@ public class RunCommand : AsyncCommand<RunSettings>
         // The profile is resolved before Docker starts: a package neither shipped nor approved would otherwise start a
         // container that renders a placeholder where the package's component belongs.
         var (findings, application, scene) = RunProfileCheck.CompileAndCheck(target, approved, settings.SampleData.IsSet);
-        if (!ProfileAllowed(settings, application, findings, format)) return ExitCodes.ValidationError;
-
-        var (seedPlay, seedExitCode) = PrepareSeeds(new(target, settings, format), application, scene);
-        if (seedExitCode != ExitCodes.Success) return seedExitCode;
+        var launch = new RunLaunch(target, settings, format);
+        string? seedPlay;
+        using (var diagnostics = settings.Diagnostics(format))
+        {
+            if (!ProfileAllowed(launch, application, findings, diagnostics)) return ExitCodes.ValidationError;
+            var seeds = PrepareSeeds(launch, application, scene, diagnostics);
+            if (seeds.ExitCode != ExitCodes.Success) return seeds.ExitCode;
+            seedPlay = seeds.SeedPlay;
+        }
 
         // A model with authentication runs behind AuthProxy, with the values of an environment. Those are resolved, and their absence reported, before Docker starts.
         var stageName = StageContainer.GenerateName();
-        var launch = new RunLaunch(target, settings, format) { Packages = packages, Name = stageName };
+        launch = launch with { Packages = packages, Name = stageName };
         var stackPreparation = await PrepareStack(launch, application, admitted, cancellationToken);
         if (stackPreparation.ExitCode != ExitCodes.Success) return stackPreparation.ExitCode;
 
@@ -132,10 +138,12 @@ public class RunCommand : AsyncCommand<RunSettings>
         }
     }
 
-    static bool ProfileAllowed(RunSettings settings, ApplicationSyntax? application, IReadOnlyList<ScreenplayDiagnostic> findings, string format)
+    static bool ProfileAllowed(RunLaunch launch, ApplicationSyntax? application, IReadOnlyList<ScreenplayDiagnostic> findings, ScreenplayDiagnosticOutput diagnostics)
     {
+        var (_, settings, format) = launch;
         if (findings.Count > 0)
         {
+            diagnostics.Write(findings);
             WriteProfileRefusal(format, findings);
             return false;
         }
@@ -189,7 +197,6 @@ public class RunCommand : AsyncCommand<RunSettings>
 
     static void WriteProfileRefusal(string format, IReadOnlyList<ScreenplayDiagnostic> findings)
     {
-        ScreenplayDiagnosticsWriter.Write(format, findings);
         var unknownPackage = findings.Any(_ => string.Equals(_.Code, SceneProfileResolution.UnknownPackageCode, StringComparison.Ordinal));
         OutputFormatter.WriteError(
             format,
@@ -202,7 +209,7 @@ public class RunCommand : AsyncCommand<RunSettings>
             ExitCodes.ValidationErrorCode);
     }
 
-    static (string? SeedPlay, int ExitCode) PrepareSeeds(RunLaunch launch, ApplicationSyntax? application, SceneApplication? scene)
+    static (string? SeedPlay, int ExitCode) PrepareSeeds(RunLaunch launch, ApplicationSyntax? application, SceneApplication? scene, ScreenplayDiagnosticOutput diagnostics)
     {
         var settings = launch.Settings;
         var format = launch.Format;
@@ -224,7 +231,7 @@ public class RunCommand : AsyncCommand<RunSettings>
                 return (null, ExitCodes.ValidationError);
             }
 
-            ScreenplayDiagnosticsWriter.Write(format, seeds.Warnings.Select(warning => new ScreenplayDiagnostic(
+            diagnostics.Write(seeds.Warnings.Select(warning => new ScreenplayDiagnostic(
                 ScreenplayDiagnosticSeverity.Warning,
                 "CLI-RUN-SAMPLE-DATA",
                 warning.Message,

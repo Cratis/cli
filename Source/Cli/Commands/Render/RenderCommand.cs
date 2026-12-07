@@ -36,6 +36,7 @@ namespace Cratis.Cli.Commands.Render;
 [LlmOption("--check", "bool", "Plan and check against the real destination without writing or recovering: exit 0 when up to date, 6 (changes_pending) for writes, deletions or a manifest rewrite, 5 (validation_error) for planning failures, publication refusals or pending recovery, 10 (unexpected_error) for unexpected failures. With --force, check whether a forced render would succeed.")]
 [LlmOption("--strict", "bool", "Require strict acceptance after safe publication. Exit precedence: errors 1/5/10 > strict_unaccepted 9 > changes_pending 6 > success 0; report all applicable conditions. --check never writes.")]
 [LlmOutputAdvice("json-compact", "Reports deterministic plan/publication counts and typed diagnostics; unsafe plans commit no artifacts. Strict acceptance failure retains safe published artifacts and reports.")]
+[LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class RenderCommand : AsyncCommand<RenderSettings>
 {
     /// <summary>
@@ -77,6 +78,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
     public override async Task<int> ExecuteAsync(CommandContext context, RenderSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
+        using var diagnostics = settings.Diagnostics(format);
         var currentDirectory = Directory.GetCurrentDirectory();
         cancellationToken.ThrowIfCancellationRequested();
         ScreenplayWorkspace? workspace = null;
@@ -147,12 +149,12 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 "CLI-RENDER-029",
                 "The 'axon' render target is experimental: unmeasured versions and unsupported constructs may not produce a working application.",
                 null);
-            ScreenplayDiagnosticsWriter.Write(format, [experimental]);
+            diagnostics.Write([experimental]);
         }
         var approvedPackages = ApprovedPackageSet.Empty;
         if (isAxon && settings.PackageSet is not null)
         {
-            ScreenplayDiagnosticsWriter.Write(format, [new(ScreenplayDiagnosticSeverity.Warning, "CLI-RENDER-030", "The Axon target ignores --package-set.", null)]);
+            diagnostics.Write([new(ScreenplayDiagnosticSeverity.Warning, "CLI-RENDER-030", "The Axon target ignores --package-set.", null)]);
         }
         else if (settings.PackageSet is not null)
         {
@@ -211,7 +213,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 return ExitCodes.NotFound;
             }
 
-            ScreenplayDiagnosticsWriter.Write(format, planned.Diagnostics);
+            diagnostics.Write(planned.Diagnostics);
             if (!planned.Success)
             {
                 var errors = planned.Diagnostics.Count(_ => _.Severity == ScreenplayDiagnosticSeverity.Error);
@@ -227,7 +229,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             if (settings.Check)
             {
                 var checkedPublication = await _publication.Check(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
-                ScreenplayDiagnosticsWriter.Write(format, [.. checkedPublication.Receipt.Changes.Where(change => change.Code is not null)
+                diagnostics.Write([.. checkedPublication.Receipt.Changes.Where(change => change.Code is not null)
                     .Select(change => new ScreenplayDiagnostic(ScreenplayDiagnosticSeverity.Error, change.Code!, change.Reason!, change.Path))]);
                 WriteCheckResult(format, target, destination, planned, checkedPublication);
                 if (checkedPublication.Refused > 0)
@@ -249,7 +251,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
         {
             if (exception.DiagnosticCode is { } code)
             {
-                ScreenplayDiagnosticsWriter.Write(format, [new(ScreenplayDiagnosticSeverity.Error, code, exception.Message, null)]);
+                diagnostics.Write([new(ScreenplayDiagnosticSeverity.Error, code, exception.Message, null)]);
             }
             OutputFormatter.WriteError(
                 format,

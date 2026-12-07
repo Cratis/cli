@@ -67,6 +67,7 @@ is reported as a refusal instead of a ready session.
 | `--detach` | Wait until the Stage is ready, print its addresses and the container name, then exit with the sandbox left running. Stop it with [`cratis stop`](stop.md). Refused (exit code `5`) for models with `authentication`, `onboarding`, extensions or `--sample-data`, because the files and containers those need are removed when the command ends. See [Running in the background](#running-in-the-background). |
 | `--timeout <SECONDS>` | Seconds to wait for the Stage to become ready before it is stopped and the command exits with a server error. Default: `300` with `--detach`; a foreground run waits indefinitely unless you pass it. With `--detach`, pulling the image is not counted. |
 | `--verbose` | Stream the container's output instead of showing startup progress, and list every runtime refusal after its grouped summary. With authentication, every container's output is streamed, each line led by the container's role. JSON formats keep container output captured. |
+| `--min-severity <SEVERITY>` | Filter Screenplay diagnostics as in [`screenplay validate`](screenplay.md#compiler-diagnostics). This does not filter Stage container output or change what blocks startup. |
 
 `cratis run` runs ESM v27 composite read-model keys and ESM v28 Uuid equality and inequality on the `semantic` engine (the default). The deprecated `eventmodel` engine refuses both; Uuid comparisons report `STAGE-ESM-049`.
 

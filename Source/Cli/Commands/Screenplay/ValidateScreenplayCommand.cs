@@ -40,6 +40,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 [LlmOption("--name", "string", "Application name for target admission; defaults to the model-root workspace name, or source folder name. Ignored without --target.")]
 [LlmOption("--no-render-admission", "boolean", "Skip opted-in target admission, retaining source and executable binding validation.")]
 [LlmOutputAdvice("json-compact", "The summary goes to standard output and the diagnostics to standard error; json-compact makes both machine-readable.")]
+[LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class ValidateScreenplayCommand : Command<ValidateScreenplaySettings>
 {
     readonly IScreenplayValidation? _validation;
@@ -114,7 +115,7 @@ public class ValidateScreenplayCommand : Command<ValidateScreenplaySettings>
     {
         var result = CheckTargetAdmission(request, validated, cancellationToken);
         validated = result.Validated;
-        ScreenplayDiagnosticsWriter.Write(request.Format, validated.Diagnostics);
+        using (var diagnostics = request.Settings.Diagnostics(request.Format)) diagnostics.Write(validated.Diagnostics);
         var notesFolder = Directory.Exists(request.Path) ? request.Path : Path.GetDirectoryName(request.Path)!;
         if (request.Declared || request.Settings.NoGateFile) notesFolder = request.Gate.ModelRoot;
         var openQuestions = ScreenplayOpenQuestions.Read(notesFolder, request.Gate.OpenQuestions.Value, request.Gate.Scope.Value);
@@ -196,7 +197,6 @@ public class ValidateScreenplayCommand : Command<ValidateScreenplaySettings>
         var gate = request.Gate;
         var validated = result.Validated;
         var admission = result.Admission;
-        var admissionDiagnostics = result.AdmissionDiagnostics;
         var skipped = request.Settings.NoRenderAdmission;
         if (string.Equals(format, OutputFormats.Quiet, StringComparison.Ordinal))
         {
@@ -207,6 +207,8 @@ public class ValidateScreenplayCommand : Command<ValidateScreenplaySettings>
             return;
         }
 
+        using var diagnostics = request.Settings.Diagnostics(format);
+        var selection = diagnostics.Select(result.AdmissionDiagnostics);
         var status = AdmissionStatus(skipped || validated.Executable != true, admission?.Success == true);
         var payload = new
         {
@@ -227,7 +229,8 @@ public class ValidateScreenplayCommand : Command<ValidateScreenplaySettings>
             {
                 Target = CratisRendering.TargetId,
                 Status = status,
-                Diagnostics = admissionDiagnostics,
+                Diagnostics = selection.Visible,
+                Suppressed = selection.Suppressed > 0 ? (int?)selection.Suppressed : null,
                 Refusals = admission?.Refusals.Select(refusal => new { Artifact = refusal.Artifact.ToString(), refusal.Kind, refusal.Codes }).ToArray(),
                 admission?.ImplementationGaps
             }

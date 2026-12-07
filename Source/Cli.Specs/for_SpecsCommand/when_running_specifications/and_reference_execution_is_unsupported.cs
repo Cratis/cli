@@ -21,7 +21,7 @@ public class and_reference_execution_is_unsupported : given.a_model_with_specifi
     async Task Because()
     {
         _json = await Run("specs", "--format", "json");
-        _text = await Run("specs");
+        _text = await Run("specs", "-o", "plain");
     }
 
     [Fact] void should_report_nothing_conclusive() => _json.ExitCode.ShouldEqual(3);
@@ -53,12 +53,9 @@ public class and_reference_execution_is_unsupported : given.a_model_with_specifi
         Row(_json.Report, QuerySpecification).GetProperty("failures").GetArrayLength().ShouldBeGreaterThan(0);
 
     [Fact]
-    void should_name_the_unsupported_specification_with_its_outcome_in_text() =>
-        _text.Lines.ShouldContain($"unsupported: {QuerySpecification}");
-
-    [Fact]
-    void should_show_the_capability_and_its_reason_in_text() =>
-        _text.Lines.ShouldContain(line => line.StartsWith("  Projection: ", StringComparison.Ordinal));
+    void should_report_the_unsupported_specification_and_its_reason_on_one_line() =>
+        _text.Lines.ShouldContain(line => line.StartsWith($"UNSUPPORTED {QuerySpecification}: Projection: ", StringComparison.Ordinal) &&
+            line.Contains("Fold", StringComparison.Ordinal));
 
     [Fact]
     void should_count_the_run_on_the_last_line_in_text() =>

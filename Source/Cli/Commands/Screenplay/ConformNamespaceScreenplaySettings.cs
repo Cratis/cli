@@ -11,6 +11,13 @@ namespace Cratis.Cli.Commands.Screenplay;
 public class ConformNamespaceScreenplaySettings : EventStoreSettings
 {
     /// <summary>
+    /// Gets or sets the minimum severity to report, independently of the command's gate.
+    /// </summary>
+    [CommandOption(ScreenplayDiagnosticSettings.SeverityOption)]
+    [Description(ScreenplayDiagnosticSettings.SeverityDescription)]
+    public string? MinSeverity { get; set; }
+
+    /// <summary>
     /// Gets or sets the authored root document or model folder.
     /// </summary>
     [CommandArgument(0, "<MODEL_ROOT>")]
@@ -53,4 +60,7 @@ public class ConformNamespaceScreenplaySettings : EventStoreSettings
     [CommandOption("--fail-on-drift")]
     [Description("Exit 7 (drift_detected) on known drift and 8 (inconclusive) when drift can be neither established nor ruled out.")]
     public bool FailOnDrift { get; set; }
+
+    /// <inheritdoc/>
+    public override ValidationResult Validate() => ScreenplayDiagnosticSettings.ValidateSeverity(MinSeverity);
 }

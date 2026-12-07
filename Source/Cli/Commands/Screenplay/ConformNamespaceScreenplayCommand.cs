@@ -24,6 +24,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 [LlmOption("--max-events", "int", "Most events to examine (default 100000); reaching it records partial coverage.")]
 [LlmOption("--fail-on-drift", "bool", "Exit 7 on known drift and 8 when the comparison is inconclusive.")]
 [LlmOutputAdvice("json-compact", "Screenplay's observation report JSON: hasDrift (omitted when unknown), complete, coverage, findings with statements, slices and notEstablished limits.")]
+[LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class ConformNamespaceScreenplayCommand : ChronicleCommand<ConformNamespaceScreenplaySettings>
 {
     readonly Func<IServices, INamespaceObservations> _observations;
@@ -80,7 +81,8 @@ public class ConformNamespaceScreenplayCommand : ChronicleCommand<ConformNamespa
         }
 
         var model = new ScreenplayConformance().Read(modelRoot.Path!);
-        ScreenplayDiagnosticsWriter.Write(format, model.Diagnostics);
+        using var diagnostics = ScreenplayDiagnosticSettings.Diagnostics(format, settings.MinSeverity);
+        diagnostics.Write(model.Diagnostics);
         var compilation = model.Sources.Count == 0 ? null : ScreenplayConformance.ComparisonInput(model.ApplicationName, model.Sources).Workspace.Compilation;
         if (compilation?.Success != true || model.Diagnostics.Any(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error))
         {
