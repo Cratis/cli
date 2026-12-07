@@ -12,7 +12,7 @@ public class a_key_vault_move : a_temp_project
     protected InMemoryKeyVault _destination;
     protected string _resolved;
     protected string _reference;
-    IKeyVaultSecrets _access;
+    protected IKeyVaultSecrets _access;
 
     void Establish()
     {

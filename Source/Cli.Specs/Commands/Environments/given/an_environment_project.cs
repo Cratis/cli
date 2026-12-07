@@ -8,7 +8,7 @@ namespace Cratis.Cli.Commands.Environments.given;
 
 public class an_environment_project : Specification
 {
-    static readonly string[] _variables = ["CRATIS_PASSPHRASE", "CRATIS_PASSPHRASE_FILE", "CRATIS_NEW_PASSPHRASE", "CRATIS_NEW_PASSPHRASE_FILE", ProjectEnvironments.EnvironmentVariable];
+    static readonly string[] _variables = ["CRATIS_PASSPHRASE", "CRATIS_PASSPHRASE_FILE", "CRATIS_NEW_PASSPHRASE", "CRATIS_NEW_PASSPHRASE_FILE", ProjectEnvironments.EnvironmentVariable, "XDG_STATE_HOME"];
 
     protected string _root = null!;
     protected StringWriter _output = null!;
@@ -42,6 +42,7 @@ public class an_environment_project : Specification
         }
 
         Environment.SetEnvironmentVariable("CRATIS_PASSPHRASE", "spec passphrase");
+        Environment.SetEnvironmentVariable("XDG_STATE_HOME", Path.Combine(_root, "state"));
     }
 
     void Destroy()

@@ -112,8 +112,22 @@ After saving the new file, the CLI requests deletion of old vault entries only w
 - **HashiCorp Vault:** the store is the server address, mount and namespace captured when the provider is opened. Within the same normalized server address, a different mount or namespace identifies a different store. Different server addresses may be DNS aliases or load balancers for the same server, so the CLI keeps the old entry and warns with its location and key. Before removing the old entry manually, verify that it is separate from the new entry.
 - **Within the same store:** a changed prefix changes the reference, so the old entry is deleted. An unchanged provider and reference need no deletion.
 
-Server normalization ignores scheme and host casing, trailing slashes and default ports. Other uncertain endpoint differences retain the old entry with a warning. JSON output reports only actual removal requests in `secretsRemoved` and includes retained-entry warnings in `warnings`; warnings are also printed to standard error.
+Server normalization ignores scheme and host casing, trailing slashes and default ports. Other uncertain endpoint differences retain the old entry with a warning. JSON output counts only successful removal requests in `secretsRemoved` and includes retained-entry warnings in `warnings`; warnings are also printed to standard error.
 
 For Azure Key Vault, the CLI starts deletion; it does not purge the secret. Soft-delete keeps deleted secrets recoverable for the vault's configured retention period.
 
 Once the secrets are in place, [check for missing model keys](index.md#missing-keys) before running the application.
+
+## Concurrent changes and interrupted cleanup
+
+The CLI locks environment changes for the project using `<state>/cratis/<project-path-hash>/environments.lock`. If another command holds the lock, wait for it to finish before trying again. If an edit conflicts with a change already on disk, the CLI leaves the file in place and asks you to “Run the command again.”
+
+If an old vault entry cannot be deleted after an environment change is saved, the command succeeds with a warning. The CLI records the pending cleanup in `<state>/cratis/<project-path-hash>/environments.cleanup.json`, with references only, never secret values. The next configuration or secrets provider change to any environment in the project retries the cleanup. If the reference is in use again, the CLI does not delete it. If a warning identifies a different Vault namespace, set `VAULT_NAMESPACE` to the named namespace before retrying. Delete the journal file to abandon pending cleanup without deleting the referenced vault entries.
+
+Set `XDG_STATE_HOME` to an absolute path outside `.cratis/` to override the user state directory on any OS. Otherwise, `<state>` is:
+
+| OS | User state directory |
+|---|---|
+| Windows | Local Application Data (`%LOCALAPPDATA%`) |
+| macOS | `~/Library/Application Support` |
+| Linux and other platforms | `~/.local/state` |

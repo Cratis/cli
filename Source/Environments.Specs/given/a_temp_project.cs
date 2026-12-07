@@ -11,11 +11,13 @@ public class a_temp_project : Specification
     protected ProjectEnvironments _environments;
     string? _previousEnvironment;
 
+    protected string JournalPath => Path.Combine(_environments.StateDirectory, SecretCleanupJournal.FileName);
+
     void Establish()
     {
         _root = Path.Combine(Path.GetTempPath(), "cratis-env-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
-        _environments = ProjectEnvironments.ForProject(_root);
+        _environments = ProjectEnvironments.ForProject(_root, Path.Combine(_root, ".state"));
         _previousEnvironment = Environment.GetEnvironmentVariable(ProjectEnvironments.EnvironmentVariable);
         Environment.SetEnvironmentVariable(ProjectEnvironments.EnvironmentVariable, null);
     }

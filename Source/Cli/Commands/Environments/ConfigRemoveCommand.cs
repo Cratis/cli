@@ -21,7 +21,9 @@ public class ConfigRemoveCommand : AsyncCommand<ConfigKeySettings>
         {
             var project = EnvironmentCommandSupport.Project();
             var environment = EnvironmentCommandSupport.Open(settings, project);
-            if (!await environment.RemoveAsync(settings.Key, cancellationToken))
+            var removed = await environment.RemoveAsync(settings.Key, cancellationToken);
+            await EnvironmentCommandSupport.WriteWarnings(environment);
+            if (!removed)
             {
                 OutputFormatter.WriteError(format, $"'{settings.Key}' is not set in environment '{environment.Name}'.", null, ExitCodes.NotFoundCode);
                 return ExitCodes.NotFound;
@@ -29,7 +31,7 @@ public class ConfigRemoveCommand : AsyncCommand<ConfigKeySettings>
 
             OutputFormatter.WriteObject(
                 format,
-                new { environment = environment.Name, removed = settings.Key },
+                new { environment = environment.Name, removed = settings.Key, warnings = environment.SecretRemovalWarnings },
                 _ => OutputFormatter.WriteMessage(format, $"Removed '{settings.Key}' from '{environment.Name}'"));
             return ExitCodes.Success;
         });

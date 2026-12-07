@@ -23,7 +23,7 @@ public class when_parsing : Specification
         var root = Directory.CreateTempSubdirectory("cratis-env-");
         try
         {
-            var environments = ProjectEnvironments.ForProject(root.FullName);
+            var environments = ProjectEnvironments.ForProject(root.FullName, Path.Combine(root.FullName, ".state"));
             var parseError = Catch.Exception(() => SecretsProviderSpec.Parse(provider));
             var createError = Catch.Exception(() => ProjectEnvironment.Create(environments, "production", provider, PassphraseSources.Fixed("fixture")));
 
