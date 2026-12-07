@@ -144,7 +144,7 @@ public static class ReleaseChecker
 
         if (!result.IsSuccess)
         {
-            return CompatibilityCheck.Undetermined(CompatibilityCheck.Schemas, expected, DescribeFailure(result.ExceptionMessages, result.AuthorizationFailureReason, result.ValidationResults.Select(_ => _.Message)), "Resolve the server problem or the authorization for the event store, then run the check again.");
+            return CompatibilityCheck.Undetermined(CompatibilityCheck.Schemas, expected, DescribeFailure(result.ExceptionMessages, result.CorrelationId, result.AuthorizationFailureReason, result.ValidationResults.Select(_ => _.Message)), "Resolve the server problem or the authorization for the event store, then run the check again.");
         }
 
         var results = result.Response?.Results?.ToList() ?? [];
@@ -189,9 +189,16 @@ public static class ReleaseChecker
         }
     }
 
-    static string DescribeFailure(IEnumerable<string> exceptionMessages, string? authorizationFailure, IEnumerable<string> validationMessages)
+    static string DescribeFailure(IEnumerable<string> exceptionMessages, Guid correlationId, string? authorizationFailure, IEnumerable<string> validationMessages)
     {
-        var messages = exceptionMessages.Concat(validationMessages).ToArray();
+        if (exceptionMessages.Any())
+        {
+            return correlationId == Guid.Empty
+                ? "the server could not complete the check"
+                : $"the server could not complete the check (correlation ID: {correlationId})";
+        }
+
+        var messages = validationMessages.ToArray();
         if (messages.Length > 0)
         {
             return string.Join("; ", messages);
