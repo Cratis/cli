@@ -16,7 +16,15 @@ internal sealed class EnvironmentLock : IDisposable
 
     internal static EnvironmentLock Acquire(string stateDirectory)
     {
-        EnvironmentStateDirectory.EnsureCreated(stateDirectory);
+        try
+        {
+            EnvironmentStateDirectory.EnsureCreated(stateDirectory);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            throw new EnvironmentException($"Cannot write state directory '{stateDirectory}'.", exception);
+        }
+
         var options = new FileStreamOptions { Access = FileAccess.ReadWrite, Mode = FileMode.OpenOrCreate, Share = FileShare.None };
         if (!OperatingSystem.IsWindows())
         {

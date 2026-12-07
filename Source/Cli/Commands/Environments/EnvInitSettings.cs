@@ -19,6 +19,6 @@ public class EnvInitSettings : GlobalSettings
     /// Gets or sets the secrets provider.
     /// </summary>
     [CommandOption("--secrets-provider <PROVIDER>")]
-    [Description("Where secrets are kept: passphrase (default), azurekeyvault://<vault> or hashivault://<address>/<mount>[/<path>]")]
+    [Description("Where secrets are kept: passphrase (default), azurekeyvault://<vault>[/<prefix>] or hashivault://<address>/<mount>[/<path>]")]
     public string? SecretsProvider { get; set; }
 }

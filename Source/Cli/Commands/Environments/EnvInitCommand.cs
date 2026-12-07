@@ -8,7 +8,7 @@ namespace Cratis.Cli.Commands.Environments;
 /// <summary>
 /// Creates an environment.
 /// </summary>
-[LlmDescription("Creates .cratis/environments/<name>.yaml (default name 'development') with a secrets provider: passphrase (default; AES-256-GCM, passphrase from CRATIS_PASSPHRASE, CRATIS_PASSPHRASE_FILE or a hidden prompt), azurekeyvault://<vault> or hashivault://<address>/<mount>[/<path>]. The passphrase is never written anywhere.")]
+[LlmDescription("Creates .cratis/environments/<name>.yaml (default name 'development') with a secrets provider: passphrase (default; AES-256-GCM, passphrase from CRATIS_PASSPHRASE, CRATIS_PASSPHRASE_FILE or a hidden prompt), azurekeyvault://<vault>[/<prefix>] or hashivault://<address>/<mount>[/<path>]. The passphrase is never written anywhere.")]
 [CommandEffect(CommandEffect.Local)]
 [CliCommand("init", "Create an environment", Branch = typeof(EnvBranch))]
 [CliExample("env", "init")]
@@ -16,7 +16,7 @@ namespace Cratis.Cli.Commands.Environments;
 [CliExample("env", "init", "production", "--secrets-provider", "azurekeyvault://my-vault")]
 [CliExample("env", "init", "production", "--secrets-provider", "hashivault://vault.example.com:8200/secret/cratis")]
 [LlmOption("[NAME]", "string", "Environment name (positional). Defaults to 'development'.")]
-[LlmOption("--secrets-provider", "string", "Where secrets are kept: passphrase (default), azurekeyvault://<vault> or hashivault://<address>/<mount>[/<path>].")]
+[LlmOption("--secrets-provider", "string", "Where secrets are kept: passphrase (default), azurekeyvault://<vault>[/<prefix>] or hashivault://<address>/<mount>[/<path>].")]
 public class EnvInitCommand : AsyncCommand<EnvInitSettings>
 {
     /// <inheritdoc/>
