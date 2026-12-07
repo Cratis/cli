@@ -59,6 +59,7 @@ public class a_verifying_stage : a_run_command
     protected string _admissionBody = "{\"engine\":\"semantic\",\"entries\":[]}";
     protected int _admissionCode = 200;
     protected int _commandCode = 200;
+    protected Dictionary<string, string> Received { get; } = [];
     protected int _result;
     protected string _output;
 
@@ -136,6 +137,7 @@ public class a_verifying_stage : a_run_command
             while (true)
             {
                 var context = await _listener.GetContextAsync().WaitAsync(cancellationToken);
+                Received[context.Request.Url.AbsolutePath] = context.Request.Url.Query.Length > 0 ? context.Request.Url.Query : await new StreamReader(context.Request.InputStream).ReadToEndAsync(cancellationToken);
                 var (code, body) = context.Request.Url.AbsolutePath switch
                 {
                     "/stage/status" => (200, _statusBody),

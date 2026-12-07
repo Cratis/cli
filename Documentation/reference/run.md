@@ -407,12 +407,13 @@ the run, so verifications do not collide with a running sandbox.
 
 | Step | What it checks |
 |---|---|
+| `settings` | The options are consistent (for example no `--detach`, and `--packages` comes with `--package-set` naming a readable set). A problem here is reported in the report, with exit code `5`, before anything starts. |
 | `compile` | The model compiles into an executable model. |
 | `admission` | The Cratis target admits the model (the same check as `cratis screenplay validate --target cratis`). |
 | `ready` | The Stage starts, becomes ready, and reports no refused artifact. |
 | `specs` | The model's specifications pass. |
 | `smoke` | The requested command and query calls succeed. Skipped when none is requested. |
-| `stop` | The container is confirmed gone. This always runs when a sandbox was started. |
+| `stop` | The container is confirmed gone. This always runs when a sandbox was started: each attempt is bounded, `docker rm --force` is the last resort, and the log follower is always ended. A failed stop is reported and, if nothing else failed, makes the exit code `3`. |
 
 The first failing step ends the verification; later steps are reported as
 `skipped`, except `stop`.
@@ -425,7 +426,7 @@ The first failing step ends the verification; later steps are reported as
 | `1` | A defect: a specification failed or a smoke call did not succeed. |
 | `2` | Docker is unavailable. |
 | `3` | The sandbox failed or the budget ran out. |
-| `5` | The model was refused: it does not compile, the target does not admit it, or the Stage refused part of it. |
+| `5` | The model or the options were refused: the options are invalid, it does not compile, the target does not admit it, or the Stage refused part of it. |
 | `8` | Inconclusive or interrupted. |
 
 ### The report

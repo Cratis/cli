@@ -14,9 +14,14 @@ namespace Cratis.Cli.Commands.Run;
 /// <param name="Format">The output format.</param>
 internal sealed class VerifyState(RunSettings Settings, string Format)
 {
-    static readonly string[] _order = ["compile", "admission", "ready", "specs", "smoke", "stop"];
+    static readonly string[] _order = ["settings", "compile", "admission", "ready", "specs", "smoke", "stop"];
+
+    static readonly TimeSpan _attempt = TimeSpan.FromSeconds(20);
+    static readonly TimeSpan _confirm = TimeSpan.FromSeconds(10);
+    static readonly TimeSpan _settle = TimeSpan.FromSeconds(2);
 
     readonly List<VerifyStep> _steps = [];
+    readonly List<Task> _offloaded = [];
 
     /// <summary>Gets the run settings.</summary>
     internal RunSettings Settings { get; } = Settings;
@@ -78,6 +83,10 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
         {
             budget.ThrowIfCancellationRequested();
             step = await body();
+
+            // A step that failed because it was cancelled is reported as the timeout or interrupt, never as its own defect.
+            interrupt.ThrowIfCancellationRequested();
+            budget.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException)
         {
@@ -96,11 +105,42 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
     }
 
     /// <summary>
-    /// Stops the sandbox and confirms it is gone. This is outside the budget and is never skipped when a sandbox was started.
+    /// Runs work the compiler or evaluator cannot cancel, so that the deadline and interrupts are honored while it finishes on its own.
     /// </summary>
-    /// <param name="within">How long to wait for the sandbox to go.</param>
+    /// <typeparam name="T">The result.</typeparam>
+    /// <param name="work">The work.</param>
+    /// <param name="cancellationToken">The deadline and interrupt.</param>
+    /// <returns>The result, or a cancellation.</returns>
+    internal async Task<T> Offload<T>(Func<T> work, CancellationToken cancellationToken)
+    {
+        var task = Task.Run(work, CancellationToken.None);
+        _offloaded.Add(task);
+        return await task.WaitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Gives work that was abandoned on a deadline a moment to finish, and observes its outcome so nothing is left unobserved.
+    /// </summary>
     /// <returns>A task representing the asynchronous operation.</returns>
-    internal async Task Stop(TimeSpan within)
+    internal async Task Settle()
+    {
+        try
+        {
+            await Task.WhenAll(_offloaded).WaitAsync(_settle);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            // Abandoned work is left to finish on its own.
+        }
+
+        foreach (var task in _offloaded.Where(task => !task.IsCompleted)) _ = task.ContinueWith(static finished => finished.Exception, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// Stops the sandbox and confirms it is gone. This is outside the budget and never skipped when a sandbox was started.
+    /// </summary>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    internal async Task Stop()
     {
         if (Session is not { } session)
         {
@@ -112,26 +152,16 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
         var stopped = false;
         try
         {
-            // Stopping a container that is already gone is not an error, and the client process exiting does not prove the container did.
-            await session.Stop();
-            stopped = await StageSandboxes.StoppedWithin(session.Name, within);
+            // Stopping a container that is already gone is not an error. Each attempt is bounded, and removal is the last resort.
+            stopped = await Remove(session.Name, ["stop", session.Name]) || await Remove(session.Name, ["rm", "--force", session.Name]);
         }
         finally
         {
-            try
-            {
-                session.Detach();
-            }
-            catch (InvalidOperationException)
-            {
-                // The follower already exited.
-            }
-
-            session.Dispose();
+            await Reap(session);
         }
 
         var step = new VerifyStep { Name = "stop", Container = session.Name, Stopped = stopped, DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds };
-        _steps.Add(stopped ? step : step with { Status = VerifyStep.Failed, ExitCode = ExitCodes.ServerError, Error = new("stop-unconfirmed", $"The container {session.Name} could not be confirmed gone; check 'docker ps'") });
+        _steps.Add(stopped ? step : step with { Status = VerifyStep.Failed, ExitCode = ExitCodes.ServerError, Error = new("stop-unconfirmed", $"The container {session.Name} could not be confirmed gone; check 'docker ps -a'") });
     }
 
     /// <summary>
@@ -157,5 +187,38 @@ internal sealed class VerifyState(RunSettings Settings, string Format)
             timeoutSeconds,
             stage,
             steps);
+    }
+
+    static async Task<bool> Remove(string name, IReadOnlyList<string> arguments)
+    {
+        await DockerCli.Query(arguments, _attempt);
+        var started = Stopwatch.GetTimestamp();
+        do
+        {
+            // The exact name, in all states: a stopped container that was not removed is not gone.
+            var listed = await DockerCli.Query(["ps", "--all", "--quiet", "--filter", $"name=^{name}$"], _confirm - Stopwatch.GetElapsedTime(started));
+            if (listed.Succeeded && listed.Output.Trim().Length == 0) return true;
+            await Task.Delay(StageReadiness.PollInterval);
+        }
+        while (Stopwatch.GetElapsedTime(started) < _confirm);
+        return false;
+    }
+
+    static async Task Reap(StageSession session)
+    {
+        try
+        {
+            session.Detach();
+            using var limit = new CancellationTokenSource(_settle);
+            await session.WaitForExit(limit.Token);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or OperationCanceledException)
+        {
+            // The follower already exited, or did not exit in time and is left to the operating system.
+        }
+        finally
+        {
+            session.Dispose();
+        }
     }
 }

@@ -216,13 +216,26 @@ public class RunSettings : GlobalSettings
     /// <inheritdoc/>
     public override ValidationResult Validate()
     {
-        if (Run.StageSettings.Error(StageSettings) is { } error) return ValidationResult.Error(error);
+        var error = SettingsError();
+        if (error is null) return base.Validate();
+
+        // A verification reports a settings error inside its one report, so it is not refused here.
+        return Verify ? ValidationResult.Success() : ValidationResult.Error(error);
+    }
+
+    /// <summary>
+    /// Finds what is wrong with the settings.
+    /// </summary>
+    /// <returns>The error, or null when the settings are consistent.</returns>
+    internal string? SettingsError()
+    {
+        if (Run.StageSettings.Error(StageSettings) is { } error) return error;
         Engine = Engine?.ToLowerInvariant();
-        if (Timeout is <= 0) return ValidationResult.Error("--timeout must be greater than zero.");
-        if (RunVerifySettings.Error(this) is { } verifyError) return ValidationResult.Error(verifyError);
+        if (Timeout is <= 0) return "--timeout must be greater than zero.";
+        if (RunVerifySettings.Error(this) is { } verifyError) return verifyError;
         return Engine is null || string.Equals(Engine, "eventmodel", StringComparison.Ordinal) || string.Equals(Engine, "semantic", StringComparison.Ordinal)
-            ? base.Validate()
-            : ValidationResult.Error("--engine must be one of: eventmodel, semantic.");
+            ? null
+            : "--engine must be one of: eventmodel, semantic.";
     }
 
     static string Quote(string value)

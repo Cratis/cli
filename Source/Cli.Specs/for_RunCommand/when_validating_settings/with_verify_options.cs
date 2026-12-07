@@ -18,7 +18,7 @@ public class with_verify_options : Specification
     public void should_only_accept_consistent_verify_options(bool verify, bool detach, string? engine, string? command, string? arguments, string? query, string? parameters, bool valid)
     {
         var settings = new RunSettings { Verify = verify, Detach = detach, Engine = engine, VerifyCommand = command, VerifyArguments = arguments, VerifyQuery = query, VerifyParameters = parameters };
-        settings.Validate().Successful.ShouldEqual(valid);
+        (settings.SettingsError() is null).ShouldEqual(valid);
     }
 
     [Fact] void should_default_the_readiness_timeout_to_300_seconds() => new RunSettings { Verify = true }.ReadinessTimeout.ShouldEqual(TimeSpan.FromSeconds(300));

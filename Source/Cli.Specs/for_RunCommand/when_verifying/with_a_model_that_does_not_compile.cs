@@ -15,6 +15,6 @@ public class with_a_model_that_does_not_compile : given.a_verifying_stage
 
     [Unix.Fact] void should_refuse_the_model() => _result.ShouldEqual(ExitCodes.ValidationError);
     [Unix.Fact] void should_fail_the_compile_step() => Report.GetProperty("failedStep").GetString().ShouldEqual("compile");
-    [Unix.Fact] void should_report_the_diagnostics() => Report.GetProperty("steps")[0].GetProperty("diagnostics").GetProperty("errors").GetInt32().ShouldBeGreaterThan(0);
+    [Unix.Fact] void should_report_the_diagnostics() => Report.GetProperty("steps")[1].GetProperty("diagnostics").GetProperty("errors").GetInt32().ShouldBeGreaterThan(0);
     [Unix.Fact] void should_not_start_a_container() => DockerArguments.ShouldNotContain("run");
 }

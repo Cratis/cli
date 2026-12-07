@@ -27,11 +27,7 @@ public partial class RunCommand
     static async Task<int> Verify(RunSettings settings, string format, CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
-        var timeout = settings.ReadinessTimeout ?? TimeSpan.FromSeconds(300);
-
-        // Verification always starts its sandbox detached, so that stopping it is explicit and confirmed, and never lets it stream into the report.
-        settings.Detach = true;
-        settings.Verbose = false;
+        var timeout = settings.Timeout is > 0 ? settings.ReadinessTimeout ?? TimeSpan.FromSeconds(300) : TimeSpan.FromSeconds(300);
 
         var state = new VerifyState(settings, format);
         using var interrupt = ShutdownSignal.LinkedTo(cancellationToken);
@@ -39,7 +35,8 @@ public partial class RunCommand
         budget.CancelAfter(timeout);
         try
         {
-            if (await state.Run("compile", () => VerifyCompile(state, budget.Token), interrupt.Token, budget.Token) &&
+            if (await state.Run("settings", () => VerifySettings(state, budget.Token), interrupt.Token, budget.Token) &&
+                await state.Run("compile", () => VerifyCompile(state, budget.Token), interrupt.Token, budget.Token) &&
                 await state.Run("admission", () => Task.FromResult(VerifyAdmission(state, budget.Token)), interrupt.Token, budget.Token))
             {
                 await state.Run("ready", () => VerifyReady(state, budget.Token), interrupt.Token, budget.Token);
@@ -50,11 +47,12 @@ public partial class RunCommand
                 await state.Run("specs", () => VerifySpecifications(state, budget.Token), interrupt.Token, budget.Token);
                 await state.Run("smoke", () => RunVerificationSmoke.Run(state.Launch!.Endpoints.Api, settings, budget.Token), interrupt.Token, budget.Token);
             }
-
-            await state.Stop(_stopTimeout);
         }
         finally
         {
+            // Cleanup runs however the steps ended, outside the budget and without the interrupt.
+            await state.Stop();
+            await state.Settle();
             if (state.SeedDirectory is { } directory) directory.Delete(true);
         }
 
@@ -63,18 +61,34 @@ public partial class RunCommand
         return report.ExitCode;
     }
 
-    static async Task<VerifyStep> VerifyCompile(VerifyState state, CancellationToken cancellationToken)
+    static async Task<VerifyStep> VerifySettings(VerifyState state, CancellationToken cancellationToken)
     {
         var settings = state.Settings;
-        var input = RunInput.Resolve(settings.Path ?? Directory.GetCurrentDirectory());
+        if (settings.SettingsError() is { } error) return VerifyStep.Failure("settings", ExitCodes.ValidationError, new("invalid-settings", error));
+
+        // Verification always starts its sandbox detached, so that stopping it is explicit and confirmed, and never lets it stream into the report.
+        settings.Detach = true;
+        settings.Verbose = false;
+        return settings.PackageSet is not null && await ResolveVerifyPackages(state, cancellationToken) is { } packageError ? packageError : new() { Name = "settings" };
+    }
+
+    static async Task<VerifyStep> VerifyCompile(VerifyState state, CancellationToken cancellationToken)
+    {
+        var input = RunInput.Resolve(state.Settings.Path ?? Directory.GetCurrentDirectory());
         if (input.Target is not { } target)
         {
             return VerifyStep.Failure("compile", ExitCodes.ValidationError, new("invalid-path", input.Error!));
         }
 
         state.Target = target;
-        if (settings.PackageSet is not null && await ResolveVerifyPackages(state, cancellationToken) is { } packageError) return packageError;
 
+        // The compiler cannot be cancelled, so the wait is: the deadline and interrupts are honored while it finishes on its own.
+        return await state.Offload(() => CompileModel(state, target), cancellationToken);
+    }
+
+    static VerifyStep CompileModel(VerifyState state, FileSystemInfo target)
+    {
+        var settings = state.Settings;
         if (ExtensionsDeclared(target))
         {
             return VerifyStep.Failure("compile", ExitCodes.ValidationError, new("CLI-RUN-VERIFY-UNSUPPORTED", "--verify does not support models that use extensions yet"));
@@ -122,14 +136,14 @@ public partial class RunCommand
         var read = await ApprovedPackageSetFile.Read(setFile, cancellationToken);
         if (read.Error is { } error)
         {
-            return VerifyStep.Failure("compile", read.NotFound ? ExitCodes.NotFound : ExitCodes.ValidationError, new("package-set", error));
+            return VerifyStep.Failure("settings", ExitCodes.ValidationError, new("package-set", error));
         }
 
         state.Approved = read.Set!;
         var resolved = StagePackageMounts.Resolve(setFile, state.Approved, settings.Packages);
         if (resolved.Error is { } mountError)
         {
-            return VerifyStep.Failure("compile", ExitCodes.ValidationError, new("packages", mountError));
+            return VerifyStep.Failure("settings", ExitCodes.ValidationError, new("packages", mountError));
         }
 
         state.Packages = resolved.Mounts;
@@ -270,7 +284,7 @@ public partial class RunCommand
         SpecificationReport report;
         try
         {
-            report = (await Task.Run(() => SpecificationRun.Of(state.Target!.FullName, null, cancellationToken), cancellationToken).WaitAsync(cancellationToken)).Report;
+            report = (await state.Offload(() => SpecificationRun.Of(state.Target!.FullName, null, cancellationToken), cancellationToken)).Report;
         }
         catch (Exception exception) when (ScreenplayModelSource.IsReadFailure(exception))
         {

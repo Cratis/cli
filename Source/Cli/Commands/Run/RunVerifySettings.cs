@@ -19,6 +19,7 @@ internal static class RunVerifySettings
         if (!settings.Verify) return smoke ? "--verify-command, --verify-args, --verify-query and --verify-params need --verify." : null;
         if (settings.Detach) return "--verify cannot be combined with --detach: the verification always stops its sandbox.";
         if (string.Equals(settings.Engine, "eventmodel", StringComparison.Ordinal)) return "--verify requires the semantic engine; the eventmodel fallback cannot be verified.";
+        if (settings.Packages is not null && settings.PackageSet is null) return "--packages needs --package-set.";
         if (settings.VerifyArguments is not null && settings.VerifyCommand is null) return "--verify-args needs --verify-command.";
         if (settings.VerifyParameters is not null && settings.VerifyQuery is null) return "--verify-params needs --verify-query.";
         if (settings.VerifyArguments is not null && Object(settings.VerifyArguments, scalarOnly: false) is null) return "--verify-args must be a JSON object.";
