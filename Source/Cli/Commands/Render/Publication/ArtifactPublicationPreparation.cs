@@ -82,13 +82,27 @@ internal static class ArtifactPublicationPreparation
     }
 
     static ManagedArtifact[] RetainedArtifacts(ArtifactPublicationRequest request, ArtifactManifest? previous) =>
-        request.Selection is null ? [] : [.. (previous?.Artifacts ?? []).Where(artifact =>
-            !request.Plan.Artifacts.Any(planned => planned.RelativePath == artifact.Path) && !IsSelected(artifact, request))];
+        [.. (previous?.Artifacts ?? []).Where(artifact =>
+            !request.Plan.Artifacts.Any(planned => planned.RelativePath == artifact.Path) &&
+            ((request.Selection is not null && !IsSelected(artifact, request)) || IsOfExcludedUnit(artifact, request)))];
+
+    /// <summary>
+    /// A unit excluded from this render is not removed from the model; its earlier files stay managed and untouched.
+    /// </summary>
+    /// <param name="artifact">The previously managed artifact.</param>
+    /// <param name="request">The publication request.</param>
+    /// <returns>True when every owner of the artifact lies under an excluded unit that is absent from the model.</returns>
+    static bool IsOfExcludedUnit(ManagedArtifact artifact, ArtifactPublicationRequest request)
+    {
+        var parents = request.Plan.Exclusions.Select(exclusion => exclusion.ParentId?.ToString()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return parents.Count > 0 && artifact.Owners is { Count: > 0 } chains && chains.All(chain =>
+            chain.Count > 0 && chain.Any(parents.Contains) && request.SemanticAddresses.Owners(chain[^1]).Count == 0);
+    }
 
     static ArtifactManifest NextManifest(ArtifactPublicationRequest request, ImmutableArray<PlannedArtifact> artifacts, ManagedArtifact[] retained)
     {
         var next = ArtifactManifest.From(request.Plan, request.SemanticAddresses, artifacts);
-        return request.Selection is null ? next : next with { Artifacts = [.. next.Artifacts.Concat(retained).OrderBy(artifact => artifact.Path, StringComparer.Ordinal)] };
+        return retained.Length == 0 ? next : next with { Artifacts = [.. next.Artifacts.Concat(retained).OrderBy(artifact => artifact.Path, StringComparer.Ordinal)] };
     }
 
     static ArtifactPublicationAnalysis AnalyzeArtifacts(ArtifactPublicationRequest request, PreviousPublication previous, NextPublication next)
@@ -112,7 +126,8 @@ internal static class ArtifactPublicationPreparation
         var excluded = unsafePaths.Concat(removals).Concat(planned.Keys).ToHashSet(StringComparer.Ordinal);
         AnalyzeStale(
             destination,
-            previousByPath.Values.Where(_ => !excluded.Contains(_.Path) && (request.Selection is null || IsSelected(_, request))),
+            previousByPath.Values.Where(_ => !excluded.Contains(_.Path) && (request.Selection is null || IsSelected(_, request)) &&
+                !next.Retained.Any(retained => retained.Path == _.Path)),
             decisions);
         return CompleteAnalysis(request, previous, next, decisions);
     }

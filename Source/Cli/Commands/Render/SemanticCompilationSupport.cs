@@ -10,8 +10,8 @@ namespace Cratis.Cli.Commands.Render;
 /// </summary>
 internal static class SemanticCompilationSupport
 {
-    internal static AdmissibleCompilationResult Compile(ISemanticModelCompiler compiler, string applicationName, SemanticDocumentSet documents) =>
-        compiler is IAdmissibleSemanticModelCompiler admissible
+    internal static AdmissibleCompilationResult Compile(ISemanticModelCompiler compiler, string applicationName, SemanticDocumentSet documents, bool strict = false) =>
+        !strict && compiler is IAdmissibleSemanticModelCompiler admissible
             ? admissible.CompileAdmissible(applicationName, documents)
             : new(compiler.Compile(applicationName, documents), []);
 }
