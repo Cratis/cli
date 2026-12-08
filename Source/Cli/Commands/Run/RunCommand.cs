@@ -66,7 +66,7 @@ public partial class RunCommand : AsyncCommand<RunSettings>
     /// <summary>
     /// How long to give Docker to stop and remove the container after the command is interrupted.
     /// </summary>
-    static readonly TimeSpan _stopTimeout = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan _stopTimeout = StageSandboxes.DefaultStopTimeout;
 
     readonly IPassphraseSource _passphrase;
     readonly Func<DirectoryInfo> _createRunDirectory;
@@ -440,13 +440,14 @@ public partial class RunCommand : AsyncCommand<RunSettings>
         if (host is null)
         {
             await session.WaitForExit(cancellationToken);
-            return ExitCodeFor(session);
+            return ExitCodeFor(session, format);
         }
 
         await Task.WhenAny(session.WaitForExit(cancellationToken), host.WaitForAnyExit(cancellationToken));
         if (session.HasExited)
         {
-            return ExitCodeFor(session);
+            await session.WaitForExit(cancellationToken);
+            return ExitCodeFor(session, format);
         }
 
         RunOutput.WriteStackFailure(format, host);
@@ -537,18 +538,8 @@ public partial class RunCommand : AsyncCommand<RunSettings>
         // process from the container it started, and it can go away while the sandbox keeps running - which is
         // how a run could report a clean stop and leave a container up, holding the port the next run wants.
         // Stopping one that is already gone is not an error.
-        await session.Stop();
-
-        return await StoppedWithin(session, _stopTimeout - _stopGrace);
+        return await session.Stop(_stopTimeout - _stopGrace);
     }
-
-    /// <summary>
-    /// Waits until Docker says the container is gone.
-    /// </summary>
-    /// <param name="session">The session to wait on.</param>
-    /// <param name="within">How long to wait.</param>
-    /// <returns>True when the container went away in time.</returns>
-    static Task<bool> StoppedWithin(StageSession session, TimeSpan within) => StageSandboxes.StoppedWithin(session.Name, within);
 
     static async Task<bool> Exits(StageSession session, TimeSpan within)
     {
@@ -563,7 +554,14 @@ public partial class RunCommand : AsyncCommand<RunSettings>
         }
     }
 
-    static int ExitCodeFor(StageSession session) => session.ExitCode == 0 ? ExitCodes.Success : ExitCodes.ServerError;
+    static int ExitCodeFor(StageSession session, string format)
+    {
+        if (session.ExitCode == 0) return ExitCodes.Success;
+
+        // A Stage already listening on the port can answer readiness probes before Docker reports the bind failure.
+        if (session.Startup.HasPortConflict) RunOutput.WriteFailure(format, session);
+        return ExitCodes.ServerError;
+    }
 
     async Task<StackPreparation> PrepareStack(RunLaunch launch, ApplicationSyntax? application, RunExtensionAdmitted admitted, CancellationToken cancellationToken)
     {

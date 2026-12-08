@@ -67,8 +67,13 @@ public partial class StageStartup(string image)
         _ => "Starting the Stage container"
     };
 
+    internal bool HasPortConflict { get; private set; }
+
     [GeneratedRegex("event model '(?<model>[^']*)' as event store '(?<store>[^']*)'", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     static partial Regex RunningRegex { get; }
+
+    [GeneratedRegex(@"(?:Bind for |host port for |(?:listen|exposing port) (?:tcp|udp)[46]? )(?:\[[^\]]+\]|[^:\s]*):(?<port>[0-9]{1,5})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    static partial Regex HostPortRegex { get; }
 
     /// <summary>
     /// Interprets a line the container wrote and advances the startup accordingly.
@@ -105,12 +110,32 @@ public partial class StageStartup(string image)
         return true;
     }
 
+    static bool IsPortConflict(string line) =>
+        line.Contains("port is already allocated", StringComparison.OrdinalIgnoreCase) || line.Contains("address already in use", StringComparison.OrdinalIgnoreCase);
+
+    static bool IsDockerError(string line) =>
+        line.StartsWith("docker:", StringComparison.OrdinalIgnoreCase) || line.StartsWith("Error response from daemon:", StringComparison.OrdinalIgnoreCase);
+
     void CaptureError(string line)
     {
         const string prefix = "ERROR:";
         if (line.StartsWith(prefix, StringComparison.Ordinal))
         {
             Error = line[prefix.Length..].Trim();
+        }
+        else if (IsPortConflict(line))
+        {
+            var binding = HostPortRegex.Match(line);
+            if (binding.Success)
+            {
+                Error = $"Host port {binding.Groups["port"].Value} is already in use";
+                HasPortConflict = true;
+            }
+            else if (IsDockerError(line))
+            {
+                Error = line;
+                HasPortConflict = true;
+            }
         }
     }
 

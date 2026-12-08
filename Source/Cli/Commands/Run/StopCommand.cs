@@ -19,7 +19,7 @@ public class StopCommand : AsyncCommand<StopSettings>
     /// <summary>
     /// The total time each sandbox gets to be stopped and confirmed gone.
     /// </summary>
-    internal static TimeSpan StopTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    internal static TimeSpan StopTimeout { get; set; } = StageSandboxes.DefaultStopTimeout;
 
     /// <inheritdoc/>
     public override async Task<int> ExecuteAsync(CommandContext context, StopSettings settings, CancellationToken cancellationToken)
@@ -42,7 +42,7 @@ public class StopCommand : AsyncCommand<StopSettings>
         var remaining = new List<string>();
         foreach (var name in targets)
         {
-            (await StageSandboxes.Stop(name, StopTimeout) ? stopped : remaining).Add(name);
+            (await Stop(name, format, cancellationToken) ? stopped : remaining).Add(name);
         }
 
         if (remaining.Count > 0)
@@ -56,6 +56,29 @@ public class StopCommand : AsyncCommand<StopSettings>
             foreach (var name in stopped) AnsiConsole.MarkupLine($"  [{OutputFormatter.Success.ToMarkup()}]✓ Stopped[/] {name.EscapeMarkup()}");
         });
         return ExitCodes.Success;
+    }
+
+    static async Task<bool> Stop(string name, string format, CancellationToken cancellationToken)
+    {
+        if (format is not (OutputFormats.Table or OutputFormats.Plain))
+        {
+            return await StageSandboxes.Stop(name, StopTimeout);
+        }
+
+        var path = await StageSandboxes.ModelSource(name, cancellationToken);
+        var displayName = StageDisplay.Text(name);
+        var mount = string.IsNullOrWhiteSpace(path) ? string.Empty : $" (mounted from {path})";
+        AnsiConsole.WriteLine($"Stopping Stage run {displayName}{mount}...");
+
+        if (format == OutputFormats.Plain || !GlobalSettings.IsInteractiveEnvironment())
+        {
+            return await StageSandboxes.Stop(name, StopTimeout);
+        }
+
+        return await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .SpinnerStyle(new Style(OutputFormatter.Accent))
+            .StartAsync("Waiting for the container to be removed...", _ => StageSandboxes.Stop(name, StopTimeout));
     }
 
     static async Task<(IReadOnlyList<string> Targets, StopError? Error)> Resolve(StopSettings settings, CancellationToken cancellationToken)
