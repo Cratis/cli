@@ -30,9 +30,16 @@ static class AddReference
             .Concat(Directory.EnumerateFiles(result.OutputRoot, "*", SearchOption.AllDirectories)
                 .Where(path => extensions.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))))
             .Distinct(StringComparer.Ordinal)
-            .Where(path => FileSystem.OutputRoot.Contains(result.OutputRoot, path) && !result.IsKeptExisting(path))
+            .Where(path => FileSystem.OutputRoot.Contains(result.OutputRoot, path))
             .ToArray();
-        var projects = ResolveTargetFiles(action, result, sourceName, allProjects);
+        var candidates = ResolveTargetFiles(action, result, sourceName, allProjects);
+        var projects = candidates.Where(result.MayModify).ToArray();
+        var skipped = candidates.Except(projects).ToArray();
+        if (projects.Length == 0 && skipped.Length > 0)
+        {
+            return new PostActionResult(action, PostActionOutcome.NotPerformed, SkipReason(result, skipped), PostActionRunner.JoinInstructions(action));
+        }
+
         if (projects.Length == 0)
         {
             return new PostActionResult(action, PostActionOutcome.Failed, "no project files found in output.", PostActionRunner.JoinInstructions(action));
@@ -59,9 +66,12 @@ static class AddReference
         return new PostActionResult(
             action,
             PostActionOutcome.Succeeded,
-            $"added {referenceType} reference '{reference}' to {projects.Length} project(s).",
+            $"added {referenceType} reference '{reference}' to {projects.Length} project(s).{(skipped.Length > 0 ? $" {SkipReason(result, skipped)}" : string.Empty)}",
             string.Empty);
     }
+
+    internal static string SkipReason(InstantiationResult result, IEnumerable<string> skipped) =>
+        $"skipped {string.Join(", ", skipped.Select(path => Path.GetRelativePath(result.OutputRoot, path).Replace('\\', '/')))}: not created by this run, and --force was not given.";
 
     /// <summary>
     /// Resolves the targetFiles argument to concrete output paths. Entries are globs against the

@@ -45,6 +45,7 @@ public record InstantiationInputs(
 /// <param name="SymbolValues">The resolved symbol values.</param>
 /// <param name="DisabledSymbols">Symbols disabled by condition.</param>
 /// <param name="KeptExisting">The paths, relative to the output root, of files that already existed and were left unchanged; empty unless existing entries were admitted.</param>
+/// <param name="RestrictToCreatedFiles">Whether file-modifying post actions may only touch files this run created; set when the run was not forced.</param>
 public record InstantiationResult(
     string Name,
     string OutputRoot,
@@ -52,8 +53,23 @@ public record InstantiationResult(
     IReadOnlyList<string> PrimaryOutputs,
     IReadOnlyDictionary<string, string> SymbolValues,
     IReadOnlyList<string> DisabledSymbols,
-    IReadOnlyList<string>? KeptExisting = null)
+    IReadOnlyList<string>? KeptExisting = null,
+    bool RestrictToCreatedFiles = false)
 {
+    /// <summary>
+    /// Gets whether a file-modifying post action may change a file: never a kept existing file and, when the run was not
+    /// forced, only a file this run rendered without replacing one that was already there.
+    /// </summary>
+    /// <param name="path">An absolute path.</param>
+    /// <returns>True when the path may be modified.</returns>
+    public bool MayModify(string path)
+    {
+        if (IsKeptExisting(path)) return false;
+        if (!RestrictToCreatedFiles) return true;
+        var full = Path.GetFullPath(path);
+        return CreatedFiles.Any(file => !file.ReplacedExisting && string.Equals(Path.GetFullPath(file.Path), full, StringComparison.Ordinal));
+    }
+
     /// <summary>
     /// Gets whether a path is a file that already existed and was left unchanged, so post actions must not edit it.
     /// </summary>
@@ -133,7 +149,7 @@ public class TemplateInstantiator
         var rendered = _renderer.Render(manifest, templateRoot, outputRoot, symbols.Values, symbols.DisabledSymbols, inputs.DryRun, kept);
         var primaryOutputs = ResolvePrimaryOutputs(manifest, outputRoot, symbols.Values, symbols.DisabledSymbols, name);
 
-        return new InstantiationResult(name, outputRoot, rendered, primaryOutputs, symbols.Values, symbols.DisabledSymbols, kept ?? []);
+        return new InstantiationResult(name, outputRoot, rendered, primaryOutputs, symbols.Values, symbols.DisabledSymbols, kept ?? [], !inputs.Force);
     }
 
     static (string Name, bool FromManifest) ResolveName(TemplateConfig manifest, InstantiationInputs inputs)
