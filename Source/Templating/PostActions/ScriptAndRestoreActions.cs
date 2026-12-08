@@ -176,7 +176,7 @@ internal static class Restore
                 || path.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase))
             .DefaultIfEmpty(Path.Combine(result.OutputRoot, $"{result.Name}.csproj"))
-            .Where(path => FileSystem.OutputRoot.Contains(result.OutputRoot, path) && File.Exists(path))
+            .Where(path => FileSystem.OutputRoot.Contains(result.OutputRoot, path) && File.Exists(path) && result.MayModify(path))
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 

@@ -22,13 +22,18 @@ namespace Cratis.Templating;
 /// <param name="Baseline">The baseline name, when selected.</param>
 /// <param name="DryRun">Whether to only report what would be created.</param>
 /// <param name="Force">Whether to allow writing into a non-empty output directory.</param>
+/// <param name="AdmitsExistingEntry">
+/// Decides, given the output root and a top-level entry name, whether the entry already in a non-empty output directory is acceptable without <paramref name="Force"/>.
+/// When every entry is admitted, the output is written without overwriting: files that already exist are kept and reported.
+/// </param>
 public record InstantiationInputs(
     string? Name,
     string? OutputPath,
     IReadOnlyDictionary<string, string> ParameterValues,
     string? Baseline = null,
     bool DryRun = false,
-    bool Force = false);
+    bool Force = false,
+    Func<string, string, bool>? AdmitsExistingEntry = null);
 
 /// <summary>
 /// The result of an instantiation.
@@ -39,13 +44,44 @@ public record InstantiationInputs(
 /// <param name="PrimaryOutputs">The resolved primary output paths.</param>
 /// <param name="SymbolValues">The resolved symbol values.</param>
 /// <param name="DisabledSymbols">Symbols disabled by condition.</param>
+/// <param name="KeptExisting">The paths, relative to the output root, of files that already existed and were left unchanged; empty unless existing entries were admitted.</param>
+/// <param name="RestrictToCreatedFiles">Whether file-modifying post actions may only touch files this run created; set when the run was not forced.</param>
 public record InstantiationResult(
     string Name,
     string OutputRoot,
     IReadOnlyList<RenderedFile> CreatedFiles,
     IReadOnlyList<string> PrimaryOutputs,
     IReadOnlyDictionary<string, string> SymbolValues,
-    IReadOnlyList<string> DisabledSymbols);
+    IReadOnlyList<string> DisabledSymbols,
+    IReadOnlyList<string>? KeptExisting = null,
+    bool RestrictToCreatedFiles = false)
+{
+    /// <summary>
+    /// Gets whether a file-modifying post action may change a file: never a kept existing file and, when the run was not
+    /// forced, only a file this run rendered without replacing one that was already there.
+    /// </summary>
+    /// <param name="path">An absolute path.</param>
+    /// <returns>True when the path may be modified.</returns>
+    public bool MayModify(string path)
+    {
+        if (IsKeptExisting(path)) return false;
+        if (!RestrictToCreatedFiles) return true;
+        var full = Path.GetFullPath(path);
+        return CreatedFiles.Any(file => !file.ReplacedExisting && string.Equals(Path.GetFullPath(file.Path), full, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Gets whether a path is a file that already existed and was left unchanged, so post actions must not edit it.
+    /// </summary>
+    /// <param name="path">An absolute path.</param>
+    /// <returns>True when the path is a kept existing file.</returns>
+    public bool IsKeptExisting(string path)
+    {
+        if (KeptExisting is not { Count: > 0 }) return false;
+        var relative = Path.GetRelativePath(OutputRoot, path).Replace('\\', '/');
+        return KeptExisting.Any(kept => string.Equals(kept.Replace('\\', '/'), relative, StringComparison.Ordinal));
+    }
+}
 
 /// <summary>
 /// Instantiates templates: resolves the name and output directory with dotnet-new semantics
@@ -89,9 +125,10 @@ public class TemplateInstantiator
             ? ResolveInferredOutputRoot(invocationRoot, name)
             : ResolveOutputRoot(manifest, inputs, invocationRoot, name));
 
+        var keepExisting = !inputs.Force && HoldsOnlyAdmittedEntries(outputRoot, inputs.AdmitsExistingEntry);
         if (!inputs.DryRun)
         {
-            var directory = CreateOutputDirectory(outputRoot, inputs.Force);
+            var directory = CreateOutputDirectory(outputRoot, inputs.Force || keepExisting);
             if (inferred)
             {
                 ValidateInferredOutputRoot(invocationRoot, outputRoot, name);
@@ -108,10 +145,11 @@ public class TemplateInstantiator
         var symbols = resolver.Resolve(manifest, parameters, name, hostData);
         ValidateRequiredParameters(manifest, symbols, parameters);
 
-        var rendered = _renderer.Render(manifest, templateRoot, outputRoot, symbols.Values, symbols.DisabledSymbols, inputs.DryRun);
+        List<string>? kept = keepExisting ? [] : null;
+        var rendered = _renderer.Render(manifest, templateRoot, outputRoot, symbols.Values, symbols.DisabledSymbols, inputs.DryRun, kept);
         var primaryOutputs = ResolvePrimaryOutputs(manifest, outputRoot, symbols.Values, symbols.DisabledSymbols, name);
 
-        return new InstantiationResult(name, outputRoot, rendered, primaryOutputs, symbols.Values, symbols.DisabledSymbols);
+        return new InstantiationResult(name, outputRoot, rendered, primaryOutputs, symbols.Values, symbols.DisabledSymbols, kept ?? [], !inputs.Force);
     }
 
     static (string Name, bool FromManifest) ResolveName(TemplateConfig manifest, InstantiationInputs inputs)
@@ -149,11 +187,18 @@ public class TemplateInstantiator
         }
     }
 
+    static bool HoldsOnlyAdmittedEntries(string outputRoot, Func<string, string, bool>? admits)
+    {
+        if (admits is null || !Directory.Exists(outputRoot)) return false;
+        var entries = Directory.EnumerateFileSystemEntries(outputRoot).Select(Path.GetFileName).ToArray();
+        return entries.Length > 0 && entries.All(entry => admits(outputRoot, entry!));
+    }
+
     static DirectoryInfo CreateOutputDirectory(string outputRoot, bool force)
     {
         if (!force && Directory.Exists(outputRoot) && Directory.EnumerateFileSystemEntries(outputRoot).Any())
         {
-            throw new InvalidTemplateManifest(
+            throw new OutputDirectoryNotEmpty(
                 $"output directory '{outputRoot}' is not empty. Use --force to allow writing into it.");
         }
         return Directory.CreateDirectory(outputRoot);

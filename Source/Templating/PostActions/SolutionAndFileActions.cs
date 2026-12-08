@@ -38,6 +38,11 @@ static class AddToSolution
                 action, PostActionOutcome.Failed, "no project files among primary outputs.", PostActionRunner.JoinInstructions(action)));
         }
 
+        if (File.Exists(solutionPath) && !result.MayModify(solutionPath))
+        {
+            return Task.FromResult(new PostActionResult(action, PostActionOutcome.NotPerformed, AddReference.SkipReason(result, [solutionPath]), PostActionRunner.JoinInstructions(action)));
+        }
+
         foreach (var project in projects)
         {
             if (solutionPath.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
@@ -150,7 +155,13 @@ static class ChangePermissions
                 PostActionRunner.JoinInstructions(action));
         }
 
-        var targets = ResolveTargets(entry.Value, result);
+        var matched = ResolveTargets(entry.Value, result);
+        var targets = matched.Where(result.MayModify).ToList();
+        if (targets.Count == 0 && matched.Count > 0)
+        {
+            return new PostActionResult(action, PostActionOutcome.NotPerformed, AddReference.SkipReason(result, matched), PostActionRunner.JoinInstructions(action));
+        }
+
         if (targets.Count == 0)
         {
             return new PostActionResult(action, PostActionOutcome.Failed, "no matching files found.", PostActionRunner.JoinInstructions(action));
@@ -218,6 +229,11 @@ static class AddJsonProperty
                 PostActionOutcome.Failed,
                 $"json file '{file}' resolves outside the output directory; refused.",
                 PostActionRunner.JoinInstructions(action));
+        }
+
+        if (File.Exists(path) && !result.MayModify(path))
+        {
+            return new PostActionResult(action, PostActionOutcome.NotPerformed, AddReference.SkipReason(result, [path]), PostActionRunner.JoinInstructions(action));
         }
 
         if (!File.Exists(path))

@@ -19,6 +19,13 @@ internal sealed class DirectMcpHelp(ICommandAppSettings settings, bool compact) 
     }
 
     /// <inheritdoc/>
+    public override IEnumerable<IRenderable> GetHeader(ICommandModel model, ICommandInfo? command)
+    {
+        foreach (var header in base.GetHeader(model, command)) yield return header;
+        if (command is null) yield return new Text("Model an application: cratis screenplay guide\n");
+    }
+
+    /// <inheritdoc/>
     public override IEnumerable<IRenderable> GetOptions(ICommandModel model, ICommandInfo? command) =>
         base.GetOptions(model, string.Equals(command?.Name, "mcp", StringComparison.Ordinal) && string.Equals(command?.Parent?.Name, "direct", StringComparison.Ordinal) && command?.DefaultCommand is { } bridge ? bridge : command);
 }

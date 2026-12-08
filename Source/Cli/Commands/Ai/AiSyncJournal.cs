@@ -17,8 +17,8 @@ sealed class AiSyncJournal : IDisposable
     internal const string RelativePath = ".cratis/ai.journal.json";
     internal const string LockPath = $".cratis/{LockFileName}";
     internal const int CurrentVersion = 1;
-    const string LockFileName = "ai.journal.lock";
-    const string IgnorePath = ".cratis/.gitignore";
+    internal const string LockFileName = "ai.journal.lock";
+    internal const string IgnorePath = ".cratis/.gitignore";
     const string FileKind = "file";
     const string IntegrationKind = "integration";
     const string InstructionsKind = "instructions";

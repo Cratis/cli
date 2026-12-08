@@ -14,9 +14,11 @@ namespace Cratis.Cli.Commands.GetStarted;
 [CliCommand("get-started", "Show setup status, connection health, and useful commands to explore Chronicle")]
 [CliExample("get-started")]
 [CliExample("get-started", "-o", "json")]
-[LlmOutputAdvice("json", "JSON contains activeContext, server, eventStore, namespace, auth, canConnect, and otherContexts — useful for programmatic diagnostics.")]
+[LlmOutputAdvice("json", "JSON contains activeContext, server, eventStore, namespace, auth, canConnect, otherContexts, and routes — useful for programmatic diagnostics.")]
 public class GetStartedCommand : AsyncCommand<ChronicleSettings>
 {
+    static readonly GetStartedRoutes _routes = new("cratis screenplay guide", "cratis run <model.play>", "cratis chronicle event-stores list");
+
     /// <inheritdoc/>
     public override async Task<int> ExecuteAsync(CommandContext context, ChronicleSettings settings, CancellationToken cancellationToken)
     {
@@ -33,7 +35,7 @@ public class GetStartedCommand : AsyncCommand<ChronicleSettings>
         {
             if (IsJsonFormat(format))
             {
-                OutputFormatter.WriteObject(format, new { configured = false });
+                OutputFormatter.WriteObject(format, new { configured = false, routes = _routes });
                 return ExitCodes.Success;
             }
 
@@ -99,7 +101,8 @@ public class GetStartedCommand : AsyncCommand<ChronicleSettings>
                 auth = authState,
                 loggedInUser = ctx.LoggedInUser,
                 canConnect,
-                otherContexts
+                otherContexts,
+                routes = _routes
             });
             return ExitCodes.Success;
         }
@@ -147,7 +150,10 @@ public class GetStartedCommand : AsyncCommand<ChronicleSettings>
             $"  [{accent}]2.[/] Verify the connection:\n" +
             "     [bold]cratis get-started[/]\n\n" +
             $"  [{accent}]3.[/] Start exploring:\n" +
-            "     [bold]cratis chronicle event-stores list[/]");
+            "     [bold]cratis chronicle event-stores list[/]\n\n" +
+            $"  [{accent}]Routes[/]  model an application: [bold]{_routes.Model}[/]\n" +
+            $"          run a model: [bold]{_routes.Run.EscapeMarkup()}[/]\n" +
+            $"          Chronicle: [bold]{_routes.Chronicle}[/]");
 
         AnsiConsole.WriteLine();
         AnsiConsole.Write(new Panel(content)
@@ -288,6 +294,7 @@ public class GetStartedCommand : AsyncCommand<ChronicleSettings>
         var content = new Markup(
             $"  [{accent}]Output formats[/]  add [bold]-o json[/], [bold]-o plain[/], or [bold]-o table[/] to any command\n\n" +
             $"  [{accent}]Shell completions[/]  [bold]cratis completions install bash[/]  (or [bold]zsh[/] / [bold]fish[/])\n\n" +
+            $"  [{accent}]Routes[/]  model [bold]{_routes.Model}[/], run [bold]{_routes.Run.EscapeMarkup()}[/], Chronicle [bold]{_routes.Chronicle}[/]\n\n" +
             $"  [{accent}]AI tools[/]  run [bold]cratis init[/] to generate [bold]CHRONICLE.md[/] and configure Claude / Copilot / Cursor\n\n" +
             $"  [{accent}]All commands[/]  [bold]cratis --help[/]");
 

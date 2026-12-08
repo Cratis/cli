@@ -127,7 +127,7 @@ public partial class LlmContextCommand : AsyncCommand<LlmContextSettings>
     {
         Tool = "cratis",
         Version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0",
-        Description = "CLI for managing Chronicle event-sourced systems. Connects to a Chronicle server over gRPC.",
+        Description = "Cratis CLI: model applications in Screenplay (start with `cratis screenplay guide`), validate, render and run them on Stage, and operate Chronicle event stores over gRPC.",
         GlobalOptions =
         [
             new OptionDescriptor("--server", "string", "Chronicle server connection string (e.g. chronicle://localhost:35000)"),

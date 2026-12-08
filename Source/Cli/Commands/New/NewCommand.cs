@@ -18,8 +18,6 @@ namespace Cratis.Cli.Commands.New;
 [CliCommand("new", "Create new projects from templates (dotnet-new compatible; interactive wizard when run without arguments, 'cratis new list' lists them)")]
 [CliExample("new list")]
 [CliExample("new --language csharp")]
-[CliExample("new list")]
-[CliExample("new --language csharp")]
 [CliExample("new cratis --language csharp -n MyApp -o MyApp")]
 [CliExample("new cratis --language csharp -n MyApp --Framework net10.0 --dry-run")]
 [CliExample("new cratis-aspire --language csharp -n MyApp --allow-scripts yes")]
@@ -279,7 +277,8 @@ public class NewCommand : AsyncCommand<NewSettings>
             values,
             settings.Baseline,
             settings.DryRun,
-            settings.Force);
+            settings.Force,
+            NewExistingEntries.Admits);
 
         // Wire the engine's script-confirmation hook to the terminal — the engine never reads the console.
         PromptCallback.IsInteractive = interactive;
@@ -299,7 +298,7 @@ public class NewCommand : AsyncCommand<NewSettings>
     static async Task<CreatedProjectAiUpdateResult> UpdateAi(NewSettings settings, InstantiationResult creation) =>
         settings.DryRun
             ? new CreatedProjectAiUpdateResult("skipped", [], "dry run — nothing was created.")
-            : await Task.Run(() => CreatedProjectAiUpdate.Run(creation.OutputRoot));
+            : await Task.Run(() => CreatedProjectAiUpdate.Run(creation.OutputRoot, creation.CreatedFiles.Select(file => file.Path).ToHashSet(StringComparer.Ordinal), creation.KeptExisting ?? [], creation.CreatedFiles.Where(file => file.ReplacedExisting).Select(file => file.Path).ToHashSet(StringComparer.Ordinal)));
 
     /// <summary>
     /// A declined script is a deliberate, reported outcome — not a failure of the run. Unknown
@@ -321,6 +320,7 @@ public class NewCommand : AsyncCommand<NewSettings>
     static string? FailureHeadline(Exception error) => error switch
     {
         TemplatePackageAcquisitionError => "could not acquire the template package",
+        OutputDirectoryNotEmpty => "the output directory is not empty",
         InvalidTemplateManifest => "invalid template manifest",
         UnsupportedTemplateConstruct => "unsupported template construct",
         SymbolResolutionError => "symbol resolution failed",

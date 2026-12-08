@@ -13,8 +13,8 @@ namespace Cratis.Cli.Commands.Ai;
 public static class AiCorpusSynchronizer
 {
     internal const string ManagedRoot = ".cratis/ai";
-    const string ConfigurationPath = ".cratis/ai.json";
-    const string ManifestPath = ".cratis/ai.manifest.json";
+    internal const string ConfigurationPath = ".cratis/ai.json";
+    internal const string ManifestPath = ".cratis/ai.manifest.json";
     static readonly JsonSerializerOptions _serializerOptions = new() { WriteIndented = true };
 
     /// <summary>Installs or updates the selected corpus, preserving changed and unknown files.</summary>
@@ -86,7 +86,7 @@ public static class AiCorpusSynchronizer
         var warnings = new List<string>();
         var requestedProfiles = configuration.Profiles;
         configuration = AiMigrationProfiles.DropRetired(corpusPath, configuration, warnings);
-        var assets = AiCorpusResolver.Resolve(corpusPath, configuration).ToArray();
+        var assets = AiCorpusResolver.Resolve(corpusPath, configuration, warnings).ToArray();
         AiOwnershipPlan.ValidateSources(corpusPath, assets);
         var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, assets, configuration.Harnesses), operations, warnings);
         var previous = ownership.Previous;

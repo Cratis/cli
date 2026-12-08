@@ -28,6 +28,7 @@ internal static class NewCreationOutput
         WriteSummary(settings.DryRun, creation.Result);
         WriteActions(creation.Actions);
         WriteAiUpdate(creation.AiUpdate);
+        WriteKept(creation.Result);
         AnsiConsole.WriteLine();
     }
 
@@ -54,8 +55,12 @@ internal static class NewCreationOutput
             {
                 status = creation.AiUpdate.Status,
                 detail = creation.AiUpdate.Detail,
-                actions = creation.AiUpdate.Actions
-            }
+                actions = creation.AiUpdate.Actions,
+                outcome = creation.AiUpdate.Outcome,
+                installRoot = creation.AiUpdate.InstallRoot,
+                missingProfiles = creation.AiUpdate.MissingProfiles ?? []
+            },
+            keptExisting = result.KeptExisting ?? []
         });
     }
 
@@ -110,12 +115,18 @@ internal static class NewCreationOutput
         _ => ('✗', OutputFormatter.Warning.ToMarkup())
     };
 
+    static void WriteKept(InstantiationResult result)
+    {
+        if (result.KeptExisting is not { Count: > 0 } kept) return;
+        AnsiConsole.MarkupLine($"  [{OutputFormatter.Muted.ToMarkup()}]·[/] Kept {kept.Count} existing file(s): {string.Join(", ", kept).EscapeMarkup()}");
+    }
+
     static void WriteAiUpdate(CreatedProjectAiUpdateResult aiUpdate)
     {
         var color = aiUpdate.Status switch
         {
             "updated" => OutputFormatter.Success.ToMarkup(),
-            "skipped" => OutputFormatter.Muted.ToMarkup(),
+            "skipped" or "using-install" => OutputFormatter.Muted.ToMarkup(),
             _ => OutputFormatter.Warning.ToMarkup()
         };
         var symbol = aiUpdate.Status == "updated" ? "✓" : "·";
