@@ -27,10 +27,28 @@ internal static class NewExistingEntries
     internal static bool Admits(string outputRoot, string entry)
     {
         var installed = File.Exists(Path.Combine(outputRoot, ".cratis", "ai.json"));
-        var managed = installed ? ManagedTopLevelEntries(outputRoot) : [];
+        var managed = installed ? ManagedPaths(outputRoot) : [];
         return _always.Contains(entry)
             || (installed && string.Equals(entry, ".cratis", StringComparison.Ordinal) && IsOnlyTheAiInstall(outputRoot))
-            || managed.Contains(entry);
+            || IsOwned(outputRoot, entry, managed);
+    }
+
+    /// <summary>
+    /// A path is owned when the manifest lists it exactly. A real folder the manifest does not list is
+    /// admitted only when everything inside it is owned, so a user file never rides in with a managed link.
+    /// </summary>
+    /// <param name="outputRoot">The folder being scaffolded into.</param>
+    /// <param name="relative">A path relative to it, with forward slashes.</param>
+    /// <param name="managed">The paths the AI manifest owns.</param>
+    /// <returns>Whether the path is owned, or a real folder holding only owned entries.</returns>
+    static bool IsOwned(string outputRoot, string relative, HashSet<string> managed)
+    {
+        if (managed.Contains(relative)) return true;
+        var full = Path.Combine(outputRoot, relative);
+        if (!Directory.Exists(full) || new DirectoryInfo(full).LinkTarget is not null) return false;
+        return Directory.EnumerateFileSystemEntries(full)
+            .Select(Path.GetFileName)
+            .All(name => name is not null && IsOwned(outputRoot, $"{relative}/{name}", managed));
     }
 
     static bool IsOnlyTheAiInstall(string outputRoot) =>
@@ -38,7 +56,7 @@ internal static class NewExistingEntries
             .Select(Path.GetFileName)
             .All(name => name is not null && AiInstallLayout.CratisFolderEntries.Contains(name));
 
-    static HashSet<string> ManagedTopLevelEntries(string outputRoot)
+    static HashSet<string> ManagedPaths(string outputRoot)
     {
         var entries = new HashSet<string>(StringComparer.Ordinal);
         var manifest = Path.Combine(outputRoot, ".cratis", "ai.manifest.json");
@@ -51,7 +69,7 @@ internal static class NewExistingEntries
                 foreach (var item in property.Value.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object))
                 {
                     var path = item.EnumerateObject().FirstOrDefault(field => string.Equals(field.Name, "path", StringComparison.OrdinalIgnoreCase) && field.Value.ValueKind == JsonValueKind.String);
-                    if (path.Value.ValueKind == JsonValueKind.String) entries.Add(path.Value.GetString()!.Replace('\\', '/').Split('/')[0]);
+                    if (path.Value.ValueKind == JsonValueKind.String) entries.Add(path.Value.GetString()!.Replace('\\', '/').Trim('/'));
                 }
             }
         }

@@ -19,7 +19,8 @@ namespace Cratis.Templating.Orchestration;
 /// </summary>
 /// <param name="Path">Absolute target path.</param>
 /// <param name="WasCopyOnly">Whether the file was copied byte-exact without processing.</param>
-public record RenderedFile(string Path, bool WasCopyOnly);
+/// <param name="ReplacedExisting">Whether a file already existed at the path and was overwritten.</param>
+public record RenderedFile(string Path, bool WasCopyOnly, bool ReplacedExisting = false);
 
 /// <summary>
 /// Renders a template's planned files into an output directory: conditional processing per file family,
@@ -95,6 +96,7 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
                 continue;
             }
 
+            var replaced = !dryRun && File.Exists(absoluteTarget);
             if (!dryRun)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(absoluteTarget)!);
@@ -106,7 +108,7 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
                 {
                     File.Copy(Path.Combine(file.SourceRoot, file.RelativePath), absoluteTarget, overwrite: true);
                 }
-                rendered.Add(new RenderedFile(absoluteTarget, WasCopyOnly: true));
+                rendered.Add(new RenderedFile(absoluteTarget, WasCopyOnly: true, ReplacedExisting: replaced));
                 continue;
             }
 
@@ -141,7 +143,7 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
             {
                 File.WriteAllBytes(absoluteTarget, sourceBytes);
             }
-            rendered.Add(new RenderedFile(absoluteTarget, WasCopyOnly: false));
+            rendered.Add(new RenderedFile(absoluteTarget, WasCopyOnly: false, ReplacedExisting: replaced));
         }
 
         return rendered;

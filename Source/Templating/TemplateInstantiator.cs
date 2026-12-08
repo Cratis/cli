@@ -52,7 +52,20 @@ public record InstantiationResult(
     IReadOnlyList<string> PrimaryOutputs,
     IReadOnlyDictionary<string, string> SymbolValues,
     IReadOnlyList<string> DisabledSymbols,
-    IReadOnlyList<string>? KeptExisting = null);
+    IReadOnlyList<string>? KeptExisting = null)
+{
+    /// <summary>
+    /// Gets whether a path is a file that already existed and was left unchanged, so post actions must not edit it.
+    /// </summary>
+    /// <param name="path">An absolute path.</param>
+    /// <returns>True when the path is a kept existing file.</returns>
+    public bool IsKeptExisting(string path)
+    {
+        if (KeptExisting is not { Count: > 0 }) return false;
+        var relative = Path.GetRelativePath(OutputRoot, path).Replace('\\', '/');
+        return KeptExisting.Any(kept => string.Equals(kept.Replace('\\', '/'), relative, StringComparison.Ordinal));
+    }
+}
 
 /// <summary>
 /// Instantiates templates: resolves the name and output directory with dotnet-new semantics

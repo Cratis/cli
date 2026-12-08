@@ -30,7 +30,7 @@ static class AddReference
             .Concat(Directory.EnumerateFiles(result.OutputRoot, "*", SearchOption.AllDirectories)
                 .Where(path => extensions.Any(extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase))))
             .Distinct(StringComparer.Ordinal)
-            .Where(path => FileSystem.OutputRoot.Contains(result.OutputRoot, path))
+            .Where(path => FileSystem.OutputRoot.Contains(result.OutputRoot, path) && !result.IsKeptExisting(path))
             .ToArray();
         var projects = ResolveTargetFiles(action, result, sourceName, allProjects);
         if (projects.Length == 0)

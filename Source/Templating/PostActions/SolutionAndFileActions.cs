@@ -181,7 +181,7 @@ static class ChangePermissions
     static List<string> ResolveTargets(string pattern, InstantiationResult result)
     {
         var candidates = result.PrimaryOutputs.Concat(Directory.EnumerateFiles(result.OutputRoot, "*", SearchOption.AllDirectories)).Distinct(StringComparer.Ordinal);
-        return [.. candidates.Where(candidate => OutputRoot.Contains(result.OutputRoot, candidate) && GlobMatcher.Matches(Path.GetRelativePath(result.OutputRoot, candidate).Replace('\\', '/'), pattern))];
+        return [.. candidates.Where(candidate => OutputRoot.Contains(result.OutputRoot, candidate) && !result.IsKeptExisting(candidate) && GlobMatcher.Matches(Path.GetRelativePath(result.OutputRoot, candidate).Replace('\\', '/'), pattern))];
     }
 }
 
