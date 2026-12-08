@@ -298,7 +298,7 @@ public class NewCommand : AsyncCommand<NewSettings>
     static async Task<CreatedProjectAiUpdateResult> UpdateAi(NewSettings settings, InstantiationResult creation) =>
         settings.DryRun
             ? new CreatedProjectAiUpdateResult("skipped", [], "dry run — nothing was created.")
-            : await Task.Run(() => CreatedProjectAiUpdate.Run(creation.OutputRoot, creation.CreatedFiles.Select(file => file.Path).ToHashSet(StringComparer.Ordinal), creation.KeptExisting ?? []));
+            : await Task.Run(() => CreatedProjectAiUpdate.Run(creation.OutputRoot, creation.CreatedFiles.Select(file => file.Path).ToHashSet(StringComparer.Ordinal), creation.KeptExisting ?? [], creation.CreatedFiles.Where(file => file.ReplacedExisting).Select(file => file.Path).ToHashSet(StringComparer.Ordinal)));
 
     /// <summary>
     /// A declined script is a deliberate, reported outcome — not a failure of the run. Unknown

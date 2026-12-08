@@ -47,8 +47,13 @@ public static class CreatedProjectAiUpdate
     /// <param name="outputRoot">The folder the template was created in.</param>
     /// <param name="renderedFiles">The files this run wrote, or <see langword="null"/> when unknown.</param>
     /// <param name="keptExisting">Paths relative to the output root that already existed and were left unchanged.</param>
+    /// <param name="replacedFiles">The rendered files that overwrote a file that was already there, or <see langword="null"/> when none is known.</param>
     /// <returns>The sync outcome.</returns>
-    public static CreatedProjectAiUpdateResult Run(string outputRoot, IReadOnlyCollection<string>? renderedFiles, IReadOnlyCollection<string> keptExisting)
+    public static CreatedProjectAiUpdateResult Run(
+        string outputRoot,
+        IReadOnlyCollection<string>? renderedFiles,
+        IReadOnlyCollection<string> keptExisting,
+        IReadOnlyCollection<string>? replacedFiles = null)
     {
         // Everything after creation happens inside the created project.
         Environment.CurrentDirectory = outputRoot;
@@ -59,16 +64,21 @@ public static class CreatedProjectAiUpdate
         }
 
         var configurationFile = Path.Combine(outputRoot, ConfigurationPath);
-        var enclosing = File.Exists(configurationFile) ? FindEnclosingInstall(outputRoot) : null;
-        if (enclosing is not null) return UseEnclosing(outputRoot, configurationFile, enclosing, renderedFiles);
+        var comparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
-        if (!File.Exists(Path.Combine(outputRoot, ConfigurationPath)))
+        // Unknown (null) rendered files keep the sync; a known set that lacks the file means this run did not render it.
+        var rendered = renderedFiles?.Contains(configurationFile, comparer) ?? true;
+        var provenNew = renderedFiles?.Contains(configurationFile, comparer) == true && replacedFiles?.Contains(configurationFile, comparer) != true;
+        if (!File.Exists(configurationFile) || !rendered)
         {
             return new CreatedProjectAiUpdateResult(
                 "skipped",
                 [],
                 $"no {ConfigurationPath} — the template carries no Cratis AI configuration.");
         }
+
+        var enclosing = FindEnclosingInstall(outputRoot);
+        if (enclosing is not null) return UseEnclosing(outputRoot, configurationFile, enclosing, provenNew);
 
         try
         {
@@ -109,18 +119,14 @@ public static class CreatedProjectAiUpdate
         return null;
     }
 
-    static CreatedProjectAiUpdateResult UseEnclosing(string outputRoot, string configurationFile, string enclosing, IReadOnlyCollection<string>? renderedFiles)
+    static CreatedProjectAiUpdateResult UseEnclosing(string outputRoot, string configurationFile, string enclosing, bool provenNew)
     {
         var wanted = ReadSelection(configurationFile);
         var present = ReadSelection(Path.Combine(enclosing, ConfigurationPath));
 
         // The template's own ai.json would make a later 'cratis ai update' here create a nested copy.
-        if (renderedFiles?.Contains(configurationFile, StringComparer.Ordinal) ?? true)
-        {
-            File.Delete(configurationFile);
-            var folder = Path.GetDirectoryName(configurationFile)!;
-            if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
-        }
+        // Only a file this run created is removed, and never through a link.
+        if (provenNew) DeleteCreated(configurationFile);
 
         var missingProfiles = wanted.Profiles.Except(present.Profiles, StringComparer.Ordinal).ToArray();
         var relative = Path.GetRelativePath(outputRoot, enclosing).Replace('\\', '/');
@@ -134,6 +140,16 @@ public static class CreatedProjectAiUpdate
         }
 
         return new CreatedProjectAiUpdateResult("using-install", [], detail, "using-enclosing-install", enclosing, missingProfiles);
+    }
+
+    static void DeleteCreated(string configurationFile)
+    {
+        var folder = new DirectoryInfo(Path.GetDirectoryName(configurationFile)!);
+        var file = new FileInfo(configurationFile);
+        if (folder.LinkTarget is not null || file.LinkTarget is not null) return;
+
+        file.Delete();
+        if (!folder.EnumerateFileSystemInfos().Any()) folder.Delete();
     }
 
     static (string[] Profiles, string[] Harnesses) ReadSelection(string path)
