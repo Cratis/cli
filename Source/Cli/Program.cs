@@ -102,7 +102,7 @@ static async Task<int> RunCommand(CliInvocation invocation)
     var console = invocation.IsProtocol
         ? AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(Console.Error) })
         : null;
-    return await CliApp.Create(console, args).RunAsync(forwardedArgs);
+    return await CliApp.Create(console, args, invocation.UsesCompactHelp()).RunAsync(forwardedArgs);
 }
 
 static void ShowCommunityPointer(CliInvocation invocation, int exitCode)

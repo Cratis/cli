@@ -47,6 +47,9 @@ internal sealed class CliInvocation(string[] arguments)
 
     internal bool StartsAiUpdateCheck() => ChecksForUpdates() && AiUpdateCheck.AppliesTo(Arguments) && HasInteractiveOutput();
 
+    internal bool UsesCompactHelp() => !HasInteractiveOutput() ||
+        string.Equals(GlobalSettings.FromArguments(Arguments).Output, OutputFormats.Plain, StringComparison.OrdinalIgnoreCase);
+
     internal bool ShowsUpdateHints() => ChecksForUpdates() && HasInteractiveOutput();
 
     static bool FlagEnabled(ReadOnlySpan<char> value, bool defaultValue) => bool.TryParse(value, out var enabled) ? enabled : defaultValue;
