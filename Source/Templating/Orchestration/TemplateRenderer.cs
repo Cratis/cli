@@ -45,6 +45,7 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
     /// <param name="symbols">Resolved symbol values.</param>
     /// <param name="disabled">Disabled symbol names.</param>
     /// <param name="dryRun">When true, nothing is written and only the plan is returned.</param>
+    /// <param name="keepExisting">When not null, files that already exist are left unchanged and their relative paths are added here.</param>
     /// <returns>The files that were created, or would be created in a dry run.</returns>
     public IReadOnlyList<RenderedFile> Render(
         TemplateConfig manifest,
@@ -52,7 +53,8 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
         string outputRoot,
         IReadOnlyDictionary<string, string> symbols,
         IReadOnlyList<string> disabled,
-        bool dryRun)
+        bool dryRun,
+        ICollection<string>? keepExisting = null)
     {
         var guids = BuildGuidReplacements(manifest);
         var rendered = new List<RenderedFile>();
@@ -85,6 +87,12 @@ public partial class TemplateRenderer(ValueFormRegistry forms)
                 // A leading placeholder is stripped, so "_.gitignore" becomes ".gitignore".
                 var directoryName = Path.GetDirectoryName(absoluteTarget)!;
                 absoluteTarget = OutputRoot.Resolve(outputRoot, Path.GetRelativePath(Path.GetFullPath(outputRoot), Path.Combine(directoryName, fileName[placeholder.Length..])));
+            }
+
+            if (keepExisting is not null && File.Exists(absoluteTarget))
+            {
+                keepExisting.Add(Path.GetRelativePath(Path.GetFullPath(outputRoot), absoluteTarget).Replace('\\', '/'));
+                continue;
             }
 
             if (!dryRun)

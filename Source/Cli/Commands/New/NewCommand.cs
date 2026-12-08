@@ -279,7 +279,8 @@ public class NewCommand : AsyncCommand<NewSettings>
             values,
             settings.Baseline,
             settings.DryRun,
-            settings.Force);
+            settings.Force,
+            NewExistingEntries.Admits);
 
         // Wire the engine's script-confirmation hook to the terminal — the engine never reads the console.
         PromptCallback.IsInteractive = interactive;
@@ -299,7 +300,7 @@ public class NewCommand : AsyncCommand<NewSettings>
     static async Task<CreatedProjectAiUpdateResult> UpdateAi(NewSettings settings, InstantiationResult creation) =>
         settings.DryRun
             ? new CreatedProjectAiUpdateResult("skipped", [], "dry run — nothing was created.")
-            : await Task.Run(() => CreatedProjectAiUpdate.Run(creation.OutputRoot));
+            : await Task.Run(() => CreatedProjectAiUpdate.Run(creation.OutputRoot, creation.CreatedFiles.Select(file => file.Path).ToHashSet(StringComparer.Ordinal), creation.KeptExisting ?? []));
 
     /// <summary>
     /// A declined script is a deliberate, reported outcome — not a failure of the run. Unknown
