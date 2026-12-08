@@ -228,7 +228,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             cancellationToken.ThrowIfCancellationRequested();
             if (settings.Check)
             {
-                var checkedPublication = await _publication.Check(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
+                var checkedPublication = await _publication.Check(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
                 diagnostics.Write([.. checkedPublication.Receipt.Changes.Where(change => change.Code is not null)
                     .Select(change => new ScreenplayDiagnostic(ScreenplayDiagnosticSeverity.Error, change.Code!, change.Reason!, change.Path))]);
                 WriteCheckResult(format, target, destination, planned, checkedPublication);
@@ -243,7 +243,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 return _acceptance.Complete(format, settings, planned, checkedPublication.Written + checkedPublication.Removed > 0 || manifestChanges ? ExitCodes.ChangesPending : ExitCodes.Success);
             }
 
-            var published = await _publication.Publish(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
+            var published = await _publication.Publish(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
             WriteResult(format, target, destination, planned, published, recovered || published.Recovered);
             return _acceptance.Complete(format, settings, planned);
         }

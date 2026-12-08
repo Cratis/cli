@@ -163,7 +163,7 @@ internal sealed partial class ScreenplayPlanning(
         }
 
         var addresses = SemanticAddressIndex.From(compilation.Value!.Model.Application, request.Scope.Length > 0);
-        var scopes = RenderExclusionDiagnostics.RejectExcludedScopes(request.Scope, exclusions, diagnostics);
+        var scopes = RenderExclusionDiagnostics.RejectExcludedScopes(request.Scope, exclusions, addresses, diagnostics);
         var selection = RenderSelection.Resolve(scopes, addresses, diagnostics);
         if (diagnostics.Exists(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error))
         {
@@ -202,6 +202,7 @@ internal sealed partial class ScreenplayPlanning(
             return RenderedPlan(count, diagnostics, artifacts, compilation.Value, selectedExclusions) with
             {
                 SemanticAddresses = addresses,
+                Exclusions = exclusions.IsDefault ? [] : exclusions,
                 Selection = selection,
                 ScaffoldOptions = ScaffoldOptionsOrNull(target, compilation.Value.Model.Application.Name, request, inputs.Input, scene, inputs.ProfileVersion),
                 Target = target

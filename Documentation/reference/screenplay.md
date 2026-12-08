@@ -211,7 +211,8 @@ Upgrade every copy of the CLI that renders the destination, including CI, before
 | `CLI-RENDER-036` | The Axon target refuses a model with excluded slices until Stage.Axon supports exclusions. |
 | `CLI-RENDER-037` | A slice or specification was excluded from the render because Screenplay binding refused it. Warning; the message names the unit, the codes and the remedy. |
 | `CLI-RENDER-038` | Summary of the excluded slices and specifications. Informational. |
-| `CLI-RENDER-039` | `--scope` names an excluded unit. Exits with 5. |
+| `CLI-RENDER-039` | `--scope` names an excluded unit that does not resolve to a healthy module, feature or slice. Exits with 5. |
+| `CLI-RENDER-040` | A generated path collides with a file kept for an excluded unit. Nothing is published. |
 
 Stage's own refusals for a reducer it cannot migrate (`STAGE-REDUCER-001` to `STAGE-REDUCER-004`) surface as render diagnostics and exit 5, like other Stage refusals.
 

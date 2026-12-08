@@ -22,6 +22,8 @@ internal static class RenderExclusionDiagnostics
     /// <summary>The code reported when a scope names an excluded unit.</summary>
     public const string ScopeCode = "CLI-RENDER-039";
 
+    static readonly string[] _scopeKinds = ["module", "feature", "slice"];
+
     /// <summary>
     /// Creates one warning for each exclusion and a summary of how many slices were left out.
     /// </summary>
@@ -64,19 +66,27 @@ internal static class RenderExclusionDiagnostics
     /// </summary>
     /// <param name="scopes">The requested scopes.</param>
     /// <param name="exclusions">The exclusions of the compiled model.</param>
+    /// <param name="addresses">The addresses of the compiled model; a scope that resolves there is not excluded.</param>
     /// <param name="diagnostics">The diagnostics to add the errors to.</param>
     /// <returns>The scopes that do not name an excluded unit.</returns>
-    public static string[] RejectExcludedScopes(string[] scopes, ImmutableArray<SemanticExclusion> exclusions, ICollection<ScreenplayDiagnostic> diagnostics)
+    public static string[] RejectExcludedScopes(string[] scopes, ImmutableArray<SemanticExclusion> exclusions, SemanticAddressIndex addresses, ICollection<ScreenplayDiagnostic> diagnostics)
     {
         if (exclusions.IsDefaultOrEmpty)
         {
             return scopes;
         }
 
+        var live = addresses.Sources.Where(source => _scopeKinds.Contains(source.Kind, StringComparer.Ordinal)).Select(source => source.Address).ToHashSet(StringComparer.Ordinal);
         var remaining = new List<string>();
         foreach (var scope in scopes)
         {
             var path = scope.Replace('.', '/');
+            if (live.Contains(path))
+            {
+                remaining.Add(scope);
+                continue;
+            }
+
             var excluded = exclusions.FirstOrDefault(exclusion => path.Equals(exclusion.Address, StringComparison.Ordinal) ||
                 path.StartsWith($"{exclusion.Address}/", StringComparison.Ordinal));
             if (excluded is null)
