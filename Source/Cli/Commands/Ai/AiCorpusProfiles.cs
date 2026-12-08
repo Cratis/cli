@@ -23,6 +23,38 @@ static class AiCorpusProfiles
         return selection.Selected;
     }
 
+    /// <summary>Finds the agents the selected profiles name.</summary>
+    /// <param name="corpusPath">The corpus root.</param>
+    /// <param name="configuration">The configuration whose profiles are expanded.</param>
+    /// <param name="warnings">Receives a warning for each catalog entry whose agents list is not an array of strings.</param>
+    /// <returns>The agent file stems, or <see langword="null"/> when every agent is installed: no profile selected, or a selected profile omits its agents list.</returns>
+    internal static HashSet<string>? AgentStems(string corpusPath, AiConfiguration configuration, List<string> warnings)
+    {
+        if (configuration.Profiles.Count == 0) return null;
+        var selected = Selected(corpusPath, configuration);
+        using var catalog = JsonDocument.Parse(File.ReadAllText(CatalogPath(corpusPath)));
+        var stems = new HashSet<string>(StringComparer.Ordinal);
+        var everyAgent = false;
+        foreach (var profile in CatalogProfiles(catalog).Where(profile => selected.Contains(profile.GetProperty("id").GetString()!)))
+        {
+            if (!profile.TryGetProperty("agents", out var agents))
+            {
+                everyAgent = true;
+            }
+            else if (agents.ValueKind != JsonValueKind.Array || agents.EnumerateArray().Any(agent => agent.ValueKind != JsonValueKind.String))
+            {
+                warnings.Add($"Profile '{profile.GetProperty("id").GetString()}' has an agents list that is not an array of names; installing every agent.");
+                everyAgent = true;
+            }
+            else
+            {
+                stems.UnionWith(agents.EnumerateArray().Select(agent => agent.GetString()!));
+            }
+        }
+
+        return everyAgent ? null : stems;
+    }
+
     internal static IReadOnlyList<AiProfile> Listed(string corpusPath)
     {
         using var catalog = ReadCatalog(corpusPath);

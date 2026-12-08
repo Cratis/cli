@@ -15,7 +15,7 @@ static class AiCorpusResolver
     static readonly string _descriptorDestination = AiMcpDescriptor.RelativePath[(AiCorpusSynchronizer.ManagedRoot.Length + 1)..];
     static readonly string[] _categories = ["agents", "prompts", "hooks"];
 
-    internal static IEnumerable<AiCorpusAsset> Resolve(string corpusPath, AiConfiguration configuration)
+    internal static IEnumerable<AiCorpusAsset> Resolve(string corpusPath, AiConfiguration configuration, List<string>? warnings = null)
     {
         var selected = AiCorpusProfiles.Selected(corpusPath, configuration);
         var catalogPath = Path.Combine(corpusPath, AiCorpusSynchronizer.ManagedRoot, CatalogDestination);
@@ -28,10 +28,21 @@ static class AiCorpusResolver
             .ToHashSet(StringComparer.Ordinal);
         var corpusRoot = Path.Combine(corpusPath, AiCorpusSynchronizer.ManagedRoot);
         var rules = RuleAssets(corpusRoot, configuration, selected).ToArray();
+        var agents = AiCorpusProfiles.AgentStems(corpusPath, configuration, warnings ?? []);
+        var categories = CategoryAssets(corpusRoot).ToArray();
+        if (agents is not null)
+        {
+            var present = categories.Where(asset => asset.Source.StartsWith("agents/", StringComparison.Ordinal)).Select(asset => AgentStem(asset.Source)).ToHashSet(StringComparer.Ordinal);
+            foreach (var ghost in agents.Where(agent => !present.Contains(agent)).Order(StringComparer.Ordinal))
+            {
+                warnings?.Add($"Profile catalog names agent '{ghost}', which the corpus does not contain; skipped.");
+            }
+        }
+
         var assets = rules
-            .Concat(CategoryAssets(corpusRoot))
+            .Concat(categories.Where(asset => AgentAllowed(asset.Source, agents)))
             .Concat(SkillAssets(corpusRoot, skillNames, configuration))
-            .Concat(HarnessAssets(corpusRoot, configuration, rules));
+            .Concat(HarnessAssets(corpusRoot, configuration, rules).Where(asset => AgentAllowed(asset.Source, agents)));
         foreach (var asset in assets) yield return asset;
     }
 
@@ -59,6 +70,21 @@ static class AiCorpusResolver
 
     static IEnumerable<AiCorpusAsset> RuleAssets(string corpusRoot, AiConfiguration configuration, HashSet<string> selected) =>
         AssetsUnder(corpusRoot, RulesRoot).Where(rule => RuleMatchesConfiguration(rule.Path, configuration, selected));
+
+    static string AgentStem(string source)
+    {
+        var name = Path.GetFileName(source);
+        var dot = name.IndexOf('.', StringComparison.Ordinal);
+        return dot < 0 ? name : name[..dot];
+    }
+
+    static bool AgentAllowed(string source, HashSet<string>? agents)
+    {
+        if (agents is null) return true;
+        var parts = source.Split('/');
+        var isAgent = parts[0] == "agents" || (parts[0] == HarnessesRoot && parts.Length > 3 && parts[2] == "agents");
+        return !isAgent || agents.Contains(AgentStem(source));
+    }
 
     static IEnumerable<AiCorpusAsset> CategoryAssets(string corpusRoot) =>
         _categories.SelectMany(category => AssetsUnder(corpusRoot, category));

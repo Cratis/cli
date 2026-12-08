@@ -86,7 +86,7 @@ public static class AiCorpusSynchronizer
         var warnings = new List<string>();
         var requestedProfiles = configuration.Profiles;
         configuration = AiMigrationProfiles.DropRetired(corpusPath, configuration, warnings);
-        var assets = AiCorpusResolver.Resolve(corpusPath, configuration).ToArray();
+        var assets = AiCorpusResolver.Resolve(corpusPath, configuration, warnings).ToArray();
         AiOwnershipPlan.ValidateSources(corpusPath, assets);
         var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, assets, configuration.Harnesses), operations, warnings);
         var previous = ownership.Previous;
