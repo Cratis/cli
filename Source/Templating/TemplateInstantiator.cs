@@ -169,7 +169,7 @@ public class TemplateInstantiator
     {
         if (!force && Directory.Exists(outputRoot) && Directory.EnumerateFileSystemEntries(outputRoot).Any())
         {
-            throw new InvalidTemplateManifest(
+            throw new OutputDirectoryNotEmpty(
                 $"output directory '{outputRoot}' is not empty. Use --force to allow writing into it.");
         }
         return Directory.CreateDirectory(outputRoot);

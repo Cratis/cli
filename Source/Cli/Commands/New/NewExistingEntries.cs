@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.Json;
+using Cratis.Cli.Commands.Ai;
 
 namespace Cratis.Cli.Commands.New;
 
@@ -35,7 +36,7 @@ internal static class NewExistingEntries
     static bool IsOnlyTheAiInstall(string outputRoot) =>
         Directory.EnumerateFileSystemEntries(Path.Combine(outputRoot, ".cratis"))
             .Select(Path.GetFileName)
-            .All(name => string.Equals(name, "ai.json", StringComparison.Ordinal) || string.Equals(name, "ai.manifest.json", StringComparison.Ordinal) || string.Equals(name, "ai", StringComparison.Ordinal));
+            .All(name => name is not null && AiInstallLayout.CratisFolderEntries.Contains(name));
 
     static HashSet<string> ManagedTopLevelEntries(string outputRoot)
     {

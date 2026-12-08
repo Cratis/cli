@@ -3,29 +3,28 @@
 
 namespace Cratis.Cli.for_CreatedProjectAiUpdate.given;
 
+/// <summary>
+/// A git repository carrying a real install written by the AI synchronizer from a small fixture corpus
+/// (the base class's _project is the repository root), with a folder App holding the
+/// ai.json the template would render there.
+/// </summary>
 [Collection(CliSpecsCollection.Name)]
-public class a_repository_with_an_ai_install : Specification
+public class a_repository_with_an_ai_install : for_AiCorpusSynchronizer.given.a_pi_corpus
 {
-    protected string _repository = null!;
-    protected string _project = null!;
+    protected string _app = null!;
     protected string _rendered = null!;
     string? _previous;
 
     void Establish()
     {
         _previous = Environment.CurrentDirectory;
-        _repository = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "cratis-specs-aiupdate", Guid.NewGuid().ToString("N"))).FullName;
-        Directory.CreateDirectory(Path.Combine(_repository, ".cratis"));
-        File.WriteAllText(Path.Combine(_repository, ".cratis", "ai.json"), "{\"harnesses\":[\"pi\"],\"profiles\":[\"cratis/documentation\"],\"languages\":[]}");
-        _project = Directory.CreateDirectory(Path.Combine(_repository, "App")).FullName;
-        Directory.CreateDirectory(Path.Combine(_project, ".cratis"));
-        _rendered = Path.Combine(_project, ".cratis", "ai.json");
-        File.WriteAllText(_rendered, "{\"harnesses\":[\"pi\",\"claude\"],\"profiles\":[\"cratis/documentation\",\"cratis/application\"],\"languages\":[]}");
+        Directory.CreateDirectory(Path.Combine(_project, ".git"));
+        Commands.Ai.AiCorpusSynchronizer.Synchronize(_project, _corpus, Configuration);
+        _app = Directory.CreateDirectory(Path.Combine(_project, "App")).FullName;
+        Directory.CreateDirectory(Path.Combine(_app, ".cratis"));
+        _rendered = Path.Combine(_app, ".cratis", "ai.json");
+        File.WriteAllText(_rendered, "{\"harnesses\":[\"pi\",\"claude\"],\"profiles\":[\"cratis/example\",\"cratis/application\"],\"languages\":[]}");
     }
 
-    void Destroy()
-    {
-        Environment.CurrentDirectory = _previous!;
-        Directory.Delete(_repository, true);
-    }
+    void Destroy() => Environment.CurrentDirectory = _previous!;
 }

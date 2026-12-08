@@ -39,6 +39,12 @@ public class UnsupportedTemplateConstruct(string property, string detail) : Exce
 public class InvalidTemplateManifest(string detail) : Exception(detail);
 
 /// <summary>
+/// The exception that is thrown when the output directory holds entries the creation may not write alongside and <c language="text">--force</c> was not given.
+/// </summary>
+/// <param name="detail">Human readable explanation naming the directory.</param>
+public class OutputDirectoryNotEmpty(string detail) : InvalidTemplateManifest(detail);
+
+/// <summary>
 /// The exception that is thrown when a symbol cannot be resolved, such as a circular dependency or an unknown reference.
 /// </summary>
 /// <remarks>

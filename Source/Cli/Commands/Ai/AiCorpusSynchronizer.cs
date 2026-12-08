@@ -13,8 +13,8 @@ namespace Cratis.Cli.Commands.Ai;
 public static class AiCorpusSynchronizer
 {
     internal const string ManagedRoot = ".cratis/ai";
-    const string ConfigurationPath = ".cratis/ai.json";
-    const string ManifestPath = ".cratis/ai.manifest.json";
+    internal const string ConfigurationPath = ".cratis/ai.json";
+    internal const string ManifestPath = ".cratis/ai.manifest.json";
     static readonly JsonSerializerOptions _serializerOptions = new() { WriteIndented = true };
 
     /// <summary>Installs or updates the selected corpus, preserving changed and unknown files.</summary>

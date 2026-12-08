@@ -5,28 +5,30 @@ using Cratis.Cli.Commands.New;
 
 namespace Cratis.Cli.for_NewExistingEntries;
 
-public class when_checking_entries : Specification
+/// <summary>Checks against a real install written by the AI synchronizer, not a hand-made imitation of one.</summary>
+[Collection(CliSpecsCollection.Name)]
+public class when_checking_entries : for_AiCorpusSynchronizer.given.a_pi_corpus
 {
-    string _root = null!;
-
     void Establish()
     {
-        _root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "cratis-specs-newentries", Guid.NewGuid().ToString("N"))).FullName;
-        Directory.CreateDirectory(Path.Combine(_root, ".cratis"));
-        File.WriteAllText(Path.Combine(_root, ".cratis", "ai.json"), "{}");
-        File.WriteAllText(Path.Combine(_root, ".cratis", "ai.manifest.json"), "{\"files\":[],\"integrations\":[{\"path\":\".claude/agents\"},{\"path\":\"AGENTS.md\"}],\"mcpServers\":[{\"path\":\".vscode/mcp.json\"}]}");
+        Directory.CreateDirectory(Path.Combine(_project, ".git"));
+        Commands.Ai.AiCorpusSynchronizer.Synchronize(_project, _corpus, Configuration);
     }
-
-    void Destroy() => Directory.Delete(_root, true);
 
     [Theory]
     [InlineData(".git", true)]
     [InlineData("README.md", true)]
     [InlineData(".cratis", true)]
-    [InlineData(".claude", true)]
-    [InlineData("AGENTS.md", true)]
-    [InlineData(".vscode", true)]
+    [InlineData(".pi", true)]
     [InlineData("src", false)]
     [InlineData("settings.json", false)]
-    public void should_admit_only_git_licensing_and_what_the_ai_install_wrote(string entry, bool admitted) => NewExistingEntries.Admits(_root, entry).ShouldEqual(admitted);
+    public void should_admit_only_git_licensing_and_what_the_ai_install_wrote(string entry, bool admitted) => NewExistingEntries.Admits(_project, entry).ShouldEqual(admitted);
+
+    [Fact]
+    void should_admit_every_entry_the_real_install_left_in_the_cratis_folder() =>
+        Directory.EnumerateFileSystemEntries(Path.Combine(_project, ".cratis")).Select(Path.GetFileName)
+            .Where(name => !Commands.Ai.AiInstallLayout.CratisFolderEntries.Contains(name!)).ShouldBeEmpty();
+
+    [Fact]
+    void should_admit_the_cratis_folder_of_a_real_install() => NewExistingEntries.Admits(_project, ".cratis").ShouldBeTrue();
 }

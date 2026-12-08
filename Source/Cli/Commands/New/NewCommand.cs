@@ -18,8 +18,6 @@ namespace Cratis.Cli.Commands.New;
 [CliCommand("new", "Create new projects from templates (dotnet-new compatible; interactive wizard when run without arguments, 'cratis new list' lists them)")]
 [CliExample("new list")]
 [CliExample("new --language csharp")]
-[CliExample("new list")]
-[CliExample("new --language csharp")]
 [CliExample("new cratis --language csharp -n MyApp -o MyApp")]
 [CliExample("new cratis --language csharp -n MyApp --Framework net10.0 --dry-run")]
 [CliExample("new cratis-aspire --language csharp -n MyApp --allow-scripts yes")]
@@ -322,6 +320,7 @@ public class NewCommand : AsyncCommand<NewSettings>
     static string? FailureHeadline(Exception error) => error switch
     {
         TemplatePackageAcquisitionError => "could not acquire the template package",
+        OutputDirectoryNotEmpty => "the output directory is not empty",
         InvalidTemplateManifest => "invalid template manifest",
         UnsupportedTemplateConstruct => "unsupported template construct",
         SymbolResolutionError => "symbol resolution failed",

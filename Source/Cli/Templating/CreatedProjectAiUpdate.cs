@@ -123,14 +123,14 @@ public static class CreatedProjectAiUpdate
         }
 
         var missingProfiles = wanted.Profiles.Except(present.Profiles, StringComparer.Ordinal).ToArray();
-        var missingHarnesses = wanted.Harnesses.Except(present.Harnesses, StringComparer.Ordinal).ToArray();
         var relative = Path.GetRelativePath(outputRoot, enclosing).Replace('\\', '/');
-        var detail = $"using the install at {relative}.";
-        if (missingProfiles.Length + missingHarnesses.Length > 0)
+        var where = string.Equals(relative, "..", StringComparison.Ordinal) ? "the parent folder" : $"'{relative}'";
+        var detail = $"using the install in {where}.";
+        if (missingProfiles.Length > 0)
         {
-            var profiles = string.Join(',', present.Profiles.Union(wanted.Profiles, StringComparer.Ordinal));
-            var harnesses = string.Join(',', present.Harnesses.Union(wanted.Harnesses, StringComparer.Ordinal));
-            detail += $" The template also wants {string.Join(", ", missingProfiles.Concat(missingHarnesses))}; to add it run at {enclosing}: cratis ai install --profiles {profiles} --harnesses {harnesses}";
+            var profiles = string.Join(',', present.Profiles.Union(missingProfiles, StringComparer.Ordinal));
+            var harnesses = string.Join(',', present.Harnesses);
+            detail += $" The template also wants {string.Join(", ", missingProfiles)}; to add it run in {where}: cratis ai install --profiles {profiles} --harnesses {harnesses}";
         }
 
         return new CreatedProjectAiUpdateResult("using-install", [], detail, "using-enclosing-install", enclosing, missingProfiles);
