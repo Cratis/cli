@@ -134,6 +134,20 @@ public class RenderSettings : ScreenplayDiagnosticSettings
     public bool Strict { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the concise text view is requested.
+    /// </summary>
+    [CommandOption("--summary")]
+    [Description("Opt in to a concise text view: destination, counts, and only writes, deletions, refusals and a pending manifest rewrite. Unchanged files are skipped. -q and explicit -o json/json-compact take precedence.")]
+    public bool Summary { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the concise view lists hashes and semantic sources.
+    /// </summary>
+    [CommandOption("--verbose")]
+    [Description("With --summary, add before/after hashes and semantic sources to each listed row. Has no effect without --summary.")]
+    public bool Verbose { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether modified active managed artifacts may be replaced.
     /// </summary>
     [CommandOption("--force")]

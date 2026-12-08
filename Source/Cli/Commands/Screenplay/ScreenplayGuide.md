@@ -91,13 +91,13 @@ module Training
 ## Loop
 
 ```bash
-cratis screenplay validate rooms.play --executable --target cratis --name App --warnaserror
+cratis screenplay validate rooms.play --executable --target cratis --name App --warnaserror -o plain --min-severity warning
 cratis specs rooms.play
 cratis run rooms.play --detach -o json
 cratis stop <container>
 ```
 
-Require 0 errors and warnings, every specification passed, none unsupported, and target admission passed. Screens are not run by specifications. Run needs Docker and an explicit request. To start a record, `cratis screenplay scaffold records Room name:String` writes the standard slices; add the business rules afterwards.
+Require 0 errors and warnings, every specification passed, none unsupported, and target admission passed. Before publishing a render, `cratis render rooms.play --name App --check --summary --min-severity warning` is an optional concise check; use explicit `-o json` for machine parsing. Screens are not run by specifications. Run needs Docker and an explicit request. To start a record, `cratis screenplay scaffold records Room name:String` writes the standard slices; add the business rules afterwards.
 
 ## Traps
 

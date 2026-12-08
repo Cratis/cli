@@ -286,6 +286,8 @@ Revision verification detects content inconsistency, not authenticity. Import do
 | `--force` | Replace a modified active file already owned by the manifest. It never authorizes an unmanaged overwrite or deletion of a modified stale file. With `--check`, evaluate that forced render without writing. |
 | `--check` | Plan normally and check publication against the real destination without writing or recovering. Exit 0 when artifacts and the ownership manifest are current, 6 when writes, deletions or a manifest rewrite are pending, 9 for strict acceptance failure, 5 for planning failures, publication refusals, or pending recovery, or 10 for unexpected failures. Existing errors take precedence. |
 | `--strict` | Fail acceptance on Stage's typed degradation evidence after publishing safe artifacts, removals and reports. Returns 9 (`strict_unaccepted`) unless an existing error takes precedence. Also refuses the render, with exit 5 and nothing published, when Screenplay binding would exclude any slice or specification. With `--check`, writes nothing; strict failure outranks pending changes. See [Strict rendering](#strict-rendering). |
+| `--summary` | Opt in to a concise text view of a check or publication: destination, counts, and only the writes, deletions, refusals and a pending manifest rewrite; unchanged files are skipped. `-q` and explicit `-o json` or `-o json-compact` take precedence and keep their output. Without it, output is unchanged. |
+| `--verbose` | With `--summary`, add before and after hashes and semantic sources to each listed row. Has no effect without `--summary`. |
 
 Rendering overrides must be dot-separated C# identifiers without paths, empty segments, surrounding whitespace, or reserved keywords. Invalid names produce the blocking `CLI-RENDER-002` diagnostic and no artifacts are published. Plain-source `--name` retains its existing single-identifier requirement.
 
@@ -549,6 +551,16 @@ Refusals name directory collisions, unmanaged files, user-modified managed files
 The check receipt uses the publication receipt's `schemaVersion`, path, and hash fields. For an unchanged artifact, the before and after hashes match. A refused path may omit hashes that could not be observed safely. The separate `manifest` hashes describe the prior bytes and proposed manifest, never a manifest written by the check. A real render rewrites the manifest whenever its bytes differ, so a manifest-only difference (for example after a CLI or renderer upgrade, or a non-canonical manifest) also exits 6.
 
 With `--force --check`, a modified active managed file is evaluated as a write instead of a refusal. This never changes the file and still refuses unmanaged overwrites and modified stale deletions. Pending recovery is always a refusal: run render without `--check` to recover it. Table output lists verdicts and refusal reasons; quiet output emits no receipt or summary and communicates the verdict through the exit code.
+
+### Read a check concisely
+
+The default check output in a terminal lists every artifact verdict, and automatic JSON carries the full receipt. For a human or an agent that only needs the outcome, opt in to the concise view and keep the exit code as the verdict:
+
+```bash
+cratis render ./Model --name App --destination ./src/App --check --summary --min-severity warning
+```
+
+It prints the destination, one counts line, then one row per write, deletion or refusal with its reason, and a `manifest:` row when only the ownership manifest would change. Unchanged artifacts are skipped. Add `--verbose` for before and after hashes and semantic sources. `--summary` also shortens a normal render to its counts and the writes and deletions it performed. The exit codes, diagnostics on stderr and files written are the same. Scripts and CI that parse the result should keep `-o json` or `-o json-compact`, which are unaffected by `--summary`; `-q` also keeps its behavior.
 
 ### Release-baseline warnings
 

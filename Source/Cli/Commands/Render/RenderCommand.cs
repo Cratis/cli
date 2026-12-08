@@ -19,6 +19,7 @@ namespace Cratis.Cli.Commands.Render;
 [CliExample("render", "./plays", "--target", "axon", "--destination", "./java", "--name", "MyApplication")]
 [CliExample("render", "--workspace", "./application.workspace.json", "--destination", "./out")]
 [CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--check")]
+[CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--check", "--summary", "--min-severity", "warning")]
 [CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--file-header", "Copyright (c) Acme {year}. All rights reserved.")]
 [LlmOption("[PATH]", "string", "Screenplay (.play) file, or folder representing one logical application. If the model root has .screenplay/identities.json, renders its complete persisted workspace with Studio/MCP identities; a typed root-open failure reports CLI-RENDER-017, never temporary-identity fallback. Defaults to the current directory only without --workspace; mutually exclusive with --workspace.")]
 [LlmOption("--workspace", "string", "Canonical Screenplay workspace envelope file, at most 32 MiB of actual input bytes. Preserves authoritative application name, identity catalog and documents; no archive extraction.")]
@@ -36,6 +37,8 @@ namespace Cratis.Cli.Commands.Render;
 [LlmOption("--check", "bool", "Plan and check against the real destination without writing or recovering: exit 0 when up to date, 6 (changes_pending) for writes, deletions or a manifest rewrite, 5 (validation_error) for planning failures, publication refusals or pending recovery, 10 (unexpected_error) for unexpected failures. With --force, check whether a forced render would succeed.")]
 [LlmOption("--strict", "bool", "Require strict acceptance after safe publication, and refuse the render when Screenplay binding excludes any slice or specification (original PLAY codes, exit 5). Exit precedence: errors 1/5/10 > strict_unaccepted 9 > changes_pending 6 > success 0; report all applicable conditions. --check never writes.")]
 [LlmOutputAdvice("json-compact", "Reports deterministic plan/publication counts and typed diagnostics; unsafe plans commit no artifacts. Strict acceptance failure retains safe published artifacts and reports.")]
+[LlmOption("--summary", "bool", "Opt in to a concise text view of the check or publication (destination, counts, and only the writes, deletions, refusals and a pending manifest rewrite; unchanged files are skipped). Pair with --check and --min-severity warning for agent review. -q and explicit -o json/json-compact take precedence; keep explicit JSON for machine consumers.")]
+[LlmOption("--verbose", "bool", "With --summary, add before/after hashes and semantic sources to each listed row. Alone it changes nothing.")]
 [LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class RenderCommand : AsyncCommand<RenderSettings>
 {
@@ -78,6 +81,13 @@ public class RenderCommand : AsyncCommand<RenderSettings>
     public override async Task<int> ExecuteAsync(CommandContext context, RenderSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
+        var summary = RenderSummary.Applies(settings);
+        if (summary && (string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) || string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal)))
+        {
+            // Auto resolved to JSON for an agent or a redirected stdout; the explicit opt-in selects text.
+            format = OutputFormats.Plain;
+        }
+
         using var diagnostics = settings.Diagnostics(format);
         var currentDirectory = Directory.GetCurrentDirectory();
         cancellationToken.ThrowIfCancellationRequested();
@@ -231,7 +241,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 var checkedPublication = await _publication.Check(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
                 diagnostics.Write([.. checkedPublication.Receipt.Changes.Where(change => change.Code is not null)
                     .Select(change => new ScreenplayDiagnostic(ScreenplayDiagnosticSeverity.Error, change.Code!, change.Reason!, change.Path))]);
-                WriteCheckResult(format, target, destination, planned, checkedPublication);
+                WriteCheckResult(format, target, destination, planned, checkedPublication, summary ? settings.Verbose : null);
                 if (checkedPublication.Refused > 0)
                 {
                     return _acceptance.Complete(format, settings, planned, ExitCodes.ValidationError);
@@ -244,7 +254,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             }
 
             var published = await _publication.Publish(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
-            WriteResult(format, target, destination, planned, published, recovered || published.Recovered);
+            WriteResult(format, target, destination, planned, published, recovered || published.Recovered, summary ? settings.Verbose : null);
             return _acceptance.Complete(format, settings, planned);
         }
         catch (UnsafeArtifactPublication exception)
@@ -270,7 +280,8 @@ public class RenderCommand : AsyncCommand<RenderSettings>
         string target,
         string destination,
         ScreenplayRenderPlan planned,
-        ArtifactPublicationCheckResult checkedPublication)
+        ArtifactPublicationCheckResult checkedPublication,
+        bool? summaryVerbose)
     {
         OutputFormatter.WriteObject(
             format,
@@ -290,6 +301,12 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             },
             result =>
             {
+                if (summaryVerbose is { } verbose)
+                {
+                    RenderSummary.WriteCheck(result.Destination, result.Artifacts, checkedPublication, verbose);
+                    return;
+                }
+
                 AnsiConsole.MarkupLine($"[bold]{result.Destination.EscapeMarkup()}[/]");
                 AnsiConsole.WriteLine($"Target: {result.Target}; documents: {result.Documents}; artifacts: {result.Artifacts}");
                 AnsiConsole.WriteLine($"Check: {result.Written} write(s), {result.Removed} deletion(s), {result.Unchanged} unchanged, {result.Refused} refusal(s); recovery pending: {result.RecoveryPending}");
@@ -306,7 +323,8 @@ public class RenderCommand : AsyncCommand<RenderSettings>
         string destination,
         ScreenplayRenderPlan planned,
         ArtifactPublicationResult published,
-        bool recovered)
+        bool recovered,
+        bool? summaryVerbose)
     {
         if (string.Equals(format, OutputFormats.Quiet, StringComparison.Ordinal))
         {
@@ -331,6 +349,13 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             },
             result =>
             {
+                if (summaryVerbose is { } verbose)
+                {
+                    RenderSummary.WritePublished(result.Destination, published, result.Recovered);
+                    RenderSummary.WriteChanges(published, verbose);
+                    return;
+                }
+
                 var content = new Markup(
                     $"[bold]{result.Destination.EscapeMarkup()}[/]\n" +
                     $"Target:    {result.Target}\n" +
