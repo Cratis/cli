@@ -23,6 +23,13 @@ public sealed class SpecsSettings : CommandSettings
     public string? Filter { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the run asks the evaluator for its verbose report.
+    /// </summary>
+    [CommandOption("--verbose")]
+    [Description("Ask the evaluator for its verbose report. Needs a Screenplay MCP that advertises the option; refused otherwise.")]
+    public bool Verbose { get; set; }
+
+    /// <summary>
     /// Gets or sets the format selection.
     /// </summary>
     [CommandOption("--format <FORMAT>")]

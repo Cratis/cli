@@ -1095,7 +1095,7 @@ Rename applies a revision-checked embedded MCP proposal and may change multiple 
 | `1` | No executable model | — | Authoring proposal refused |
 | `2` | Usage, path, scope, read or write refusal | Usage, incompatible identities or read refusal | Usage, selection, conflict or tool refusal |
 
-Parser errors for these three commands return `2`; `validate` keeps the exit codes below. To run the specifications the model declares, rather than only bind it, use [`cratis specs`](specs.md). It opens the model the same way export and diff do, so it refuses stale identity state as they do.
+Parser errors for these three commands return `2`; `validate` keeps the exit codes below. To run the specifications the model declares, rather than only bind it, use [`cratis specs`](specs.md) (`--verbose` opts in to the evaluator's verbose report). It opens the model the same way export and diff do, so it refuses stale identity state as they do.
 
 ## `cratis screenplay validate [PATH]`
 
