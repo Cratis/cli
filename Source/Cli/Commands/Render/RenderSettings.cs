@@ -153,4 +153,11 @@ public class RenderSettings : ScreenplayDiagnosticSettings
     [CommandOption("--force")]
     [Description("Replace modified active managed artifacts; never overwrite unmanaged files or remove modified stale files.")]
     public bool Force { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether edited scaffold files are kept while the model changes are rendered.
+    /// </summary>
+    [CommandOption("--keep-scaffold-edits")]
+    [Description("Keep scaffold files you edited (Program.cs, project files, frontend shell) and render the model changes; prints a note for each kept file. Not allowed together with force or profile upgrade. Without it, edited scaffold files are refused.")]
+    public bool KeepScaffoldEdits { get; set; }
 }

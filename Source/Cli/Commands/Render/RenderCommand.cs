@@ -34,6 +34,7 @@ namespace Cratis.Cli.Commands.Render;
 [LlmOption("--file-header", "string[]", "Repeatable plain-text line, without comment markers, that every generated C#, TypeScript and JavaScript file starts with as a // comment; a value may hold several lines separated by \\n. {year} becomes the current UTC year. Default: no header. Configuration, markup and documentation files never get one. Mutually exclusive with --file-header-file.")]
 [LlmOption("--file-header-file", "string", "Text file whose lines form the file header, as for --file-header. {year} becomes the current UTC year; an empty file means no header. Mutually exclusive with --file-header.")]
 [LlmOption("--force", "bool", "Replace modified active managed files; never authorizes unmanaged overwrite or modified stale deletion.")]
+[LlmOption("--keep-scaffold-edits", "bool", "Keep scaffold files you edited (Program.cs, project files, frontend shell) and render the model changes; prints a note for each kept file and lists them under kept in the receipt. Cannot be combined with --force or --upgrade-profile. Without it, edited scaffold files are refused (exit 5) with guidance on --scope and Customizations/.")]
 [LlmOption("--check", "bool", "Plan and check against the real destination without writing or recovering: exit 0 when up to date, 6 (changes_pending) for writes, deletions or a manifest rewrite, 5 (validation_error) for planning failures, publication refusals or pending recovery, 10 (unexpected_error) for unexpected failures. With --force, check whether a forced render would succeed.")]
 [LlmOption("--strict", "bool", "Require strict acceptance after safe publication, and refuse the render when Screenplay binding excludes any slice or specification (original PLAY codes, exit 5). Exit precedence: errors 1/5/10 > strict_unaccepted 9 > changes_pending 6 > success 0; report all applicable conditions. --check never writes.")]
 [LlmOutputAdvice("json-compact", "Reports deterministic plan/publication counts and typed diagnostics; unsafe plans commit no artifacts. Strict acceptance failure retains safe published artifacts and reports.")]
@@ -87,6 +88,12 @@ public class RenderCommand : AsyncCommand<RenderSettings>
         var resultFormat = summary && (string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) || string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal))
             ? OutputFormats.Plain
             : format;
+
+        if (settings.KeepScaffoldEdits && (settings.Force || settings.UpgradeProfile))
+        {
+            OutputFormatter.WriteError(format, "--keep-scaffold-edits cannot be combined with --force or --upgrade-profile", "Choose whether to keep or replace edited scaffold files", ExitCodes.ValidationErrorCode);
+            return ExitCodes.ValidationError;
+        }
 
         using var diagnostics = settings.Diagnostics(format);
         var currentDirectory = Directory.GetCurrentDirectory();
@@ -238,7 +245,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             cancellationToken.ThrowIfCancellationRequested();
             if (settings.Check)
             {
-                var checkedPublication = await _publication.Check(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
+                var checkedPublication = await _publication.Check(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target, KeepScaffoldEdits = settings.KeepScaffoldEdits }, cancellationToken);
                 diagnostics.Write([.. checkedPublication.Receipt.Changes.Where(change => change.Code is not null)
                     .Select(change => new ScreenplayDiagnostic(ScreenplayDiagnosticSeverity.Error, change.Code!, change.Reason!, change.Path))]);
                 WriteCheckResult(resultFormat, target, destination, planned, checkedPublication, summary ? settings.Verbose : null);
@@ -253,7 +260,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 return _acceptance.Complete(format, settings, planned, checkedPublication.Written + checkedPublication.Removed > 0 || manifestChanges ? ExitCodes.ChangesPending : ExitCodes.Success);
             }
 
-            var published = await _publication.Publish(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
+            var published = await _publication.Publish(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target, KeepScaffoldEdits = settings.KeepScaffoldEdits }, cancellationToken);
             WriteResult(resultFormat, target, destination, planned, published, recovered || published.Recovered, summary ? settings.Verbose : null);
             return _acceptance.Complete(format, settings, planned);
         }
@@ -266,7 +273,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             OutputFormatter.WriteError(
                 format,
                 exception.Message,
-                "Resolve the ownership, modification, schema, or recovery conflict and render again",
+                exception.Guidance ?? "Resolve the ownership, modification, schema, or recovery conflict and render again",
                 ExitCodes.ValidationErrorCode);
             return ExitCodes.ValidationError;
         }
@@ -314,6 +321,8 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 {
                     AnsiConsole.WriteLine($"{verdict.Kind}: {verdict.Path ?? "(destination)"}{(verdict.Reason is null ? string.Empty : $" — {verdict.Reason}")}");
                 }
+
+                RenderSummary.WriteGuidance(checkedPublication);
             });
     }
 
@@ -371,6 +380,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                     .Border(BoxBorder.Rounded)
                     .BorderStyle(new Style(OutputFormatter.Success))
                     .Padding(1, 0));
+                RenderSummary.WriteNotes(published);
             });
     }
 }

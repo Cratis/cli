@@ -52,10 +52,12 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
             {
                 Scope = request.Selection?.Receipt,
                 OutsideScope = request.Selection?.OutsideScope(request.SemanticAddresses),
-                Orphaned = request.Selection is null ? null : prepared?.Orphaned ?? []
+                Orphaned = request.Selection is null ? null : prepared?.Orphaned ?? [],
+                Kept = prepared is { Kept.Count: > 0 } ? prepared.Kept : null
             })
         {
-            Artifacts = prepared?.PlannedArtifacts.Count ?? request.Plan.Artifacts.Length
+            Artifacts = prepared?.PlannedArtifacts.Count ?? request.Plan.Artifacts.Length,
+            Guidance = analysis.Guidance
         });
     }
 
@@ -115,7 +117,9 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
                 {
                     Scope = request.Selection?.Receipt,
                     OutsideScope = request.Selection?.OutsideScope(request.SemanticAddresses),
-                    Orphaned = request.Selection is null ? null : prepared.Orphaned
+                    Orphaned = request.Selection is null ? null : prepared.Orphaned,
+                    Kept = prepared.Kept.Count > 0 ? prepared.Kept : null,
+                    Untouched = CustomizationLocations.Untouched(destination, request.Target, prepared.Operations) is { Count: > 0 } untouched ? untouched : null
                 },
                 recovered);
         }

@@ -18,4 +18,7 @@ internal sealed record ArtifactPublicationVerdict(string? Path, string Kind, str
 internal sealed record ArtifactPublicationAnalysis(
     PreparedArtifactPublication? Prepared,
     IReadOnlyList<ArtifactPublicationVerdict> Verdicts,
-    IReadOnlyList<ArtifactPublicationRefusal> Refusals);
+    IReadOnlyList<ArtifactPublicationRefusal> Refusals)
+{
+    public string? Guidance { get; init; }
+}

@@ -284,6 +284,7 @@ Revision verification detects content inconsistency, not authenticity. Import do
 | `--file-header <LINE>` | Repeatable plain-text line that every generated C#, Java, TypeScript and JavaScript file starts with, written as a `//` comment. One value may hold several lines separated by `\n`. `{year}` becomes the current UTC year. Defaults to no header. Mutually exclusive with `--file-header-file`. See [File header](#file-header). |
 | `--file-header-file <FILE>` | Text file whose lines form the file header, as for `--file-header`. An empty file means no header; a missing file is reported as `not_found`. |
 | `--force` | Replace a modified active file already owned by the manifest. It never authorizes an unmanaged overwrite or deletion of a modified stale file. With `--check`, evaluate that forced render without writing. |
+| `--keep-scaffold-edits` | Render the model changes and keep every scaffold file (such as `Program.cs`, project files or the frontend shell) you edited, writing nothing to it. Prints one `kept:` note per file and lists them under `kept` in the receipt. A modified model-generated file is still refused. Not allowed together with `--force` or `--upgrade-profile` (exit 5). With `--check`, it only reports what would be kept and never writes. |
 | `--check` | Plan normally and check publication against the real destination without writing or recovering. Exit 0 when artifacts and the ownership manifest are current, 6 when writes, deletions or a manifest rewrite are pending, 9 for strict acceptance failure, 5 for planning failures, publication refusals, or pending recovery, or 10 for unexpected failures. Existing errors take precedence. |
 | `--strict` | Fail acceptance on Stage's typed degradation evidence after publishing safe artifacts, removals and reports. Returns 9 (`strict_unaccepted`) unless an existing error takes precedence. Also refuses the render, with exit 5 and nothing published, when Screenplay binding would exclude any slice or specification. With `--check`, writes nothing; strict failure outranks pending changes. See [Strict rendering](#strict-rendering). |
 | `--summary` | Opt in to a concise text view of a check or publication: destination, counts, and only the writes, deletions, refusals and a pending manifest rewrite; unchanged files are skipped. `-q` and explicit `-o json` or `-o json-compact` take precedence and keep their output. Without it, output is unchanged. |
@@ -550,6 +551,14 @@ Refusals name directory collisions, unmanaged files, user-modified managed files
 
 The check receipt uses the publication receipt's `schemaVersion`, path, and hash fields. For an unchanged artifact, the before and after hashes match. A refused path may omit hashes that could not be observed safely. The separate `manifest` hashes describe the prior bytes and proposed manifest, never a manifest written by the check. A real render rewrites the manifest whenever its bytes differ, so a manifest-only difference (for example after a CLI or renderer upgrade, or a non-canonical manifest) also exits 6.
 
+### Keep your edits to scaffold files
+
+By default a modified scaffold file is refused (exit `5`, nothing written). The message keeps the refusal and adds guidance: render with `--keep-scaffold-edits`, or with `--scope <module>` for the authored modules (the guidance lists yours), and put customizations where a render never writes: frontend behavior in `Customizations/index.ts` or `Customizations/index.tsx`, service registrations in `Customizations/Program.cs`, and local settings in `appsettings.Development.json`. Every render reports `Customizations/` and `appsettings.Development.json` as untouched when they exist.
+
+```shell
+cratis render ./Model --name App --destination ./src/App --keep-scaffold-edits
+```
+
 With `--force --check`, a modified active managed file is evaluated as a write instead of a refusal. This never changes the file and still refuses unmanaged overwrites and modified stale deletions. Pending recovery is always a refusal: run render without `--check` to recover it. Table output lists verdicts and refusal reasons; quiet output emits no receipt or summary and communicates the verdict through the exit code.
 
 ### Read a check concisely
@@ -598,6 +607,8 @@ JSON output also contains a versioned `publication` receipt. It describes succes
 | `scope` | Scoped receipts only: resolved `{address, kind}` entries, with dot-separated authored addresses and kinds `module`, `feature` or `slice`. Omitted on unscoped receipts. |
 | `outsideScope` | Scoped receipts only: dot-separated addresses of slices not rendered, sorted ordinally. No full plan is computed, so this does not include their blocking diagnostics. |
 | `orphaned` | Scoped receipts only: retained managed paths whose historical sources no longer resolve and whose owners do not match the selection. |
+| `kept` | Only with `--keep-scaffold-edits`: edited scaffold files left as they are, as `{path, kind: "kept", beforeSha256, afterSha256, reason}`. The ownership manifest keeps the file's previous hash, so the file is reported again on the next render. Omitted when nothing was kept. |
+| `untouched` | Customization locations that exist in the destination and that the render did not touch: `Customizations/` and `appsettings.Development.json`. Text output prints one `untouched:` line each. Omitted when neither exists. |
 | `bySource` | Reverse view of the receipt's artifact entries: `{id, kind, address, paths}`, sorted ordinally by address, then id, with unknown addresses last. Paths are distinct and sorted ordinally. |
 | `manifest.path` | The separate ownership file, `.cratis-render.json`. |
 | `manifest.baseSha256` | Hash of the exact raw prior manifest bytes, including original formatting and encoding. Omitted when no manifest existed. |
