@@ -66,6 +66,25 @@ public class and_diagnostics_are_filtered : given.a_completeness_cli_process
     }
 
     [Theory]
+    [InlineData("json")]
+    [InlineData("json-compact")]
+    public async Task should_name_the_full_count_on_stdout_while_stderr_respects_the_severity(string format)
+    {
+        WriteInformationalModel();
+        _format = format;
+
+        await Run("--executable", "--min-severity", "warning");
+
+        _exitCode.ShouldEqual(ExitCodes.Success);
+        using var summary = JsonDocument.Parse(_output);
+        summary.RootElement.GetProperty("diagnosticCount").GetInt32().ShouldEqual(2);
+        summary.RootElement.GetProperty("diagnostics").GetInt32().ShouldEqual(2);
+        using var diagnostics = JsonDocument.Parse(_error);
+        diagnostics.RootElement.GetProperty("diagnostics").GetArrayLength().ShouldEqual(0);
+        diagnostics.RootElement.GetProperty("suppressed").GetInt32().ShouldEqual(2);
+    }
+
+    [Theory]
     [InlineData(false, ExitCodes.Success)]
     [InlineData(true, ExitCodes.ValidationError)]
     public async Task should_evaluate_warnings_as_errors_even_when_warnings_are_hidden(bool warningsAsErrors, int exitCode)

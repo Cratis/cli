@@ -18,7 +18,7 @@ internal static class UnexpectedErrorHandler
         {
             return ScreenplayModelCommandLine.IsModelCommand(args)
                 ? ScreenplayModelCommandLine.Refuse(commandException.Message)
-                : HandleCommandError(commandException, console);
+                : HandleCommandError(commandException, args, console);
         }
 
         var settings = GlobalSettings.FromArguments(args);
@@ -48,7 +48,7 @@ internal static class UnexpectedErrorHandler
         OutputFormatter.WriteError(format, $"{exception.GetType().FullName}: {exception.Message}", errorCode: ExitCodes.UnexpectedErrorCode);
     }
 
-    static int HandleCommandError(CommandAppException exception, IAnsiConsole console)
+    static int HandleCommandError(CommandAppException exception, string[] args, IAnsiConsole console)
     {
         if (exception.Pretty is not null)
         {
@@ -59,6 +59,12 @@ internal static class UnexpectedErrorHandler
             console.MarkupLine($"[red]Error:[/] {exception.Message.EscapeMarkup()}");
             if (exception.InnerException is CommandAppException { Pretty: not null } inner) console.Write(inner.Pretty);
         }
+
+        if (UnknownCommandHint.For(exception, args) is { } hint)
+        {
+            console.WriteLine($"Did you mean: {hint}");
+        }
+
         return -1;
     }
 }
