@@ -19,7 +19,7 @@ namespace Cratis.Cli.Commands.Render;
 [CliExample("render", "./plays", "--target", "axon", "--destination", "./java", "--name", "MyApplication")]
 [CliExample("render", "--workspace", "./application.workspace.json", "--destination", "./out")]
 [CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--check")]
-[CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--check", "--summary", "--min-severity", "warning")]
+[CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--check", "--summary")]
 [CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--file-header", "Copyright (c) Acme {year}. All rights reserved.")]
 [LlmOption("[PATH]", "string", "Screenplay (.play) file, or folder representing one logical application. If the model root has .screenplay/identities.json, renders its complete persisted workspace with Studio/MCP identities; a typed root-open failure reports CLI-RENDER-017, never temporary-identity fallback. Defaults to the current directory only without --workspace; mutually exclusive with --workspace.")]
 [LlmOption("--workspace", "string", "Canonical Screenplay workspace envelope file, at most 32 MiB of actual input bytes. Preserves authoritative application name, identity catalog and documents; no archive extraction.")]
