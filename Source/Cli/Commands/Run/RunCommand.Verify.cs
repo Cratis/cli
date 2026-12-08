@@ -93,7 +93,7 @@ public partial class RunCommand
         }
 
         var (findings, application, scene) = RunProfileCheck.CompileAndCheck(target, state.Approved, settings.SampleData.IsSet);
-        var validated = new ScreenplayValidation(RunVerifySettings.ApplicationIdentifier(target is FileInfo file ? Path.GetFileNameWithoutExtension(file.Name) : target.Name)).ValidateExecutable(target.FullName);
+        var validated = new ScreenplayValidation(applicationName: null, targetIdentifier: RunVerifySettings.ApplicationIdentifier).ValidateExecutable(target.FullName);
         var diagnostics = validated.Diagnostics.Select(Diagnostic).ToList();
         diagnostics.AddRange(findings.Select(Diagnostic).Where(finding => !diagnostics.Contains(finding)));
         state.Validated = validated;

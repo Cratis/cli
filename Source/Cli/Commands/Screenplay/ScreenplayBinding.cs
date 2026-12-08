@@ -59,7 +59,7 @@ public sealed class ScreenplayBinding(ISemanticModelCompiler compiler)
     }
 
     internal (bool Executable, IReadOnlyList<ScreenplayDiagnostic> Diagnostics, CompilationResult<SemanticCompilation>? Compilation, ImmutableArray<Diagnostic> AttachmentDiagnostics)
-        BindCompilation(string root, IEnumerable<PlayFileSource> sources, string? applicationName, ScreenplayWorkspace? workspace)
+        BindCompilation(string root, IEnumerable<PlayFileSource> sources, string? applicationName, ScreenplayWorkspace? workspace, string? targetName = null)
     {
         var compiled = sources.ToArray();
 
@@ -82,7 +82,7 @@ public sealed class ScreenplayBinding(ISemanticModelCompiler compiler)
                 return (false, [new(ScreenplayDiagnosticSeverity.Error, RefusedCode, $"Application name '{applicationName}' does not match the model root's '{workspace.ApplicationName}'.", null)], null, []);
             }
 
-            var name = workspace?.ApplicationName ?? applicationName ?? new DirectoryInfo(root).Name;
+            var name = targetName ?? workspace?.ApplicationName ?? applicationName ?? new DirectoryInfo(root).Name;
             var catalog = workspace?.IdentityCatalog ?? SemanticIdentityCatalog.Empty(ApplicationIdentity.Create(name));
             ImmutableArray<SemanticSourceDocument> documents = workspace is null
                 ? [.. compiled.Select(source => Document(catalog, source))]
