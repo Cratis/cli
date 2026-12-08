@@ -199,7 +199,8 @@ static class AiHarnessIntegrations
             }
             else if (skills.SharedSource && path != AiSkillLayout.SharedPath)
             {
-                Plans.TryAdd(path, new(path, "../.agents/skills", true));
+                // Without managed skills there is nothing to share, so a path the user owns stays unplanned as before.
+                if (includeAbsentTargets || HasTarget("../.cratis/ai/skills")) Plans.TryAdd(path, new(path, "../.agents/skills", true));
             }
             else
             {

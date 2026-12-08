@@ -168,6 +168,8 @@ sealed class AiSyncJournal : IDisposable
 
     static string Changed(string path) => $"{path} (changed after an interrupted synchronization; restore or remove it, then run again. To abandon the recovery instead, review the listed files and remove {RelativePath})";
 
+    static bool Nests(string path, string parent) => path.StartsWith($"{parent}/", StringComparison.Ordinal);
+
     static bool IsNeither(string? state, AiSyncOperation operation) => state is not null && state != operation.Before && state != operation.After;
 
     static bool IsContained(string? path) =>
@@ -222,6 +224,11 @@ sealed class AiSyncJournal : IDisposable
         var integrations = (recorded.Integrations ?? []).ToDictionary(integration => integration.Path, StringComparer.Ordinal);
         foreach (var integration in (probe.Previous.Integrations ?? []).Where(probe.Matches))
         {
+            // A skills link and the per-skill links inside it never coexist: the recovered layout retires the recorded one.
+            foreach (var retired in integrations.Values.Where(other => AiHarnessIntegrations.IsSkillIntegration(other) && AiHarnessIntegrations.IsSkillIntegration(integration) && (Nests(other.Path, integration.Path) || Nests(integration.Path, other.Path))).ToArray())
+            {
+                integrations.Remove(retired.Path);
+            }
             integrations[integration.Path] = integration;
             recovered++;
         }

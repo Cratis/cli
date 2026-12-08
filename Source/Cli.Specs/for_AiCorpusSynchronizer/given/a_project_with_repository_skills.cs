@@ -42,4 +42,19 @@ public class a_project_with_repository_skills : a_corpus_for_all_harnesses
         Directory.Delete(Absolute(".agents/skills"));
         WriteRepositorySkill(".agents/skills", "local", OwnSkill);
     }
+
+    /// <summary>Synchronizes until the first link written to a path with the given ending once the journal exists, where the process is taken to have died.</summary>
+    /// <param name="pathEnding">The end of the path whose link is never written.</param>
+    protected void InterruptAtLink(string pathEnding)
+    {
+        var journal = Absolute(".cratis/ai.journal.json");
+        var operations = new AiFileOperations(false)
+        {
+            ObserveDestination = (operation, path) =>
+            {
+                if (operation == "link" && File.Exists(journal) && path.EndsWith(pathEnding, StringComparison.Ordinal)) throw new IOException("Interrupted.");
+            }
+        };
+        Catch.Exception(() => AiCorpusSynchronizer.Synchronize(_project, _corpus, AllHarnesses, new AiCorpusExecution(false, operations))).ShouldBeOfExactType<IOException>();
+    }
 }
