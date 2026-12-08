@@ -20,6 +20,15 @@ public class with_a_stage_refusal : given.a_stage_refused_model
         document.RootElement.GetProperty("binding").GetProperty("executable").GetBoolean().ShouldBeTrue();
         document.RootElement.GetProperty("targetAdmission").GetProperty("status").GetString().ShouldEqual("failed");
     }
+    [Fact]
+    void should_name_the_full_count_beside_the_numeric_diagnostics_and_keep_the_stage_diagnostics_on_stderr()
+    {
+        using var document = JsonDocument.Parse(_output);
+        var count = document.RootElement.GetProperty("diagnosticCount").GetInt32();
+        (count > 0).ShouldBeTrue();
+        document.RootElement.GetProperty("diagnostics").GetInt32().ShouldEqual(count);
+        Diagnostic.GetProperty("code").GetString().ShouldEqual("STAGE-ESM-053");
+    }
     [Fact] void should_write_nothing() => Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(_document)).Count().ShouldEqual(1);
 
     JsonElement Diagnostic

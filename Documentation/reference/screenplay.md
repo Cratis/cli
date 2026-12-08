@@ -1276,6 +1276,16 @@ Stage diagnostics in validation, `render` and `render --check` resolve semantic 
 
 These are the Cratis CLI's exit codes, not the standalone `screenplay` tool's codes. With `--scope`, the validation result covers only the reported diagnostics; whole-application counts remain separate.
 
+### Reading the summary and the diagnostics
+
+JSON validation writes two streams: the summary object on stdout and the diagnostic records on stderr. Capture them separately and parse each on its own:
+
+```bash
+cratis screenplay validate ./plays --executable -o json-compact --min-severity warning >summary.json 2>diagnostics.json
+```
+
+Use `diagnosticCount` in `summary.json` for the number of diagnostics the compiler found. It is counted before `--min-severity` filtering and always agrees with `diagnostics` on stdout, which remains a number for compatibility (`diagnosticCount` was added beside it; nothing was renamed). Read the diagnostic records themselves from stderr, where `--min-severity` applies and a `suppressed` count reports what was hidden; target admission diagnostics stay under `targetAdmission` as before. Stderr can be empty or hold separate diagnostic and error records, so never merge the streams before parsing.
+
 ## Where a Screenplay comes from
 
 Generating from source is one of three ways to arrive at a `.play` file, and they meet in the same place:

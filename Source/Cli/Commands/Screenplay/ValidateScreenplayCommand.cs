@@ -218,6 +218,7 @@ public class ValidateScreenplayCommand : Command<ValidateScreenplaySettings>
             OpenQuestions = openQuestions,
             Files = validated.FileCount,
             Diagnostics = validated.Diagnostics.Count,
+            DiagnosticCount = validated.Diagnostics.Count,
             Errors = validated.Diagnostics.Count(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error),
             Warnings = validated.Diagnostics.Count(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Warning),
             Checked = "executable",
