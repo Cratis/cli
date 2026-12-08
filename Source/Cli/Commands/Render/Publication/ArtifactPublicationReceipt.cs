@@ -33,6 +33,18 @@ internal sealed record ArtifactPublicationReceipt(
     public IReadOnlyList<string>? Orphaned { get; init; }
 
     /// <summary>
+    /// Gets edited scaffold files kept as they are, omitted when none was kept.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ArtifactPublicationVerdict>? Kept { get; init; }
+
+    /// <summary>
+    /// Gets the customization locations the publication left untouched, omitted when none exists.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Untouched { get; init; }
+
+    /// <summary>
     /// Gets the receipt wire schema version.
     /// </summary>
     public string SchemaVersion => "2";

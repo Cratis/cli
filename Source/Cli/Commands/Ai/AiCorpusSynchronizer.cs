@@ -106,7 +106,7 @@ public static class AiCorpusSynchronizer
         operations.Observe("instructions", projectPath);
         var projectInstructionsSource = AiProjectInstructions.Find(new DirectoryInfo(projectPath));
         var projectInstructionsMigration = AiProjectInstructions.Plan(new DirectoryInfo(projectPath), projectInstructionsSource, operations);
-        var integrationPlans = AiHarnessIntegrations.Plan(configuration.Harnesses, desired.Keys, projectInstructionsSource is not null);
+        var integrationPlans = AiHarnessIntegrations.Plan(configuration.Harnesses, desired.Keys, projectInstructionsSource is not null, skills: ownership.SkillLayout);
         var installer = new AiCorpusInstaller(ownership, previous, desired, integrationPlans, operations);
         var modified = installer.ModifiedPaths();
 
@@ -143,8 +143,9 @@ public static class AiCorpusSynchronizer
     internal static AiStatus Status(string projectPath, AiFileOperations operations)
     {
         projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
-        var manifest = ReadManifest(projectPath);
-        var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(manifest, [], []), operations);
+        var recorded = ReadManifest(projectPath);
+        var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, [], []), operations);
+        var manifest = ownership.Previous;
         operations.Observe("configuration", projectPath);
         var configuration = ReadConfiguration(projectPath);
         var modified = ModifiedFiles(ownership, manifest);

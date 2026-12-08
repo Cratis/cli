@@ -108,7 +108,7 @@ These codes mirror the standalone Screenplay tool rather than the CLI's [shared 
 
 These are specifications, not tests: they are the `Given`/`When`/`Then` examples the model itself declares, and running them checks the model against what it says it does. The CLI names the command for that — `cratis specs`, a top-level command beside [`cratis run`](run.md), not a subcommand of `cratis screenplay`.
 
-The standalone Screenplay tool runs the same evaluator over the same model, but at Screenplay 7.1.0 still names it `screenplay test`. Renaming it to `screenplay specs` belongs to the [Screenplay repository](https://github.com/Cratis/Screenplay) and is tracked there; this page uses the standalone command's current name until that lands, and the CLI's own name does not change when it does.
+The standalone Screenplay tool runs the same evaluator over the same model. From Screenplay 7.7.0 it names the command `screenplay specs` and keeps `screenplay test` as an alias; the comparison below was measured against Screenplay 7.1.0, when only `screenplay test` existed, so the table uses that name.
 
 Two differences between the two commands are deliberate, and both were checked against Screenplay 7.1.0:
 

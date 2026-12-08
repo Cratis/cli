@@ -92,7 +92,7 @@ internal static class ArtifactPublicationStorage
     public static void WriteDurable(string path, string content) =>
         WriteDurable(path, new UTF8Encoding(false).GetBytes(content));
 
-    public static void WriteDurable(string path, ReadOnlySpan<byte> bytes)
+    public static void WriteDurable(string path, ReadOnlySpan<byte> bytes, bool overwrite = true)
     {
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
@@ -115,7 +115,7 @@ internal static class ArtifactPublicationStorage
                 stream.Flush(true);
             }
 
-            File.Move(temporary, path, true);
+            File.Move(temporary, path, overwrite);
             created = false;
         }
         finally

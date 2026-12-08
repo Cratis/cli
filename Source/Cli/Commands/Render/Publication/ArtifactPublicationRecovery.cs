@@ -48,6 +48,23 @@ internal static class ArtifactPublicationRecovery
         return true;
     }
 
+    /// <summary>
+    /// Refuses to continue under <c language="text">--keep-scaffold-edits</c> while an interrupted publication awaits recovery,
+    /// because recovery would restore or delete files the user edited since the interruption before they could be kept.
+    /// </summary>
+    /// <param name="destination">The publication destination.</param>
+    /// <exception cref="UnsafeArtifactPublication">An interrupted publication is pending.</exception>
+    public static void RefuseWhilePending(string destination)
+    {
+        if (ArtifactPublicationStorage.HasPendingRecovery(Path.GetFullPath(destination)))
+        {
+            throw new UnsafeArtifactPublication(
+                "An interrupted publication needs recovery, and recovery would overwrite files edited since the interruption before --keep-scaffold-edits could keep them.",
+                null,
+                "Render again without --keep-scaffold-edits to recover first (save any edits you want to keep elsewhere), then render with --keep-scaffold-edits.");
+        }
+    }
+
     static bool CleanupAbandonedStaging(string destination)
     {
         if (!Directory.Exists(ArtifactPublicationStorage.ControlPath(destination)))
@@ -68,6 +85,12 @@ internal static class ArtifactPublicationRecovery
     static void RestoreOperation(string destination, ArtifactOperation operation)
     {
         var path = ArtifactPublicationStorage.ArtifactPath(destination, operation.Path);
+        if (operation.Applied is not null)
+        {
+            RestoreOwned(destination, operation, path);
+            return;
+        }
+
         if (operation.ExpectedSha256 is not null && File.Exists(path))
         {
             // A required removal that is still present was never deleted; keep it, including any edit made since.
@@ -88,6 +111,57 @@ internal static class ArtifactPublicationRecovery
         else if (operation.Kind == ArtifactOperationKind.Write && File.Exists(path))
         {
             File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// Rolls back one operation of a journal that tracks ownership: only an operation the transaction began, and only while the file still
+    /// holds what the transaction put there (or nothing), so a file the render never wrote or the user edited since is kept.
+    /// </summary>
+    /// <param name="destination">The publication destination.</param>
+    /// <param name="operation">The journaled operation.</param>
+    /// <param name="path">The full artifact path.</param>
+    /// <exception cref="UnsafeArtifactPublication">The backup needed to restore the file is missing.</exception>
+    static void RestoreOwned(string destination, ArtifactOperation operation, string path)
+    {
+        if (operation.Applied != true)
+        {
+            return;
+        }
+
+        var backup = ArtifactPublicationStorage.BackupPath(destination, operation.Path);
+        if (operation.Kind == ArtifactOperationKind.Delete)
+        {
+            if (!File.Exists(path) && File.Exists(backup))
+            {
+                ArtifactPublicationStorage.WriteDurable(path, File.ReadAllBytes(backup), false);
+                ExecutableArtifacts.Apply(path, operation.Path);
+            }
+
+            return;
+        }
+
+        if (File.Exists(path))
+        {
+            var current = ArtifactPublicationStorage.Hash(path);
+            var staged = ArtifactPublicationStorage.StagingPath(destination, operation.Path);
+            if (!File.Exists(staged) || !string.Equals(current, ArtifactPublicationStorage.Hash(staged), StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            File.Delete(path);
+        }
+
+        if (operation.HadPrevious)
+        {
+            if (!File.Exists(backup))
+            {
+                throw new UnsafeArtifactPublication($"Recovery backup for '{operation.Path}' is missing.");
+            }
+
+            ArtifactPublicationStorage.WriteDurable(path, File.ReadAllBytes(backup), false);
+            ExecutableArtifacts.Apply(path, operation.Path);
         }
     }
 

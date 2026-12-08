@@ -125,13 +125,27 @@ sealed class AiCorpusInstaller(
     List<AiManagedIntegration> InstallIntegrations()
     {
         var installed = new List<AiManagedIntegration>();
-        foreach (var plan in integrations.Values.OrderBy(plan => plan.Path, StringComparer.Ordinal))
+
+        // Links that lead through the shared skills path are settled before it, so one that still follows an old
+        // target is replaced before that path itself changes.
+        foreach (var plan in integrations.Values.OrderBy(plan => plan.Path == AiSkillLayout.SharedPath).ThenBy(plan => plan.Path, StringComparer.Ordinal))
         {
-            if (IsUserOwned(plan)) continue;
+            if (IsUserOwned(plan))
+            {
+                WarnWhenRepositorySkillWins(plan);
+                continue;
+            }
             if (!ownership.Matches(plan)) Reconfigure(plan);
             installed.Add(plan);
         }
         return installed;
+    }
+
+    void WarnWhenRepositorySkillWins(AiManagedIntegration plan)
+    {
+        var separator = plan.Path.LastIndexOf('/');
+        if (separator < 0 || !AiHarnessIntegrations.IsSkillsPath(plan.Path[..separator]) || ownership.Matches(plan)) return;
+        Warnings.Add($"Kept the repository's '{plan.Path}'; the managed skill '{plan.Path[(separator + 1)..]}' is not linked there.");
     }
 
     bool IsUserOwned(AiManagedIntegration plan)

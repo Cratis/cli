@@ -28,15 +28,22 @@ sealed class AiOwnershipPlan
         _project = project;
         _operations = operations;
         ValidateManifest(previous);
-        Previous = warnings is null ? previous : FilterManifest(previous, warnings);
-        ValidateFiles(Previous.Files.Select(file => file.Destination));
+        var filtered = warnings is null ? previous : FilterManifest(previous, warnings);
+        ValidateFiles(filtered.Files.Select(file => file.Destination));
         ValidateFiles(desired.Select(asset => asset.Destination));
-        _files = Previous.Files.Select(file => file.Destination).Concat(desired.Select(asset => asset.Destination))
+        _files = filtered.Files.Select(file => file.Destination).Concat(desired.Select(asset => asset.Destination))
             .Distinct(StringComparer.Ordinal).ToDictionary(destination => destination, destination => Path.Combine(project.FullName, AiCorpusSynchronizer.ManagedRoot, destination), StringComparer.Ordinal);
-        var registry = warnings is null ? AiHarnessIntegrations.Registry(Previous.Files.Select(file => file.Destination)) : null;
-        ValidateIntegrations(Previous.Integrations ?? [], registry);
-        var withoutInstructions = AiHarnessIntegrations.Plan(harnesses, desired.Select(asset => asset.Destination), false).Values;
-        var withInstructions = AiHarnessIntegrations.Plan(harnesses, desired.Select(asset => asset.Destination), true).Values;
+        var registry = warnings is null ? AiHarnessIntegrations.Registry(filtered.Files.Select(file => file.Destination)) : null;
+        ValidateIntegrations(filtered.Integrations ?? [], registry);
+        var destinations = desired.Select(asset => asset.Destination).ToArray();
+        ValidateIntegrations(AiHarnessIntegrations.Plan(harnesses, destinations, false).Values, null);
+        ValidateIntegrations(AiHarnessIntegrations.Plan(harnesses, destinations, true).Values, null);
+
+        // Probing the file system waits until everything that can be refused without touching it has been.
+        Previous = AiSkillLayout.Release(project, filtered, operations, warnings);
+        SkillLayout = AiSkillLayout.Detect(project, harnesses, operations);
+        var withoutInstructions = AiHarnessIntegrations.Plan(harnesses, destinations, false, skills: SkillLayout).Values;
+        var withInstructions = AiHarnessIntegrations.Plan(harnesses, destinations, true, skills: SkillLayout).Values;
         ValidateIntegrations(withoutInstructions, null);
         ValidateIntegrations(withInstructions, null);
         _integrations = [.. Previous.Integrations ?? [], .. withoutInstructions, .. withInstructions];
@@ -47,6 +54,8 @@ sealed class AiOwnershipPlan
     internal string ProjectPath => _project.FullName;
 
     internal AiInstallationManifest Previous { get; }
+
+    internal AiSkillLayout SkillLayout { get; }
 
     internal static AiOwnershipPlan Create(DirectoryInfo project, AiOwnershipSelection selection, AiFileOperations operations, List<string>? warnings = null)
     {

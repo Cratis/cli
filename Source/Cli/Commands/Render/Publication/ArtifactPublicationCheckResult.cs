@@ -26,6 +26,11 @@ internal sealed record ArtifactPublicationCheckResult(
     /// Gets the number of planned publication artifacts, including any fresh-destination scaffold.
     /// </summary>
     public int? Artifacts { get; init; }
+
+    /// <summary>
+    /// Gets the guidance for a refused edited scaffold file; text output only, never serialized.
+    /// </summary>
+    public string? Guidance { get; init; }
 }
 
 /// <summary>
@@ -54,6 +59,12 @@ internal sealed record ArtifactPublicationCheckReceipt(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Orphaned { get; init; }
+
+    /// <summary>
+    /// Gets edited scaffold files kept as they are, omitted when none was kept.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ArtifactPublicationVerdict>? Kept { get; init; }
 
     /// <summary>
     /// Gets the receipt wire schema version.

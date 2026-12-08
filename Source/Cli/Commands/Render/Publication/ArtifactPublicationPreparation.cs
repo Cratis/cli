@@ -17,6 +17,12 @@ internal sealed record PreparedArtifactPublication(
     public string? BaseManifestSha256 { get; init; }
     public IReadOnlyList<ArtifactPublicationChange> Changes { get; init; } = [];
     public IReadOnlyList<string> Orphaned { get; init; } = [];
+    public IReadOnlyList<ArtifactPublicationVerdict> Kept { get; init; } = [];
+
+    /// <summary>
+    /// Gets, for each scaffold file written under <c language="text">--keep-scaffold-edits</c>, the hash analysis saw (null when the file did not exist).
+    /// </summary>
+    public IReadOnlyDictionary<string, string?> Guarded { get; init; } = new Dictionary<string, string?>();
 }
 
 internal static class ArtifactPublicationPreparation
@@ -26,7 +32,7 @@ internal static class ArtifactPublicationPreparation
         var analysis = Analyze(request);
         if (analysis.Refusals.Count > 0)
         {
-            throw new UnsafeArtifactPublication(analysis.Refusals[0].Reason, analysis.Refusals[0].Code);
+            throw new UnsafeArtifactPublication(analysis.Refusals[0].Reason, analysis.Refusals[0].Code, analysis.Guidance);
         }
 
         Directory.CreateDirectory(Path.GetFullPath(request.Destination));
@@ -107,19 +113,21 @@ internal static class ArtifactPublicationPreparation
         var verdicts = refusals.ConvertAll(_ => new ArtifactPublicationVerdict(_.Path, "refused", null, null, _.Reason));
         var planned = next.Artifacts.ToDictionary(_ => _.RelativePath, StringComparer.Ordinal);
         var previousByPath = (previous.Manifest?.Artifacts ?? []).ToDictionary(_ => _.Path, StringComparer.Ordinal);
-        var decisions = new ArtifactDecisions(planned, previousByPath, verdicts, refusals);
+        var scaffold = new Lazy<HashSet<string>>(() => ScaffoldPaths(request));
+        var decisions = new ArtifactDecisions(planned, previousByPath, verdicts, refusals, scaffold);
         var removals = ArtifactPublicationRemovals.Analyze(destination, request.Plan, planned, decisions.Operations, verdicts, refusals);
-        AnalyzeActive(destination, request.Force, next.Manifest.Artifacts.Where(_ => planned.ContainsKey(_.Path) && !unsafePaths.Contains(_.Path)), decisions);
+        AnalyzeActive(destination, request, next.Manifest.Artifacts.Where(_ => planned.ContainsKey(_.Path) && !unsafePaths.Contains(_.Path)), decisions);
         var excluded = unsafePaths.Concat(removals).Concat(planned.Keys).ToHashSet(StringComparer.Ordinal);
         AnalyzeStale(
             destination,
             previousByPath.Values.Where(_ => !excluded.Contains(_.Path) && (request.Selection is null || IsSelected(_, request)) &&
                 !next.Retained.Any(retained => retained.Path == _.Path)),
-            decisions);
+            decisions,
+            request.KeepScaffoldEdits);
         return CompleteAnalysis(request, previous, next, decisions);
     }
 
-    static void AnalyzeActive(string destination, bool force, IEnumerable<ManagedArtifact> artifacts, ArtifactDecisions decisions)
+    static void AnalyzeActive(string destination, ArtifactPublicationRequest request, IEnumerable<ManagedArtifact> artifacts, ArtifactDecisions decisions)
     {
         foreach (var artifact in artifacts)
         {
@@ -129,9 +137,21 @@ internal static class ArtifactPublicationPreparation
 
             // An unmanaged file is refused without hashing it; Stage's publication check may already have read it for event type ids.
             var currentHash = exists && owned is not null ? ArtifactPublicationStorage.Hash(path) : null;
-            var reason = ActiveRefusal(new(artifact.Path, path) { Owned = owned, Exists = exists, Hash = currentHash }, force);
-            if (reason is not null)
+            var reason = ActiveRefusal(new(artifact.Path, path) { Owned = owned, Exists = exists, Hash = currentHash }, request.Force);
+            var editedScaffold = reason is not null && owned is not null && exists && decisions.Scaffold.Value.Contains(artifact.Path);
+            if (editedScaffold && request.KeepScaffoldEdits)
             {
+                decisions.Kept.Add(artifact.Path);
+                decisions.Verdicts.Add(new(artifact.Path, "kept", currentHash, artifact.Sha256, KeptNote(artifact.Path, owned!, artifact.Sha256)));
+            }
+            else if (reason is not null)
+            {
+                if (editedScaffold)
+                {
+                    reason += " It is a scaffold file: pass --keep-scaffold-edits to keep it and render the model changes.";
+                    decisions.ScaffoldRefused = true;
+                }
+
                 decisions.Refusals.Add(new(artifact.Path, reason));
                 decisions.Verdicts.Add(new(artifact.Path, "refused", currentHash, artifact.Sha256, reason));
             }
@@ -143,11 +163,25 @@ internal static class ArtifactPublicationPreparation
             {
                 decisions.Operations.Add(new(ArtifactOperationKind.Write, artifact.Path, exists));
                 decisions.Verdicts.Add(new(artifact.Path, "write", currentHash, artifact.Sha256));
+                if (request.KeepScaffoldEdits && decisions.Scaffold.Value.Contains(artifact.Path))
+                {
+                    decisions.Guarded[artifact.Path] = currentHash;
+                }
             }
         }
     }
 
-    static void AnalyzeStale(string destination, IEnumerable<ManagedArtifact> artifacts, ArtifactDecisions decisions)
+    static string KeptNote(string path, ManagedArtifact owned, string planned) =>
+        string.Equals(owned.Sha256, planned, StringComparison.Ordinal)
+            ? $"Scaffold file '{path}' was modified by the user and is kept; this render plans no change to it."
+            : $"Scaffold file '{path}' was modified by the user and is kept; this render's update to it is not applied (--force applies it and discards the edit).";
+
+    static HashSet<string> ScaffoldPaths(ArtifactPublicationRequest request) =>
+        request.ScaffoldOptions is { } options && request.Target.PlanScaffold(options) is { Success: true } scaffold
+            ? [.. scaffold.Artifacts.Select(_ => _.RelativePath)]
+            : [];
+
+    static void AnalyzeStale(string destination, IEnumerable<ManagedArtifact> artifacts, ArtifactDecisions decisions, bool guard)
     {
         foreach (var stale in artifacts)
         {
@@ -168,6 +202,10 @@ internal static class ArtifactPublicationPreparation
             {
                 decisions.Operations.Add(new(ArtifactOperationKind.Delete, stale.Path, true));
                 decisions.Verdicts.Add(new(stale.Path, "delete", currentHash, null));
+                if (guard)
+                {
+                    decisions.Guarded[stale.Path] = currentHash;
+                }
             }
         }
     }
@@ -180,8 +218,14 @@ internal static class ArtifactPublicationPreparation
         });
         var changes = verdicts.Where(_ => _.Kind == "write" || _.Kind == "delete")
             .Select(_ => new ArtifactPublicationChange(_.Path!, _.Kind, _.BeforeSha256, _.AfterSha256) { Sources = _.Sources }).ToArray();
+        var manifest = decisions.Kept.Count == 0
+            ? next.Manifest
+            : next.Manifest with
+            {
+                Artifacts = [.. next.Manifest.Artifacts.Select(artifact => decisions.Kept.Contains(artifact.Path) ? decisions.Previous[artifact.Path] : artifact)]
+            };
         var prepared = new PreparedArtifactPublication(
-            next.Manifest,
+            manifest,
             decisions.Operations,
             decisions.Planned,
             verdicts.Count(_ => _.Kind == "unchanged"))
@@ -189,12 +233,19 @@ internal static class ArtifactPublicationPreparation
             PreviousManifestJson = previous.Json,
             BaseManifestSha256 = previous.Bytes is null ? null : ArtifactPublicationStorage.Hash(previous.Bytes),
             Changes = changes,
+            Kept = [.. verdicts.Where(_ => _.Kind == "kept")],
+            Guarded = decisions.Guarded,
             Orphaned = request.Exclusions.IsDefaultOrEmpty
                 ? [.. next.Retained.Where(artifact => artifact.Sources.Any(id => request.SemanticAddresses.Resolve(id).Kind == "unknown")).Select(artifact => artifact.Path).Order(StringComparer.Ordinal)]
                 : []
         };
 
-        return new(prepared, verdicts, decisions.Refusals);
+        return new(prepared, verdicts, decisions.Refusals)
+        {
+            Guidance = decisions.ScaffoldRefused
+                ? CustomizationLocations.Guidance(request.SemanticAddresses.Sources.Where(_ => _.Kind == "module").Select(_ => _.Address!))
+                : null
+        };
     }
 
     static IReadOnlyList<ArtifactSource> ResolveSources(
@@ -331,9 +382,16 @@ internal static class ArtifactPublicationPreparation
         Dictionary<string, PlannedArtifact> Planned,
         Dictionary<string, ManagedArtifact> Previous,
         List<ArtifactPublicationVerdict> Verdicts,
-        List<ArtifactPublicationRefusal> Refusals)
+        List<ArtifactPublicationRefusal> Refusals,
+        Lazy<HashSet<string>> Scaffold)
     {
         public List<ArtifactOperation> Operations { get; } = [];
+
+        public HashSet<string> Kept { get; } = [with(StringComparer.Ordinal)];
+
+        public Dictionary<string, string?> Guarded { get; } = [with(StringComparer.Ordinal)];
+
+        public bool ScaffoldRefused { get; set; }
     }
 
     sealed record ExistingArtifact(string RelativePath, string Path)

@@ -20,7 +20,7 @@ public class when_planning_the_shell_application : Specification
     {
         var folder = Path.Combine(AppContext.BaseDirectory, "Shell", "model");
         _result = await new ScreenplayPlanning().Plan(new(folder, "Shell", CratisRendering.TargetId, null, null), CancellationToken.None);
-        _scene = JsonDocument.Parse(Text("scene.json"));
+        _scene = JsonDocument.Parse(CompactScene.From(_result));
     }
 
     [Fact] void should_plan_successfully() => _result.Success.ShouldBeTrue();
@@ -29,13 +29,11 @@ public class when_planning_the_shell_application : Specification
     [Fact] void should_emit_the_sidebar_items_of_the_application() => Items(Outlets("sidebar")).ShouldEqual(["Overview"]);
     [Fact] void should_emit_the_module_that_overrides_the_sidebar() => Mode("Sales", "sidebar").ShouldEqual("overrides");
     [Fact] void should_emit_the_module_that_extends_the_sidebar() => Mode("Support", "sidebar").ShouldEqual("extends");
-    [Fact] void should_emit_the_slot_an_item_renders_into() => Text("scene.json").ShouldContain("\"slot\":\"side\"");
-    [Fact] void should_emit_the_toolbar_button_that_names_the_slice() => Text("scene.json").ShouldContain("Sales.Orders.PlaceOrder");
+    [Fact] void should_emit_the_slot_an_item_renders_into() => CompactScene.From(_result).ShouldContain("\"slot\":\"side\"");
+    [Fact] void should_emit_the_toolbar_button_that_names_the_slice() => CompactScene.From(_result).ShouldContain("Sales.Orders.PlaceOrder");
     [Fact] void should_not_emit_a_sample_data_pack() => _scene.RootElement.TryGetProperty("sampleDataPacks", out _).ShouldBeFalse();
     [Fact] void should_not_emit_a_sample_data_selection_in_a_profile() => _scene.RootElement.GetProperty("uiProfiles").EnumerateArray().Any(_ => _.TryGetProperty("sampleData", out _)).ShouldBeFalse();
     [Fact] void should_not_carry_a_sample_row_in_any_artifact() => Encoding.UTF8.GetString([.. _result.Artifacts.Artifacts.SelectMany(_ => _.Bytes)]).ShouldNotContain("must never ship");
-
-    string Text(string path) => Encoding.UTF8.GetString(_result.Artifacts.Artifacts.Single(_ => _.RelativePath == path).Bytes.AsSpan());
 
     IEnumerable<JsonElement> Outlets(string outlet) => _scene.RootElement.GetProperty("navigation").GetProperty("application").GetProperty("outlets")
         .EnumerateArray().Where(_ => _.GetProperty("name").GetString() == outlet);

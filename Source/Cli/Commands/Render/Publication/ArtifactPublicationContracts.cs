@@ -43,8 +43,14 @@ internal interface IArtifactPublication
 /// </summary>
 /// <param name="message">The unsafe condition.</param>
 /// <param name="diagnosticCode">The optional typed render diagnostic.</param>
-internal sealed class UnsafeArtifactPublication(string message, string? diagnosticCode = null) : Exception(message)
+/// <param name="guidance">The optional guidance on how to resolve the refusal.</param>
+internal sealed class UnsafeArtifactPublication(string message, string? diagnosticCode = null, string? guidance = null) : Exception(message)
 {
+    /// <summary>
+    /// Gets the guidance on how to resolve the refusal, when there is any.
+    /// </summary>
+    public string? Guidance { get; } = guidance;
+
     /// <summary>
     /// Gets the typed render diagnostic, when the refusal concerns scoped publication.
     /// </summary>
@@ -78,6 +84,11 @@ internal sealed record ArtifactPublicationRequest(ArtifactRenderPlan Plan, strin
     /// Gets the scaffold options for a new scoped destination.
     /// </summary>
     public CratisPlanOptions? ScaffoldOptions { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether modified scaffold files are kept as they are while the model changes are rendered.
+    /// </summary>
+    public bool KeepScaffoldEdits { get; init; }
 
     /// <summary>Gets the target that owns fresh scoped scaffold planning.</summary>
     public IRenderTarget Target { get; init; } = new CratisRenderTarget();

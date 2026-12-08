@@ -40,6 +40,36 @@ static class RenderSummary
         }
 
         WriteManifest(checkedPublication.Receipt.Manifest, "pending");
+        WriteGuidance(checkedPublication);
+    }
+
+    /// <summary>
+    /// Writes the guidance for a refused edited scaffold file, when there is any.
+    /// </summary>
+    /// <param name="checkedPublication">The check outcome.</param>
+    public static void WriteGuidance(ArtifactPublicationCheckResult checkedPublication)
+    {
+        if (checkedPublication.Guidance is { } guidance)
+        {
+            AnsiConsole.WriteLine($"hint: {guidance}");
+        }
+    }
+
+    /// <summary>
+    /// Writes one line per kept scaffold file and per untouched customization location.
+    /// </summary>
+    /// <param name="published">The publication outcome.</param>
+    public static void WriteNotes(ArtifactPublicationResult published)
+    {
+        foreach (var kept in published.Receipt.Kept ?? [])
+        {
+            AnsiConsole.WriteLine($"kept: {kept.Path} — {kept.Reason}");
+        }
+
+        foreach (var untouched in published.Receipt.Untouched ?? [])
+        {
+            AnsiConsole.WriteLine($"untouched: {untouched}");
+        }
     }
 
     /// <summary>
@@ -67,6 +97,7 @@ static class RenderSummary
         }
 
         WriteManifest(published.Receipt.Manifest, "updated");
+        WriteNotes(published);
     }
 
     static void WriteManifest(ArtifactPublicationManifestReceipt? manifest, string state)
