@@ -52,7 +52,7 @@ internal static class AiEmptyDirectories
 
     static bool CanPrune(string project, string directory)
     {
-        if (AiProjectInstructions.IsProjectOwned(directory)) return false;
+        if (AiProjectInstructions.IsProjectOwned(directory) || AiHarnessIntegrations.IsSkillsPath(directory)) return false;
         var info = new DirectoryInfo(Path.Combine(project, directory));
         return info.Exists && info.LinkTarget is null && !info.EnumerateFileSystemInfos().Any();
     }

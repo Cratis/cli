@@ -41,11 +41,12 @@ static class AiHarnessIntegrations
     /// Whether to plan a link whose target the corpus does not carry. Earlier producers linked unconditionally, so
     /// reading what they recorded needs it; a new installation must not, or it leaves links that lead nowhere.
     /// </param>
+    /// <param name="skills">The repository-owned skills folders; null plans every skills path as a link into the corpus.</param>
     /// <returns>The planned links, by path.</returns>
-    internal static Dictionary<string, AiManagedIntegration> Plan(IEnumerable<string> harnesses, IEnumerable<string> files, bool hasProjectInstructions, bool includeAbsentTargets = false)
+    internal static Dictionary<string, AiManagedIntegration> Plan(IEnumerable<string> harnesses, IEnumerable<string> files, bool hasProjectInstructions, bool includeAbsentTargets = false, AiSkillLayout? skills = null)
     {
         var selected = harnesses.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var planner = new Planner([.. files], hasProjectInstructions, includeAbsentTargets);
+        var planner = new Planner([.. files], hasProjectInstructions, includeAbsentTargets, skills ?? AiSkillLayout.None);
         foreach (var (harness, plan) in _harnessPlans)
         {
             if (selected.Contains(harness)) plan(planner);
@@ -58,6 +59,11 @@ static class AiHarnessIntegrations
         var harnesses = _harnessPlans.Select(harness => harness.Harness).ToArray();
         var registry = new HashSet<AiManagedIntegration>(Plan(harnesses, files, false, includeAbsentTargets: true).Values);
         registry.UnionWith(Plan(harnesses, files, true, includeAbsentTargets: true).Values);
+        foreach (var skills in new[] { AiSkillLayout.All, AiSkillLayout.Shared })
+        {
+            registry.UnionWith(Plan(harnesses, files, false, includeAbsentTargets: true, skills).Values);
+            registry.UnionWith(Plan(harnesses, files, true, includeAbsentTargets: true, skills).Values);
+        }
         registry.UnionWith(_historicalProducerPairs);
 
         // Manifests sort files, losing the producer's original first-entry order for duplicate basenames.
@@ -67,6 +73,20 @@ static class AiHarnessIntegrations
             registry.UnionWith(Plan(harnesses, [file], false).Values.Where(integration => integration.Target == $"../../.cratis/ai/{file}"));
         }
         return registry;
+    }
+
+    internal static bool IsSkillsPath(string path) => AiSkillLayout.SkillsPaths.Contains(path, StringComparer.Ordinal);
+
+    /// <summary>Checks whether an integration is a skills link the CLI creates: a whole-folder link or a per-skill link.</summary>
+    /// <param name="integration">The integration to check.</param>
+    /// <returns>True when the path and target match what the CLI plans for skills.</returns>
+    internal static bool IsSkillIntegration(AiManagedIntegration integration)
+    {
+        if (IsSkillsPath(integration.Path)) return string.Equals(integration.Target, "../.cratis/ai/skills", StringComparison.Ordinal) || string.Equals(integration.Target, "../.agents/skills", StringComparison.Ordinal);
+        var separator = integration.Path.LastIndexOf('/');
+        if (separator < 0) return false;
+        var name = integration.Path[(separator + 1)..];
+        return IsSkillsPath(integration.Path[..separator]) && name.Length > 0 && integration.Target == $"../../.cratis/ai/skills/{name}";
     }
 
     internal static void Create(AiOwnershipPlan ownership, AiManagedIntegration integration, AiFileOperations operations)
@@ -94,14 +114,14 @@ static class AiHarnessIntegrations
         planner.Add(".claude/prompts", "../.cratis/ai/prompts", true);
         planner.Add(".claude/rules", "../.cratis/ai/rules", true);
         planner.Add(".claude/settings.json", "../.cratis/ai/hooks/settings.template.json", false);
-        planner.Add(".claude/skills", "../.cratis/ai/skills", true);
+        planner.AddSkills(".claude/skills");
         planner.AddCommands(".claude/commands");
     }
 
     static void PlanCodex(Planner planner)
     {
         planner.AddRootInstructions();
-        planner.Add(".agents/skills", "../.cratis/ai/skills", true);
+        planner.AddSkills(".agents/skills");
     }
 
     static void PlanCopilot(Planner planner)
@@ -110,7 +130,7 @@ static class AiHarnessIntegrations
         var hasCopilotInstructions = planner.Files.Any(file => file.StartsWith("harnesses/copilot/instructions/", StringComparison.Ordinal));
         planner.Add(".github/instructions", hasCopilotInstructions ? "../.cratis/ai/harnesses/copilot/instructions" : "../.cratis/ai/rules", true);
         planner.Add(".github/prompts", "../.cratis/ai/prompts", true);
-        planner.Add(".github/skills", "../.cratis/ai/skills", true);
+        planner.AddSkills(".github/skills");
         planner.AddAgents(".github/agents", ".agent.md");
     }
 
@@ -124,7 +144,7 @@ static class AiHarnessIntegrations
         var hasPiAgents = planner.Files.Any(file => file.StartsWith("harnesses/pi/agents/", StringComparison.Ordinal));
         planner.Add(".pi/agents", hasPiAgents ? "../.cratis/ai/harnesses/pi/agents" : "../.cratis/ai/agents", true);
         planner.Add(".pi/extensions", "../.cratis/ai/harnesses/pi/extensions", true);
-        planner.Add(".pi/skills", "../.cratis/ai/skills", true);
+        planner.AddSkills(".pi/skills");
         planner.AddCommands(".pi/prompts");
     }
 
@@ -132,7 +152,7 @@ static class AiHarnessIntegrations
     {
         planner.Add(".cursor/agents", "../.cratis/ai/agents", true);
         planner.Add(".cursor/rules", "../.cratis/ai/harnesses/cursor/rules", true);
-        planner.Add(".cursor/skills", "../.cratis/ai/skills", true);
+        planner.AddSkills(".cursor/skills");
         planner.AddCommands(".cursor/commands");
     }
 
@@ -145,11 +165,11 @@ static class AiHarnessIntegrations
         // the corpus carries them; an older corpus without them falls back to the canonical directory.
         var hasOpenCodeAgents = planner.Files.Any(file => file.StartsWith("harnesses/opencode/agents/", StringComparison.Ordinal));
         planner.Add(".opencode/agents", hasOpenCodeAgents ? "../.cratis/ai/harnesses/opencode/agents" : "../.cratis/ai/agents", true);
-        planner.Add(".opencode/skills", "../.cratis/ai/skills", true);
+        planner.AddSkills(".opencode/skills");
         planner.AddCommands(".opencode/commands");
     }
 
-    sealed class Planner(IReadOnlyCollection<string> files, bool hasProjectInstructions, bool includeAbsentTargets)
+    sealed class Planner(IReadOnlyCollection<string> files, bool hasProjectInstructions, bool includeAbsentTargets, AiSkillLayout skills)
     {
         const string ManagedPrefix = ".cratis/ai/";
 
@@ -166,6 +186,25 @@ static class AiHarnessIntegrations
             // Instruction links are exempt: their target may be the project's own file, which is never a corpus file.
             if (!preserveExisting && !includeAbsentTargets && !HasTarget(target)) return;
             Plans.TryAdd(path, new(path, target, isDirectory, preserveExisting));
+        }
+
+        internal void AddSkills(string path)
+        {
+            if (skills.Containers.Contains(path))
+            {
+                var names = files.Select(file => file.Split('/'))
+                    .Where(parts => parts.Length >= 3 && parts[0] == "skills")
+                    .Select(parts => parts[1]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+                foreach (var name in names) Add($"{path}/{name}", $"../../.cratis/ai/skills/{name}", true, preserveExisting: true);
+            }
+            else if (skills.SharedSource && path != AiSkillLayout.SharedPath)
+            {
+                Plans.TryAdd(path, new(path, "../.agents/skills", true));
+            }
+            else
+            {
+                Add(path, "../.cratis/ai/skills", true);
+            }
         }
 
         internal void AddRootInstructions() => Add("AGENTS.md", RootInstructionsTarget, false, preserveExisting: true);
