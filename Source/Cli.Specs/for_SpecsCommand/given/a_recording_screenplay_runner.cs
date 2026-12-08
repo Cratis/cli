@@ -42,9 +42,6 @@ public sealed class a_recording_screenplay_runner(bool advertisesVerbose) : IScr
                 if (next is null) return -1;
                 var request = JsonNode.Parse(next)!.AsObject();
                 requests.Add((JsonObject)request.DeepClone());
-
-                // The pinned evaluator predates the verbose parameter, so the request it receives omits it.
-                request["params"]?["arguments"]?.AsObject().Remove("verbose");
                 _line = request.ToJsonString() + "\n";
                 _index = 0;
             }
