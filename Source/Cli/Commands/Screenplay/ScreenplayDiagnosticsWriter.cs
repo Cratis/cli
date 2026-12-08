@@ -82,6 +82,20 @@ public static partial class ScreenplayDiagnosticsWriter
         return $"{prefix}: {message}";
     }
 
+    /// <summary>
+    /// Builds the indented lines that show a diagnostic's guidance beneath its message.
+    /// </summary>
+    /// <param name="diagnostic">The diagnostic to write guidance for.</param>
+    /// <returns>The lines; empty when the diagnostic has no guidance.</returns>
+    public static IEnumerable<string> GuidanceLinesFor(ScreenplayDiagnostic diagnostic)
+    {
+        if (diagnostic.Guidance is not { } guidance) yield break;
+        if (!string.IsNullOrWhiteSpace(guidance.Hint)) yield return $"    hint: {OneLine(guidance.Hint)}";
+        if (string.IsNullOrWhiteSpace(guidance.Example)) yield break;
+        yield return "    example:";
+        foreach (var line in guidance.Example.ReplaceLineEndings("\n").TrimEnd().Split('\n')) yield return $"      {line}".TrimEnd();
+    }
+
     internal static void Write(string format, ScreenplayDiagnosticOutput.Selection selection, ScreenplayGenerationProvenance? provenance)
     {
         if (provenance is null && selection.IsEmpty) return;
@@ -94,7 +108,7 @@ public static partial class ScreenplayDiagnosticsWriter
         if (provenance is not null) WriteProvenance(provenance);
         if (format == OutputFormats.Plain)
         {
-            foreach (var diagnostic in ScreenplayDiagnostics.Order(selection.Visible)) Console.Error.WriteLine(LineFor(diagnostic));
+            foreach (var diagnostic in ScreenplayDiagnostics.Order(selection.Visible)) WriteLine(diagnostic);
             return;
         }
 
@@ -173,7 +187,8 @@ public static partial class ScreenplayDiagnosticsWriter
                 diagnostic.Message,
                 diagnostic.Location,
                 diagnostic.Subject,
-                diagnostic.Outcome
+                diagnostic.Outcome,
+                diagnostic.Guidance
             }),
             Suppressed = suppressed > 0 ? (int?)suppressed : null
         };
@@ -198,8 +213,15 @@ public static partial class ScreenplayDiagnosticsWriter
                 var code = string.IsNullOrWhiteSpace(diagnostic.Code) ? string.Empty : $" {diagnostic.Code}";
                 var location = string.IsNullOrWhiteSpace(diagnostic.Location) ? string.Empty : $" [{diagnostic.Location}]";
                 Console.Error.WriteLine($"  {LabelFor(diagnostic.Severity)}{code}:{location} {diagnostic.Message}");
+                foreach (var line in GuidanceLinesFor(diagnostic)) Console.Error.WriteLine(line);
             }
         }
+    }
+
+    static void WriteLine(ScreenplayDiagnostic diagnostic)
+    {
+        Console.Error.WriteLine(LineFor(diagnostic));
+        foreach (var line in GuidanceLinesFor(diagnostic)) Console.Error.WriteLine(line);
     }
 
     static string OneLine(string value) => value.ReplaceLineEndings(" ").Trim();

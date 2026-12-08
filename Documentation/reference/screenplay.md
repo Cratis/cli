@@ -1229,6 +1229,8 @@ error PLAY0166 MyApp.play(787,11): Unknown event 'InvitationToJoinAdaAccepted' -
 
 Use `--min-severity error` for errors only, `--min-severity warning` for warnings and errors, or `--min-severity information` (the default) for all diagnostics. If diagnostics are hidden, text output includes one line with their count. With `-o plain`, the validation summary is also one line, for example `valid ./plays: 1 file(s), 0 error(s), 0 warning(s), 4 information; source only`. With `-o json` or `-o json-compact`, the diagnostic object instead contains the filtered `diagnostics` array and adds a `suppressed` count when nonzero. The filter affects output only, not the totals, validation gates, or exit codes.
 
+When the compiler knows the valid form of the construct a diagnostic rejects, text output prints it beneath the diagnostic message as a `hint:` line and an indented `example:`. With `-o json` or `-o json-compact`, the diagnostic record in the `diagnostics` array gains a `guidance` object with optional `example` and `hint` strings. A diagnostic without guidance prints and serializes exactly as before, with no `guidance` field. For example, `returned Boolean` as a read model member reports `PLAY0273` with the example `returned Bool`.
+
 **Warnings and information do not fail the command by default. An error does.** Pass `--warnings-as-errors` when a CI gate must also reject compiler warnings.
 
 ### Valid, executable and renderable

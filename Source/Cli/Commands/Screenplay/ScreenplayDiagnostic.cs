@@ -26,4 +26,9 @@ public record ScreenplayDiagnostic(
     /// Gets the typed source-diagnostic outcome, such as <c language="csharp">Conflict</c> or <c language="csharp">Unsupported</c>.
     /// </summary>
     public string? Outcome { get; init; }
+
+    /// <summary>
+    /// Gets the guidance the Screenplay compiler attaches to the diagnostic, when it has any.
+    /// </summary>
+    public ScreenplayDiagnosticGuidance? Guidance { get; init; }
 }
