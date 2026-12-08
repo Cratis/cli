@@ -18,6 +18,12 @@ public static class ScreenplayBranch
     public static class Desktop;
 
     /// <summary>
+    /// Standard declarations written for the author to edit.
+    /// </summary>
+    [CliBranch("scaffold", "Write standard Screenplay declarations for you to edit.")]
+    public static class Scaffold;
+
+    /// <summary>
     /// Release baseline of a Screenplay model: which event revisions a release shipped.
     /// </summary>
     [CliBranch("baseline", "Admit and check the release baseline that records which event revisions a release shipped.")]

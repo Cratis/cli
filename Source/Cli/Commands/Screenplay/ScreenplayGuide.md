@@ -97,7 +97,7 @@ cratis run rooms.play --detach -o json
 cratis stop <container>
 ```
 
-Require 0 errors and warnings, every specification passed, none unsupported, and target admission passed. Screens are not run by specifications. Run needs Docker and an explicit request.
+Require 0 errors and warnings, every specification passed, none unsupported, and target admission passed. Screens are not run by specifications. Run needs Docker and an explicit request. To start a record, `cratis screenplay scaffold records Room name:String` writes the standard slices; add the business rules afterwards.
 
 ## Traps
 
