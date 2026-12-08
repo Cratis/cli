@@ -17,7 +17,11 @@ const id = 'a'.repeat(64);
 const stranger = 'b'.repeat(64);
 const ok = stdout => ({ code: 0, stdout: stdout ?? '', stderr: '' });
 const unavailable = { code: 1, stdout: '', stderr: 'not proof of absence' };
-const runArgs = name => ['run', '--rm', '--name', name, '-p', '19391:8080', '-v', '/model:/app/model:ro', '-e', 'Stage__Runtime__Engine=semantic', 'cratis/stage:4.201.1'];
+const props = readFileSync(new URL('../Directory.Packages.props', import.meta.url), 'utf8');
+const [, stageVersion] = /<StageVersion\b[^>]*>([0-9]+\.[0-9]+\.[0-9]+)<\/StageVersion>/.exec(props) ?? [];
+assert.ok(stageVersion, 'Directory.Packages.props must declare StageVersion');
+const stageImage = `cratis/stage:${stageVersion}`;
+const runArgs = name => ['run', '--rm', '--name', name, '-p', '19391:8080', '-v', '/model:/app/model:ro', '-e', 'Stage__Runtime__Engine=semantic', stageImage];
 
 function fakeCreate(options, args) {
     const cid = args[args.indexOf('--cidfile') + 1];
@@ -103,8 +107,8 @@ test('runtime network, package mounts, environment and file-input grammar forwar
         '-v', '/model/input.play:/app/input.play:ro', '-v', '/seeds:/app/model:ro',
         '-v', '/packages/set.json:/app/packages.json:ro', '-v', '/packages/acme:/app/packages/acme:ro',
         '-e', 'Stage__Runtime__Engine=semantic', '-e', 'Runtime__Value=with=equals', '-v', '/runtime:/app/runtime',
-        'cratis/stage:4.201.1', '/app/input.play'];
-    const imageIndex = args.indexOf('cratis/stage:4.201.1');
+        stageImage, '/app/input.play'];
+    const imageIndex = args.indexOf(stageImage);
     assert.equal(await dockerCommand(f.state, args, f.run), 0);
     assert.deepEqual(f.calls[0].slice(0, imageIndex), args.slice(0, imageIndex));
     assert.deepEqual(f.calls[0].slice(imageIndex + 4), args.slice(imageIndex));

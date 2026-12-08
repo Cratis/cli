@@ -8,5 +8,9 @@ on:
 jobs:
   update:
     uses: Cratis/Workflows/.github/workflows/update-packages.yml@main
+    with:
+      publication-mode: pull-request
+      pull-request-label: patch
+      post-update-command: bash scripts/update-cratis-pins.sh
     secrets:
       PAT_WORKFLOWS: ${{ secrets.PAT_WORKFLOWS }}
