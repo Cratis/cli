@@ -21,6 +21,7 @@ public class when_running_an_unknown_command : Specification
     [InlineData("validate ./Model -o json", "cratis screenplay validate [PATH]")]
     [InlineData("validate -o=json", "cratis screenplay validate [PATH]")]
     [InlineData("screenplay test ./Model", "cratis specs [PATH]")]
+    [InlineData("screenplay -o=json test", "cratis specs [PATH]")]
     [InlineData("screenplay test -o json", "cratis specs [PATH]")]
     [InlineData("screenplay ./model -o json", "cratis screenplay validate [PATH]")]
     [InlineData("screnplay", null)]

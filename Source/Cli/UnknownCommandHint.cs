@@ -39,7 +39,7 @@ internal static partial class UnknownCommandHint
         var unknown = match.Groups["token"].Value;
 
         // The command path is the run of leading non-option tokens; trailing arguments and options (with or without values) do not matter.
-        var leading = args.TakeWhile(_ => !_.StartsWith('-')).ToArray();
+        var leading = args.Where(_ => !(_.StartsWith('-') && _.Contains('='))).TakeWhile(_ => !_.StartsWith('-')).ToArray();
         return leading switch
         {
             [var first, ..] when Same(first, unknown, "validate") => ValidateHint,
