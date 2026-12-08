@@ -8,11 +8,16 @@ description: The cratis llm-context command prints a JSON catalog of CLI command
 ## Command
 
 ```bash
-cratis llm-context            # the live catalog
-cratis llm-context --schema   # the JSON Schema that describes the catalog
+cratis llm-context                                # the complete catalog
+cratis llm-context --index                        # a compact list of groups and root commands
+cratis llm-context --topic "chronicle observers"  # the catalog for one group or command path
+cratis llm-context --full                         # the complete catalog, explicitly
+cratis llm-context --schema                       # the JSON Schema that describes the catalog
 ```
 
-The command always prints JSON, regardless of `--output`.
+For agents exploring the CLI, start with `--index` to find a group or root command, then use `--topic` to read its catalog entries, including effects and confirmation requirements. Quote a topic path that contains spaces.
+
+The catalog, `--topic`, and `--schema` always print indented JSON, regardless of `--output`. `--index` prints text unless the resolved output format is `json` or `json-compact`; use `-o plain` to request text explicitly. Choose only one of `--index`, `--topic`, `--full`, or `--schema`.
 
 ## Command effects
 
@@ -48,5 +53,7 @@ Every command also carries a boolean `requiresConfirmation` field. When it is `t
 `requiresConfirmation` is independent of `effect`: some `local` commands, such as `context delete` and `llm clear`, also ask first, and the interactive `chronicle workbench` confirms its actions in its own dialogs rather than through `--yes`.
 
 ## Stability
+
+The default and `--full` print the same complete catalog. Scripts that need every command can pin `--full` explicitly.
 
 The field names `effect` and `requiresConfirmation` and the four `effect` values are stable. Parse `effect` as a string and treat an unknown value as a state change, so a consumer stays safe if a value is added later. The rest of the catalog describes the CLI version that printed it. Refresh any stored copy, such as the one `cratis init` writes, after upgrading the CLI.

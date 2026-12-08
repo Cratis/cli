@@ -24,6 +24,7 @@ public sealed class ScreenplayValidation : IScreenplayValidation
     readonly ScreenplayBinding _binding = new();
     readonly string? _applicationName = ScreenplayBinding.ApplicationName;
     readonly bool _forTargetAdmission;
+    readonly Func<string, string>? _targetIdentifier;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ScreenplayValidation"/> class with the default compilers.
@@ -45,11 +46,12 @@ public sealed class ScreenplayValidation : IScreenplayValidation
     }
 #pragma warning restore IDE0290
 
-    internal ScreenplayValidation(string? applicationName)
+    internal ScreenplayValidation(string? applicationName, Func<string, string>? targetIdentifier = null)
         : this()
     {
         _applicationName = applicationName;
         _forTargetAdmission = true;
+        _targetIdentifier = targetIdentifier;
     }
 
     /// <inheritdoc/>
@@ -100,8 +102,14 @@ public sealed class ScreenplayValidation : IScreenplayValidation
         }
 
         // Binding compiles the same documents again, so only what it adds beyond the source validation is reported.
-        var root = File.Exists(targetPath) ? Path.GetDirectoryName(targetPath)! : targetPath;
-        var (executable, diagnostics, bound, attachmentDiagnostics) = _binding.BindCompilation(root, sources, BindingName(workspace), workspace);
+        var isFile = File.Exists(targetPath);
+        var root = isFile ? Path.GetDirectoryName(targetPath)! : targetPath;
+        var requestedName = BindingName(workspace);
+
+        // A generated target identifier is not an explicit request to rename the model.
+        var targetName = _targetIdentifier?.Invoke(workspace?.ApplicationName ?? requestedName ??
+            (isFile ? Path.GetFileNameWithoutExtension(targetPath) : new DirectoryInfo(root).Name));
+        var (executable, diagnostics, bound, attachmentDiagnostics) = _binding.BindCompilation(root, sources, requestedName, workspace, targetName);
         var reported = validated.Diagnostics.ToHashSet();
         return validated with
         {

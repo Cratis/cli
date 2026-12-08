@@ -171,8 +171,9 @@ cratis context list                           # configured servers
 cratis init                                   # write CLI context files for configured tools
 ```
 
-`--help` works on every group and every command. `cratis llm-context` prints the current
-command catalog as JSON. Each command in it states its `effect` (`read-only`, `local`,
+`--help` works on every group and every command. Start with `cratis llm-context --index`
+for a compact command index. `cratis llm-context` still prints the complete catalog as JSON.
+Each command in it states its `effect` (`read-only`, `local`,
 `mutating` or `destructive`) and whether it `requiresConfirmation`, so an agent can tell
 observing commands from state-changing ones without its own list.
 
@@ -338,9 +339,10 @@ version you deploy; ordinary output formats are not declared as an unversioned s
 The CLI can also write a snapshot of its current command surface for configured tools:
 
 ```bash
-cratis init            # write context files for detected/configured tools
-cratis init --refresh  # replace the snapshot after upgrading the CLI
-cratis llm-context     # print the current command catalog as JSON
+cratis init                 # write context files for detected/configured tools
+cratis init --refresh       # replace the snapshot after upgrading the CLI
+cratis llm-context --index  # print a compact command index
+cratis llm-context          # print the complete command catalog as JSON
 ```
 
 The generated context is a snapshot. Refresh it after upgrading the CLI. If an instruction file

@@ -13,6 +13,8 @@ while IFS= read -r path || [[ -n "$path" ]]; do
         *.props|*.targets) required=true ;;
         # Fixtures under Integration/Cli and scripts are inputs to the legs, whatever their extension.
         Integration/Cli/*|scripts/*) required=true ;;
+        # Embedded in the CLI (Cli.csproj EmbeddedResource); the guide example runs on Stage.
+        Source/Cli/Commands/Screenplay/*.md) required=true ;;
         Documentation/*|*.md) ;;
         Source/Cli.Specs/*|Source/Templating.Specs/*|Source/Templating.Conformance/*) ;;
         Integration/Chronicle/*) ;;

@@ -153,7 +153,7 @@ public class InitCommand : AsyncCommand<InitSettings>
             if (tools.Count > 0)
             {
                 AnsiConsole.WriteLine();
-                AnsiConsole.MarkupLine($"  [{OutputFormatter.Muted.ToMarkup()}]Run 'cratis llm-context' for the full machine-readable capability descriptor.[/]");
+                AnsiConsole.MarkupLine($"  [{OutputFormatter.Muted.ToMarkup()}]Run 'cratis llm-context --index' for a compact command index, or 'cratis llm-context' for the full machine-readable catalog.[/]");
             }
 
             AnsiConsole.WriteLine();

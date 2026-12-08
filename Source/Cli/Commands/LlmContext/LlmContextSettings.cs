@@ -17,4 +17,27 @@ public class LlmContextSettings : GlobalSettings
     [Description("Output the JSON Schema for the llm-context output format instead of the live descriptor")]
     [DefaultValue(false)]
     public bool Schema { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether to print a compact command index.
+    /// </summary>
+    [CommandOption("--index")]
+    [Description("Print a compact index of command groups and root commands instead of the full catalog")]
+    [DefaultValue(false)]
+    public bool Index { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether to print the complete catalog explicitly.
+    /// </summary>
+    [CommandOption("--full")]
+    [Description("Print the complete catalog (the current default); pin this in scripts that need every command")]
+    [DefaultValue(false)]
+    public bool Full { get; set; }
+
+    /// <summary>
+    /// Gets or sets the command group or command path to print.
+    /// </summary>
+    [CommandOption("--topic <TOPIC>")]
+    [Description("Print the catalog for one command group or command, e.g. 'chronicle', 'chronicle observers' or 'init'")]
+    public string? Topic { get; set; }
 }
