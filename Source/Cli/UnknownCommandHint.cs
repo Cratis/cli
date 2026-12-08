@@ -37,12 +37,14 @@ internal static partial class UnknownCommandHint
         }
 
         var unknown = match.Groups["token"].Value;
-        var operands = args.TakeWhile(_ => _ != "--").Where(_ => !_.StartsWith('-')).ToArray();
-        return operands switch
+
+        // The command path is the run of leading non-option tokens; trailing arguments and options (with or without values) do not matter.
+        var leading = args.TakeWhile(_ => !_.StartsWith('-')).ToArray();
+        return leading switch
         {
-            [var first] when Same(first, unknown, "validate") => ValidateHint,
-            [var first, var second] when Same(first, "screenplay", "screenplay") && Same(second, unknown, "test") => SpecsHint,
-            [var first, var second] when Same(first, "screenplay", "screenplay") && second == unknown && IsPath(unknown) => ValidateHint,
+            [var first, ..] when Same(first, unknown, "validate") => ValidateHint,
+            [var first, var second, ..] when Same(first, "screenplay", "screenplay") && Same(second, unknown, "test") => SpecsHint,
+            [var first, var second, ..] when Same(first, "screenplay", "screenplay") && second == unknown && IsPath(unknown) => ValidateHint,
             _ => null
         };
     }
