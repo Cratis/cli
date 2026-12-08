@@ -18,6 +18,7 @@ assert_required() {
 
 assert_required 'empty input' true ''
 assert_required 'docs only' false $'Documentation/guide.txt\nREADME.md\nSource/Cli/README.md\n'
+assert_required 'embedded guide card' true $'Source/Cli/Commands/Screenplay/ScreenplayGuide.md\n'
 assert_required 'specs only' false $'Source/Cli.Specs/example.cs\nSource/Templating.Specs/example.cs\nSource/Templating.Conformance/example.cs\n'
 assert_required 'Chronicle integration' false $'Integration/Chronicle/example.cs\n'
 for folder in Arc Completions Context Direct Llm Prologue ReleaseNotes View; do

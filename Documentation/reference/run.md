@@ -469,6 +469,8 @@ that cannot be read also fails the step, because it can never mean admitted.
 `--verify` does not yet handle models that use extensions, `authentication` or
 `onboarding`; it refuses them with a validation error before anything starts.
 
+The CLI's own CI (`scripts/test-screenplay-examples-on-stage.sh`) runs the `screenplay guide` example and a `screenplay scaffold records` model through `cratis run --verify` on the bundled Stage and fails the build unless every required verification step passes.
+
 ## Errors
 
 | Condition | Result |

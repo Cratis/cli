@@ -479,7 +479,7 @@ jobs:
     needs: build-pack
     if: needs.build-pack.outputs.render-legs-required == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -503,8 +503,8 @@ jobs:
           test -f artifacts/cli-tool/Cratis.Cli.0.0.0-screenplay-placement.nupkg
 
       # The images come through a public mirror (scripts/pull-ci-images.sh): anonymous Docker Hub pulls from
-      # the shared runner IPs hit the rate limit. The Stage image is the one the shell scenarios start
-      # through `cratis run`.
+      # the shared runner IPs hit the rate limit. The same Stage image serves the guide and scaffold
+      # verification and the shell scenarios, all through `cratis run`.
       - name: Pull the Chronicle and Stage test images
         run: |
           CHRONICLE=$(grep -oE 'Include="Cratis.Chronicle.Connections" Version="[^"]+"' Directory.Packages.props | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
@@ -516,6 +516,18 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+
+      - name: Test the Stage example checker
+        timeout-minutes: 2
+        run: node scripts/ci/screenplay-examples.mjs --self-test
+
+      # Runs the `screenplay guide` example and a `screenplay scaffold records` model through `cratis run --verify`
+      # on the Stage image pulled above (Cratis/cli#766).
+      - name: Verify the guide example and a scaffolded model on a live Stage
+        timeout-minutes: 12
+        env:
+          CRATIS_EXAMPLES_RESULTS: ${{ runner.temp }}/stage-example-results
+        run: ./scripts/test-screenplay-examples-on-stage.sh artifacts/cli-tool 0.0.0-screenplay-placement
 
       # Runs the application shell fixture (navigation regions across three modules, a toolbar slice dialog, deep links, sample data
       # that never ships) through `cratis run` on a live Stage and through `cratis render`, a build and a launch, with one browser scenario.
@@ -532,6 +544,16 @@ jobs:
           retention-days: 7
           name: shell-results
           path: ${{ runner.temp }}/shell-results
+          if-no-files-found: ignore
+
+      - name: Retain the Stage example reports
+        if: always()
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          retention-days: 7
+          name: stage-example-results
+          path: ${{ runner.temp }}/stage-example-results
           if-no-files-found: ignore
 
       - name: Verify no producer project was built
