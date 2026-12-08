@@ -2,13 +2,14 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using Cratis.Cli.Commands.Screenplay;
 
 namespace Cratis.Cli.Commands.Run;
 
 /// <summary>
 /// Settings for the run command.
 /// </summary>
-public class RunSettings : GlobalSettings
+public class RunSettings : ScreenplayDiagnosticSettings
 {
     /// <summary>
     /// Gets or sets the Screenplay file, or the folder of Screenplay files, to run. Defaults to the current directory.

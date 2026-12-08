@@ -8,7 +8,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for the screenplay validate command.
 /// </summary>
-public class ValidateScreenplaySettings : GlobalSettings
+public class ValidateScreenplaySettings : ScreenplayDiagnosticSettings
 {
     /// <summary>
     /// Gets or sets the document or folder to compile.

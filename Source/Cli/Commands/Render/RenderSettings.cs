@@ -2,13 +2,14 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Diagnostics.CodeAnalysis;
+using Cratis.Cli.Commands.Screenplay;
 
 namespace Cratis.Cli.Commands.Render;
 
 /// <summary>
 /// Settings for the render command.
 /// </summary>
-public class RenderSettings : GlobalSettings
+public class RenderSettings : ScreenplayDiagnosticSettings
 {
     /// <summary>
     /// Gets or sets the document or folder to render.

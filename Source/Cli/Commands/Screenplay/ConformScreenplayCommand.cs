@@ -24,6 +24,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 [LlmOption("--modules-from-namespace-roots", "bool", "Recover module names from namespace roots (Arc).")]
 [LlmOption("--authoring-only-constructs", "bool", "Include Arc authoring-only constructs; comparison then reports declaration-level coverage.")]
 [LlmOutputAdvice("json", "Structured findings, coverage gaps and provenance go to stdout; generation diagnostics go to stderr. A clean result is structural only, never an execution verdict.")]
+[LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class ConformScreenplayCommand : AsyncCommand<ConformScreenplaySettings>
 {
     readonly IScreenplayGeneration _generation;
@@ -47,6 +48,7 @@ public class ConformScreenplayCommand : AsyncCommand<ConformScreenplaySettings>
     public override async Task<int> ExecuteAsync(CommandContext context, ConformScreenplaySettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
+        using var diagnostics = settings.Diagnostics(format);
         try
         {
             if (string.IsNullOrWhiteSpace(settings.ModelRoot))
@@ -66,7 +68,7 @@ public class ConformScreenplayCommand : AsyncCommand<ConformScreenplaySettings>
             }
             cancellationToken.ThrowIfCancellationRequested();
             var model = _conformance.Read(modelRoot.Path!);
-            ScreenplayDiagnosticsWriter.Write(format, model.Diagnostics);
+            diagnostics.Write(model.Diagnostics);
             if (model.Sources.Count == 0 || model.Diagnostics.Any(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error))
             {
                 return CouldNotRun(format, "The authored model is empty or has source errors");
@@ -74,7 +76,7 @@ public class ConformScreenplayCommand : AsyncCommand<ConformScreenplaySettings>
             var options = settings.ToGenerationOptions();
             options = options with { Domain = options.Domain ?? model.ApplicationName };
             var generated = await _generation.Generate(project.Path!, options, _ => { }, cancellationToken);
-            ScreenplayDiagnosticsWriter.Write(format, generated.Diagnostics, generated.Provenance);
+            diagnostics.Write(generated.Diagnostics, generated.Provenance);
             if (string.IsNullOrWhiteSpace(generated.Source) || generated.Diagnostics.Any(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error))
             {
                 return CouldNotRun(format, "Source generation failed; conformance could not be checked");

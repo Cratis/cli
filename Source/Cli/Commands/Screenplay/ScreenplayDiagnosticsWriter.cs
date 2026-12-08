@@ -1,17 +1,25 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Text.RegularExpressions;
+
 namespace Cratis.Cli.Commands.Screenplay;
 
 /// <summary>
-/// Renders generation diagnostics to standard error, grouped by severity.
+/// Renders Screenplay diagnostics to standard error, most severe first.
 /// </summary>
 /// <remarks>
 /// Diagnostics always go to standard error. The generated document may be on standard output, and mixing the two
 /// would corrupt it — <c language="csharp">cratis screenplay generate &gt; MyApp.play</c> has to keep working.
 /// </remarks>
-public static class ScreenplayDiagnosticsWriter
+public static partial class ScreenplayDiagnosticsWriter
 {
+    [GeneratedRegex(@"\b(?:sem1:|file-|sha256:)?[0-9a-fA-F]{64}\b", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex InternalHash { get; }
+
+    [GeneratedRegex(@"\((?:0,-?\d+|-?\d+,0|-\d+,-?\d+|-?\d+,-\d+)\)$", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex UnknownCoordinates { get; }
+
     /// <summary>
     /// Writes the diagnostics to standard error in the given output format.
     /// </summary>
@@ -29,23 +37,8 @@ public static class ScreenplayDiagnosticsWriter
     public static void Write(
         string format,
         IEnumerable<ScreenplayDiagnostic> diagnostics,
-        ScreenplayGenerationProvenance? provenance)
-    {
-        var materialized = diagnostics.ToArray();
-        var groups = ScreenplayDiagnostics.GroupBySeverity(materialized);
-        if (groups.Count == 0 && provenance is null)
-        {
-            return;
-        }
-
-        if (IsMachineReadable(format))
-        {
-            Console.Error.WriteLine(JsonFor(format, materialized, provenance));
-            return;
-        }
-
-        WriteText(groups, provenance);
-    }
+        ScreenplayGenerationProvenance? provenance) =>
+        Write(format, new ScreenplayDiagnosticOutput.Selection([.. diagnostics], 0, 0), provenance);
 
     /// <summary>
     /// Gets the label used for a severity in text output.
@@ -82,9 +75,30 @@ public static class ScreenplayDiagnosticsWriter
     /// </remarks>
     public static string LineFor(ScreenplayDiagnostic diagnostic)
     {
-        var code = string.IsNullOrWhiteSpace(diagnostic.Code) ? string.Empty : $" {diagnostic.Code}";
-        var location = string.IsNullOrWhiteSpace(diagnostic.Location) ? string.Empty : $" [{diagnostic.Location}]";
-        return $"  {LabelFor(diagnostic.Severity)}{code}:{location} {diagnostic.Message}";
+        var location = UnknownCoordinates.Replace(OneLine(diagnostic.Location ?? string.Empty), string.Empty);
+        if (InternalHash.IsMatch(location)) location = string.Empty;
+        var message = OneLine(InternalHash.Replace(diagnostic.Message, "<internal id>"));
+        var prefix = string.Join(' ', new[] { LabelFor(diagnostic.Severity), OneLine(diagnostic.Code), location }.Where(value => value.Length > 0));
+        return $"{prefix}: {message}";
+    }
+
+    internal static void Write(string format, ScreenplayDiagnosticOutput.Selection selection, ScreenplayGenerationProvenance? provenance)
+    {
+        if (provenance is null && selection.IsEmpty) return;
+        if (IsMachineReadable(format))
+        {
+            Console.Error.WriteLine(JsonFor(format, selection.Visible, provenance, selection.Suppressed));
+            return;
+        }
+
+        if (provenance is not null) WriteProvenance(provenance);
+        if (format == OutputFormats.Plain)
+        {
+            foreach (var diagnostic in ScreenplayDiagnostics.Order(selection.Visible)) Console.Error.WriteLine(LineFor(diagnostic));
+            return;
+        }
+
+        WriteGrouped(selection.Visible);
     }
 
     /// <summary>
@@ -93,11 +107,13 @@ public static class ScreenplayDiagnosticsWriter
     /// <param name="format">The resolved output format.</param>
     /// <param name="diagnostics">The diagnostics to serialize.</param>
     /// <param name="provenance">Optional source-provider and compatibility provenance.</param>
+    /// <param name="suppressed">The number of diagnostics omitted by the output filter.</param>
     /// <returns>The JSON payload.</returns>
     internal static string JsonFor(
         string format,
         IEnumerable<ScreenplayDiagnostic> diagnostics,
-        ScreenplayGenerationProvenance? provenance)
+        ScreenplayGenerationProvenance? provenance,
+        int suppressed = 0)
     {
         var options = string.Equals(format, OutputFormats.Json, StringComparison.Ordinal)
             ? OutputFormatter.IndentedJsonSerializerOptions
@@ -150,16 +166,16 @@ public static class ScreenplayDiagnosticsWriter
                             provenance.Compatibility.Explanation
                         }
                 },
-            Diagnostics = ScreenplayDiagnostics.GroupBySeverity(diagnostics)
-                .SelectMany(group => group.Select(diagnostic => new
-                {
-                    Severity = LabelFor(diagnostic.Severity),
-                    diagnostic.Code,
-                    diagnostic.Message,
-                    diagnostic.Location,
-                    diagnostic.Subject,
-                    diagnostic.Outcome
-                }))
+            Diagnostics = ScreenplayDiagnostics.Order(diagnostics).Select(diagnostic => new
+            {
+                Severity = LabelFor(diagnostic.Severity),
+                diagnostic.Code,
+                diagnostic.Message,
+                diagnostic.Location,
+                diagnostic.Subject,
+                diagnostic.Outcome
+            }),
+            Suppressed = suppressed > 0 ? (int?)suppressed : null
         };
 
         return JsonSerializer.Serialize(payload, options);
@@ -171,26 +187,22 @@ public static class ScreenplayDiagnosticsWriter
         string.Equals(format, OutputFormats.JsonQuiet, StringComparison.Ordinal) ||
         string.Equals(format, OutputFormats.Quiet, StringComparison.Ordinal);
 
-    static void WriteText(
-        IEnumerable<IGrouping<ScreenplayDiagnosticSeverity, ScreenplayDiagnostic>> groups,
-        ScreenplayGenerationProvenance? provenance)
+    static void WriteGrouped(IEnumerable<ScreenplayDiagnostic> diagnostics)
     {
-        if (provenance is not null)
-        {
-            WriteProvenance(provenance);
-        }
-
-        foreach (var group in groups)
+        foreach (var group in ScreenplayDiagnostics.GroupBySeverity(diagnostics))
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine($"{GroupHeadingFor(group.Key)} ({group.Count()}):");
-
             foreach (var diagnostic in group)
             {
-                Console.Error.WriteLine(LineFor(diagnostic));
+                var code = string.IsNullOrWhiteSpace(diagnostic.Code) ? string.Empty : $" {diagnostic.Code}";
+                var location = string.IsNullOrWhiteSpace(diagnostic.Location) ? string.Empty : $" [{diagnostic.Location}]";
+                Console.Error.WriteLine($"  {LabelFor(diagnostic.Severity)}{code}:{location} {diagnostic.Message}");
             }
         }
     }
+
+    static string OneLine(string value) => value.ReplaceLineEndings(" ").Trim();
 
     static void WriteProvenance(ScreenplayGenerationProvenance provenance)
     {

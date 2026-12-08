@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Source-adapter options shared by generation and conformance checks.
 /// </summary>
-public class ScreenplaySourceSettings : GlobalSettings
+public class ScreenplaySourceSettings : ScreenplayDiagnosticSettings
 {
     /// <summary>
     /// Gets or sets the source framework provider used for generation.

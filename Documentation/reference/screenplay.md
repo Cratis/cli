@@ -264,6 +264,7 @@ Revision verification detects content inconsistency, not authenticity. Import do
 
 | Option | Description |
 |---|---|
+| `--min-severity <SEVERITY>` | Show `error`, `warning`, or `information` and more severe diagnostics (default: `information`). Does not change the `--check` verdict. |
 | `--workspace <FILE>` | Canonical version 1 workspace envelope, at most 32 MiB. File only; mutually exclusive with positional `PATH`. |
 | `--baseline <FILE>` | Release-baseline file for `--workspace` only. Overrides `.screenplay/release-baseline.json` beside the workspace file. An explicitly missing file warns; an absent discovered baseline does not. With PATH input, exits with 5. |
 | `--scope <ADDRESS>` | Repeatable exact authored module, feature or slice address (`Module.Feature.Slice`). Omit to render the whole application. Works with `--check` and `--workspace`; release-baseline warnings still cover the whole application. |
@@ -642,6 +643,7 @@ Pass `--file` to write it directly instead. The output is written as raw UTF-8, 
 | Option | Description |
 |---|---|
 | `--file <FILE>` | File to write the generated Screenplay to. Writes to standard output when not given. |
+| `--min-severity <SEVERITY>` | Show `error`, `warning`, or `information` and more severe diagnostics (default: `information`). |
 | `--provider <PROVIDER>` | Source provider: `auto`, `arc`, `marten`, or `critter-stack`. Defaults to auto detection. |
 | `--framework <TFM>` | Target framework to load from every multi-targeted application project, such as `net9.0`. Required when any application project targets several frameworks. |
 | `--domain <NAME>` | Name of the domain the generated document belongs to. Defaults to the assembly or root namespace of the project, and to the solution name when several projects are read. |
@@ -728,15 +730,12 @@ Projects:    Library.Api, Library.Domain, Library.ReadModels
 
 Anything the generator cannot express in Screenplay is reported rather than silently dropped — a projection operator with no counterpart, a validator rule that has no equivalent, a construct only available as compiled metadata because it lives in a referenced package.
 
-Diagnostics always go to **standard error**, grouped by severity with errors first, so redirecting standard output to a `.play` file never mixes them in:
+Diagnostics go to **standard error**, most severe first, so redirecting standard output to a `.play` file never mixes them in. Table output groups diagnostics by severity. With `-o plain`, each diagnostic occupies one line as `severity CODE location: message`. A model address, when available instead of a file and position, is the location:
 
 ```text
-errors (1):
-  error SP0203: [Library.Lending.Reserving] projection uses $combine, which has no Screenplay counterpart
-
-warnings (2):
-  warning SP0110: [Library.Authors] command handler body is not available in this compilation
-  warning SP0141: [Library.Authors.Registration] validator rule Must() cannot be expressed
+error SP0203 Library.Lending.Reserving: projection uses $combine, which has no Screenplay counterpart
+warning SP0110 Library.Authors: command handler body is not available in this compilation
+warning SP0141 Library.Authors.Registration: validator rule Must() cannot be expressed
 ```
 
 Text output flushes stage-start and stage-completion messages to standard error for workspace/project loading, resource source preparation, compilation/source generators, and Screenplay generation. Workspace loading includes MSBuild's design-time resource targets: Roslyn does not expose their individual progress. The separate resource source preparation stage adds any missing generated resource sources before compilation. Progress uses fixed labels, not evaluated properties, environment values, or configuration. An interrupted stage reports `incomplete` where cancellation can unwind it; synchronous MSBuild or generator work may take time to observe cancellation. Cancellation does not accept or write the generated document. JSON and quiet modes suppress progress.
@@ -877,7 +876,7 @@ The .NET SDK and restored application packages are required, as for `generate`. 
 | `--project <PATH>` | Solution (`.slnx`, `.sln`, `.slnf`), project (`.csproj`) or folder to extract. When omitted, discovers upwards from the current directory as `generate` does. |
 | `--domain <NAME>` | Recovered domain. Defaults to the authored `domain` name, or `Application` when none is declared, so the application declaration lines up. |
 
-All other [generation source options](#options) are shared unchanged: `--provider`, `--framework`, `--feature-root`, `--module`, `--skip-segments`, `--modules-from-namespace-roots`, and `--authoring-only-constructs`. Use the options that reproduce your authored module/feature/slice placement; a different layout appears as missing and unrealized declarations, not inferred equivalence. There is no `--file` option.
+The [diagnostic option](#compiler-diagnostics) `--min-severity` also applies. All other [generation source options](#options) are shared unchanged: `--provider`, `--framework`, `--feature-root`, `--module`, `--skip-segments`, `--modules-from-namespace-roots`, and `--authoring-only-constructs`. Use the options that reproduce your authored module/feature/slice placement; a different layout appears as missing and unrealized declarations, not inferred equivalence. There is no `--file` option.
 
 ### Classification
 
@@ -953,6 +952,7 @@ The command reads; it never replays observers, appends events or changes the mod
 | `--to <NUMBER>` | Last sequence number to examine. Defaults to the captured tail. |
 | `--max-events <COUNT>` | Most events to examine (default `100000`). Reaching it is not an error: the rest of the range is reported as unexamined. |
 | `--fail-on-drift` | Fail with `7` on known drift and `8` when the comparison is inconclusive. |
+| `--min-severity <SEVERITY>` | Filter model diagnostics as in [`screenplay validate`](#compiler-diagnostics). |
 
 A name that differs from an existing event store, namespace or sequence only in case is reported with the existing name; it is never chosen for you.
 
@@ -1061,7 +1061,7 @@ Parser errors for these three commands return `2`; `validate` keeps the exit cod
 
 ## `cratis screenplay validate [PATH]`
 
-Compiles Screenplay documents and reports everything the compiler found. It does not care what wrote them — `screenplay generate`, [`cratis prologue`](prologue.md), or a person designing a system before any code exists.
+Compiles Screenplay documents and reports everything the compiler found by default. It does not care what wrote them — `screenplay generate`, [`cratis prologue`](prologue.md), or a person designing a system before any code exists.
 
 `PATH` is a Screenplay (`.play`) file, or a folder. A file is the root of an application: it is compiled together with every document its imports bring in, diagnostics name the imported document they belong to, and the reported file count includes imported documents. A folder is compiled as one application: declarations are merged before resolution, so a concept, event, or policy declared in one file resolves when another file references it. Keep unrelated applications in separate root folders, or target each application file individually. `PATH` defaults to the current directory. With a persisted identity catalog, folder validation uses its admitted documents; `--executable` also binds with its application and document identities. Source-only validation still checks source, not executable admission. A single-file invocation does not consult a neighboring catalog.
 
@@ -1070,6 +1070,7 @@ cratis screenplay validate                 # one application from every .play fi
 cratis screenplay validate ./MyApp.play    # a root document and its imports
 cratis screenplay validate ./plays         # one application from every .play file beneath a folder
 cratis screenplay validate --warnings-as-errors ./plays # fail on compiler warnings
+cratis screenplay validate ./plays -o plain --min-severity warning # compact warnings and errors
 cratis screenplay validate --executable ./plays # also check that the model binds
 cratis screenplay validate --executable --target cratis --name MyApp ./plays # also check bundled target admission, without writing
 cratis screenplay validate ./plays --check all # opt into structural completeness warnings
@@ -1136,7 +1137,7 @@ cratis screenplay validate ./plays --scope Billing --check all --warnings-as-err
 
 Addresses are case-sensitive and include full dotted paths for nested features. The selected scope includes descendants and declarations that directly reference them, not transitive dependents or whole neighboring slices. Compilation still resolves the whole application. Unknown or ambiguous scopes are usage errors (exit `1`, the CLI's invalid-input/not-found code), never empty successful checks.
 
-The exit code and `--warnings-as-errors` cover only reported diagnostics: a clean scope exits `0` even when the rest of the application has errors. Console output labels counts **In scope** and always shows a separate **Whole application** error/warning summary. JSON always includes the scoped `valid`, `errors`, `warnings` and `scope`, plus `wholeApplication` with its own `valid`, `errors` and `warnings`. It also reports declaration and direct-dependent counts, affected scopes, unresolved event consumers, and dependency coverage limits. A clean scope is not proof that the whole application is valid.
+The exit code and `--warnings-as-errors` cover only diagnostics in the selected scope, including those hidden by `--min-severity`: a clean scope exits `0` even when the rest of the application has errors. Console output labels counts **In scope** and always shows a separate **Whole application** error/warning summary. JSON always includes the scoped `valid`, `errors`, `warnings` and `scope`, plus `wholeApplication` with its own `valid`, `errors` and `warnings`. It also reports declaration and direct-dependent counts, affected scopes, unresolved event consumers, and dependency coverage limits. A clean scope is not proof that the whole application is valid.
 
 `--scope` combines with `--check`, but completeness runs only when the whole application's source is error-free. It cannot combine with `--executable`: executable binding is a whole-application verdict, so check it separately. A scope declared in `screenplay.json` with `--executable` exits `1`, naming the file and suggesting `--no-gate-file`; a CLI-given `--scope` with `--executable` retains its CLI usage error. Scope impact uses explicit source references, not inline code, property paths or expression identifiers; unresolved references are included conservatively where they match selected declarations. See [Screenplay's scope contract](https://github.com/Cratis/Screenplay/blob/main/Documentation/screenplay/tool.md#check-one-part-of-the-application) for coverage limits.
 
@@ -1165,17 +1166,14 @@ The JSON summary includes `valid` (whether validation passed), `errors` and `war
 
 ### Compiler diagnostics
 
-Diagnostics go to **standard error**, grouped by severity with errors first, in the same shape `generate` uses. Each line carries the compiler's `PLAY` code, then the file and the position within it:
+Diagnostics go to **standard error**, most severe first. Table output groups diagnostics by severity. Use `-o plain` for one line per diagnostic, `severity CODE file(line,col): message`, omitting the coordinates when unknown:
 
 ```text
-errors (1):
-  error PLAY0027: [MyApp.play(5,5)] Invalid slice declaration 'slice Reserving' - expected 'slice <Type> <Name>'
-
-warnings (1):
-  warning PLAY0166: [MyApp.play(787,11)] Unknown event 'InvitationToJoinAdaAccepted' - declare it with 'event InvitationToJoinAdaAccepted'
+error PLAY0027 MyApp.play(5,5): Invalid slice declaration 'slice Reserving' - expected 'slice <Type> <Name>'
+error PLAY0166 MyApp.play(787,11): Unknown event 'InvitationToJoinAdaAccepted' - declare it with 'event InvitationToJoinAdaAccepted'
 ```
 
-With `-o json` or `-o json-compact` the same diagnostics are written to standard error as a JSON object instead.
+Use `--min-severity error` for errors only, `--min-severity warning` for warnings and errors, or `--min-severity information` (the default) for all diagnostics. If diagnostics are hidden, text output includes one line with their count. With `-o plain`, the validation summary is also one line, for example `valid ./plays: 1 file(s), 0 error(s), 0 warning(s), 4 information; source only`. With `-o json` or `-o json-compact`, the diagnostic object instead contains the filtered `diagnostics` array and adds a `suppressed` count when nonzero. The filter affects output only, not the totals, validation gates, or exit codes.
 
 **Warnings and information do not fail the command by default. An error does.** Pass `--warnings-as-errors` when a CI gate must also reject compiler warnings.
 

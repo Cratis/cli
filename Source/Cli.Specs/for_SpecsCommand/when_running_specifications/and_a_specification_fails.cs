@@ -37,9 +37,27 @@ public class and_a_specification_fails : given.a_model_with_specifications
     void should_leave_the_specifications_that_held_without_failures() =>
         Row(_json.Report, CommandSpecification).GetProperty("failures").GetArrayLength().ShouldEqual(0);
 
-    [Fact]
-    void should_indent_each_failure_under_its_specification_in_text() =>
-        _text.Lines[_text.Lines.ToList().IndexOf($"failed: {QuerySpecification}") + 1].StartsWith("  ", StringComparison.Ordinal).ShouldBeTrue();
+    [Theory]
+    [InlineData("plain")]
+    [InlineData("table")]
+    public async Task should_use_one_result_line_only_in_plain_output(string format)
+    {
+        var outcome = await Run("specs", "-o", format);
+        var firstFailure = Row(_json.Report, QuerySpecification).GetProperty("failures")[0].GetString()!.Split('\n')[0];
+
+        outcome.ExitCode.ShouldEqual(_text.ExitCode);
+        if (format == "plain")
+        {
+            outcome.Lines.ShouldContain($"PASS {CommandSpecification}");
+            outcome.Lines.ShouldContain($"FAIL {QuerySpecification}: {firstFailure}");
+            outcome.Lines.Any(line => line.StartsWith("  ", StringComparison.Ordinal)).ShouldBeFalse();
+        }
+        else
+        {
+            outcome.Lines.ShouldEqual(_text.Lines);
+            outcome.Lines.ShouldContain($"  {firstFailure}");
+        }
+    }
 
     [Fact]
     void should_count_the_run_on_the_last_line_in_text() =>

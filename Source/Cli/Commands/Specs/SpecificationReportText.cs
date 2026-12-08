@@ -6,12 +6,11 @@ using System.Globalization;
 namespace Cratis.Cli.Commands.Specs;
 
 /// <summary>
-/// The human form of the specification report: the model's diagnostics, one line per specification with what did not
-/// hold beneath it, and the counts.
+/// The human form of the specification report: the model's diagnostics, compact or detailed results, and the counts.
 /// </summary>
 internal static class SpecificationReportText
 {
-    internal static void Write(SpecificationReport report, TextWriter output)
+    internal static void Write(SpecificationReport report, TextWriter output, bool compact)
     {
         foreach (var diagnostic in report.Diagnostics)
         {
@@ -20,9 +19,8 @@ internal static class SpecificationReportText
 
         foreach (var result in report.Results)
         {
-            output.WriteLine($"{result.Outcome}: {result.Address}");
-            foreach (var failure in result.Failures) output.WriteLine($"  {failure}");
-            if (result.Capability is not null) output.WriteLine($"  {result.Capability}: {result.Reason}");
+            if (compact) output.WriteLine(CompactResult(result));
+            else WriteDetail(result, output);
         }
 
         output.WriteLine(string.Format(
@@ -35,6 +33,31 @@ internal static class SpecificationReportText
             report.Passed,
             report.Failed,
             report.Unsupported));
+    }
+
+    static string CompactResult(SpecificationResult result) => result.Outcome switch
+    {
+        SpecificationOutcome.Passed => $"PASS {result.Address}",
+        SpecificationOutcome.Failed => $"FAIL {result.Address}{FirstLineSuffix(result.Failures.FirstOrDefault())}",
+        _ => $"UNSUPPORTED {result.Address}{FirstLineSuffix(UnsupportedDetail(result))}"
+    };
+
+    static string? UnsupportedDetail(SpecificationResult result) => result.Capability is null || result.Reason is null
+        ? result.Reason ?? result.Capability
+        : $"{result.Capability}: {result.Reason}";
+
+    static string FirstLineSuffix(string? detail)
+    {
+        using var lines = new StringReader(detail ?? string.Empty);
+        var first = lines.ReadLine();
+        return string.IsNullOrWhiteSpace(first) ? string.Empty : $": {first}";
+    }
+
+    static void WriteDetail(SpecificationResult result, TextWriter output)
+    {
+        output.WriteLine($"{result.Outcome}: {result.Address}");
+        foreach (var failure in result.Failures) output.WriteLine($"  {failure}");
+        if (result.Capability is not null) output.WriteLine($"  {result.Capability}: {result.Reason}");
     }
 
     static string Located(SpecificationLocation? location) => location is null

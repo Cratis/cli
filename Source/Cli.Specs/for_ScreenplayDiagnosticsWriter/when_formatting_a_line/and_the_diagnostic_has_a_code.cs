@@ -5,10 +5,20 @@ namespace Cratis.Cli.for_ScreenplayDiagnosticsWriter.when_formatting_a_line;
 
 public class and_the_diagnostic_has_a_code : Specification
 {
-    string _result;
+    const string Hash = "0000000000000000000000000000000000000000000000000000000000000000";
 
-    void Because() => _result = ScreenplayDiagnosticsWriter.LineFor(
-        new ScreenplayDiagnostic(ScreenplayDiagnosticSeverity.Error, "SP0200", "an error", "Library.Lending"));
+    [Theory]
+    [InlineData(ScreenplayDiagnosticSeverity.Error, "MyApp.play(3,1)", "SP0200", "error SP0200 MyApp.play(3,1): ")]
+    [InlineData(ScreenplayDiagnosticSeverity.Warning, "MyApp.play(0,0)", "SP0200", "warning SP0200 MyApp.play: ")]
+    [InlineData(ScreenplayDiagnosticSeverity.Information, "MyApp.play", "", "info MyApp.play: ")]
+    [InlineData(ScreenplayDiagnosticSeverity.Error, null, "SP0200", "error SP0200: ")]
+    [InlineData(ScreenplayDiagnosticSeverity.Error, "file-" + Hash + "(3,1)", "SP0200", "error SP0200: ")]
+    public void should_write_one_unescaped_line(ScreenplayDiagnosticSeverity severity, string? location, string code, string prefix)
+    {
+        var diagnostic = new ScreenplayDiagnostic(severity, code, $"Unknown \"café\".\r\nSee sem1:{Hash}.", location);
 
-    [Fact] void should_write_the_code_before_the_location() => _result.ShouldEqual("  error SP0200: [Library.Lending] an error");
+        var line = ScreenplayDiagnosticsWriter.LineFor(diagnostic);
+
+        line.ShouldEqual(prefix + "Unknown \"café\". See <internal id>.");
+    }
 }

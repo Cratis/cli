@@ -19,7 +19,7 @@ namespace Cratis.Cli.Commands.Specs;
 [LlmOption("[PATH]", "string", "Existing .play file with its imports, or a model folder. Defaults to the current directory.")]
 [LlmOption("--filter", "string", "Exact case-sensitive dotted specification address, or an exact semantic id. A module, feature or slice address matches no specification and is refused rather than treated as a scope. Defaults to every specification.")]
 [LlmOption("--format", "string", "Case-sensitive text or json; defaults to text even when redirected. json writes one compact line.")]
-[LlmOption("-o|--output", "string", "plain/table select text; json/json-compact select JSON. Must agree with --format if both are given.")]
+[LlmOption("-o|--output", "string", "plain reports one line per specification; table keeps full text detail. json/json-compact select JSON. Must agree with --format if both are given.")]
 public sealed class SpecsCommand : Command<SpecsSettings>
 {
     static readonly JsonSerializerOptions _compact = new() { WriteIndented = false };
@@ -39,7 +39,7 @@ public sealed class SpecsCommand : Command<SpecsSettings>
         {
             var run = SpecificationRun.Of(path, settings.Filter, cancellationToken);
             if (format == "json") Console.Out.WriteLine(run.Json.ToJsonString(Indented(settings) ? _indented : _compact));
-            else SpecificationReportText.Write(run.Report, Console.Out);
+            else SpecificationReportText.Write(run.Report, Console.Out, string.Equals(settings.Output, OutputFormats.Plain, StringComparison.OrdinalIgnoreCase));
             return run.Report.ExitCode;
         }
         catch (Exception exception) when (ScreenplayModelSource.IsReadFailure(exception))
