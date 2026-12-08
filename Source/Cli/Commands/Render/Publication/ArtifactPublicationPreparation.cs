@@ -2,7 +2,6 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Collections.Immutable;
-using Cratis.Screenplay.Semantics;
 using Cratis.Stage.Contracts.Rendering;
 using Cratis.Stage.Rendering.Cratis;
 
@@ -77,11 +76,6 @@ internal static class ArtifactPublicationPreparation
             artifacts = [.. artifacts.Concat(scaffold.Artifacts).OrderBy(artifact => artifact.RelativePath, StringComparer.Ordinal)];
         }
 
-        if (RefuseRetainedCollision(request, previous.Manifest, artifacts) is { } collision)
-        {
-            return collision;
-        }
-
         var retained = RetainedArtifacts(request, previous.Manifest);
         var next = NextManifest(request, artifacts, retained);
         return AnalyzeArtifacts(request, previous, new(next, artifacts, retained));
@@ -90,37 +84,7 @@ internal static class ArtifactPublicationPreparation
     static ManagedArtifact[] RetainedArtifacts(ArtifactPublicationRequest request, ArtifactManifest? previous) =>
         [.. (previous?.Artifacts ?? []).Where(artifact =>
             !request.Plan.Artifacts.Any(planned => planned.RelativePath == artifact.Path) &&
-            ((request.Selection is not null && !IsSelected(artifact, request)) || IsOfExcludedUnit(artifact, request)))];
-
-    /// <summary>
-    /// A unit excluded from this render is not removed from the model; its earlier files stay managed and untouched.
-    /// </summary>
-    /// <param name="artifact">The previously managed artifact.</param>
-    /// <param name="request">The publication request.</param>
-    /// <returns>True when the artifact lies under the exact address of an excluded slice that is absent from the model and every owner of the artifact is that slice.</returns>
-    static bool IsOfExcludedUnit(ManagedArtifact artifact, ArtifactPublicationRequest request) =>
-        request.Exclusions.Any(exclusion => exclusion.Kind == SemanticExclusionKind.Slice) &&
-        artifact.Owners is { Count: > 0 } chains &&
-        chains.All(chain => chain.Count > 0 && request.SemanticAddresses.Owners(chain[^1]).Count == 0) &&
-        request.Exclusions.Any(exclusion => exclusion.Kind == SemanticExclusionKind.Slice && IsUnderAddress(artifact.Path, exclusion.Address));
-
-    /// <summary>
-    /// Matches the address on whole path segments, so excluding 'A/B' never matches 'A/BC'.
-    /// </summary>
-    /// <param name="path">The artifact path.</param>
-    /// <param name="address">The excluded unit's address.</param>
-    /// <returns>True when the path lies under the address.</returns>
-    static bool IsUnderAddress(string path, string address) =>
-        $"/{path}".Contains($"/{address}/", StringComparison.Ordinal);
-
-    static ArtifactPublicationAnalysis? RefuseRetainedCollision(ArtifactPublicationRequest request, ArtifactManifest? previous, ImmutableArray<PlannedArtifact> artifacts)
-    {
-        var collisions = (previous?.Artifacts ?? []).Where(artifact => IsOfExcludedUnit(artifact, request) && artifacts.Any(planned => planned.RelativePath == artifact.Path))
-            .Select(artifact => artifact.Path).Order(StringComparer.Ordinal).ToArray();
-        return collisions.Length == 0
-            ? null
-            : Refused($"Generated paths collide with files kept for an excluded unit: {string.Join(", ", collisions)}. Rename the declaration or fix the excluded unit's Screenplay diagnostics so the files have one owner.", "CLI-RENDER-040");
-    }
+            ((request.Selection is not null && !IsSelected(artifact, request)) || !request.Exclusions.IsDefaultOrEmpty))];
 
     static ArtifactManifest NextManifest(ArtifactPublicationRequest request, ImmutableArray<PlannedArtifact> artifacts, ManagedArtifact[] retained)
     {
@@ -225,8 +189,9 @@ internal static class ArtifactPublicationPreparation
             PreviousManifestJson = previous.Json,
             BaseManifestSha256 = previous.Bytes is null ? null : ArtifactPublicationStorage.Hash(previous.Bytes),
             Changes = changes,
-            Orphaned = [.. next.Retained.Where(artifact => artifact.Sources.Any(id => request.SemanticAddresses.Resolve(id).Kind == "unknown") && !IsOfExcludedUnit(artifact, request))
-                .Select(artifact => artifact.Path).Order(StringComparer.Ordinal)]
+            Orphaned = request.Exclusions.IsDefaultOrEmpty
+                ? [.. next.Retained.Where(artifact => artifact.Sources.Any(id => request.SemanticAddresses.Resolve(id).Kind == "unknown")).Select(artifact => artifact.Path).Order(StringComparer.Ordinal)]
+                : []
         };
 
         return new(prepared, verdicts, decisions.Refusals);

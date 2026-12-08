@@ -21,7 +21,7 @@ public class in_default_mode : given.an_excluded_slice
         warning.Message.ShouldContain("Remedy");
     }
 
-    [Fact] void should_summarize_the_excluded_slices() => _result.Diagnostics.Single(diagnostic => diagnostic.Code == "CLI-RENDER-038").Message.ShouldEqual("Excluded 1 of 2 slices");
+    [Fact] void should_summarize_the_excluded_slices() => _result.Diagnostics.Single(diagnostic => diagnostic.Code == "CLI-RENDER-038").Message.ShouldContain("Excluded 1 of 2 slices");
     [Fact] void should_not_repeat_the_renderers_own_warning() => _result.Diagnostics.Any(diagnostic => diagnostic.Code == ArtifactRenderDegradationCodes.UnsupportedConstruct && diagnostic.Message.Contains("Projects/Registration/Removed", StringComparison.Ordinal)).ShouldBeFalse();
     [Fact] void should_keep_the_renderers_degradation_evidence() => _result.Artifacts!.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == ArtifactRenderDegradationCodes.UnsupportedConstruct);
 }

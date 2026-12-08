@@ -58,6 +58,7 @@ internal static class RenderExclusionDiagnostics
         {
             summary += $" and {specifications} specifications";
         }
+        summary += ". Stale files are kept, not removed, and are pruned on the next render without exclusions";
         yield return new(ScreenplayDiagnosticSeverity.Information, SummaryCode, summary, null);
     }
 

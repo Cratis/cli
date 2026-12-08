@@ -212,7 +212,6 @@ Upgrade every copy of the CLI that renders the destination, including CI, before
 | `CLI-RENDER-037` | A slice or specification was excluded from the render because Screenplay binding refused it. Warning; the message names the unit, the codes and the remedy. |
 | `CLI-RENDER-038` | Summary of the excluded slices and specifications. Informational. |
 | `CLI-RENDER-039` | `--scope` names an excluded unit that does not resolve to a healthy module, feature or slice. Exits with 5. |
-| `CLI-RENDER-040` | A generated path collides with a file kept for an excluded unit. Nothing is published. |
 
 Stage's own refusals for a reducer it cannot migrate (`STAGE-REDUCER-001` to `STAGE-REDUCER-004`) surface as render diagnostics and exit 5, like other Stage refusals.
 
@@ -296,7 +295,7 @@ In default mode the Cratis target renders the part of the model that Screenplay 
 
 - Each exclusion reports one `CLI-RENDER-037` warning that names the unit, the Screenplay diagnostic codes and a remedy, followed by one `CLI-RENDER-038` summary such as `Excluded 1 of 3 slices`.
 - The destination receives an `UNSUPPORTED.md` entry for each exclusion and a `ScreenplayExclusions.g.cs` file next to the affected feature.
-- Files rendered earlier for an excluded unit are kept and stay in the ownership manifest. A later render removes them only after the unit is deleted from the model.
+- While a render has any exclusions, publication deletes no stale file: every previously owned file that is no longer planned is kept and stays in the ownership manifest unchanged. Planned files overwrite as in any render. The next render without exclusions removes the stale files.
 - A `--scope` that names an excluded unit reports `CLI-RENDER-039` and exits with 5.
 - `--strict` refuses the render with the original Screenplay codes (for example `PLAY0268`), exits with 5 and publishes nothing.
 - The Axon target does not support exclusions yet. It keeps refusing a model with exclusions with `CLI-RENDER-036` until Stage.Axon supports them.
