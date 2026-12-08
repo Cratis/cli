@@ -82,11 +82,11 @@ public class RenderCommand : AsyncCommand<RenderSettings>
     {
         var format = settings.ResolveOutputFormat();
         var summary = RenderSummary.Applies(settings);
-        if (summary && (string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) || string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal)))
-        {
-            // Auto resolved to JSON for an agent or a redirected stdout; the explicit opt-in selects text.
-            format = OutputFormats.Plain;
-        }
+
+        // Errors, diagnostics and acceptance keep the resolved format; only the summary result is text.
+        var resultFormat = summary && (string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) || string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal))
+            ? OutputFormats.Plain
+            : format;
 
         using var diagnostics = settings.Diagnostics(format);
         var currentDirectory = Directory.GetCurrentDirectory();
@@ -241,7 +241,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 var checkedPublication = await _publication.Check(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
                 diagnostics.Write([.. checkedPublication.Receipt.Changes.Where(change => change.Code is not null)
                     .Select(change => new ScreenplayDiagnostic(ScreenplayDiagnosticSeverity.Error, change.Code!, change.Reason!, change.Path))]);
-                WriteCheckResult(format, target, destination, planned, checkedPublication, summary ? settings.Verbose : null);
+                WriteCheckResult(resultFormat, target, destination, planned, checkedPublication, summary ? settings.Verbose : null);
                 if (checkedPublication.Refused > 0)
                 {
                     return _acceptance.Complete(format, settings, planned, ExitCodes.ValidationError);
@@ -254,7 +254,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             }
 
             var published = await _publication.Publish(new(planned.Artifacts!, destination, settings.Force) { SemanticAddresses = planned.SemanticAddresses, Selection = planned.Selection, Exclusions = planned.Exclusions, ScaffoldOptions = planned.ScaffoldOptions, Target = planned.Target }, cancellationToken);
-            WriteResult(format, target, destination, planned, published, recovered || published.Recovered, summary ? settings.Verbose : null);
+            WriteResult(resultFormat, target, destination, planned, published, recovered || published.Recovered, summary ? settings.Verbose : null);
             return _acceptance.Complete(format, settings, planned);
         }
         catch (UnsafeArtifactPublication exception)
