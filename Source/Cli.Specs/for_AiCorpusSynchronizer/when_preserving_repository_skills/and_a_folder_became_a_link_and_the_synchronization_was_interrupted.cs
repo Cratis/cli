@@ -12,7 +12,7 @@ public class and_a_folder_became_a_link_and_the_synchronization_was_interrupted 
         WriteRepositorySkill(".agents/skills", "local", OwnSkill);
         InstallAll();
         Directory.Delete(Absolute(".agents/skills"), true);
-        InterruptAtLink(".opencode/skills");
+        InterruptAt("write", "ai.manifest.json");
     }
 
     void Because()

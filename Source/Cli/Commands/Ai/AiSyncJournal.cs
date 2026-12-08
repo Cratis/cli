@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Ai;
 
@@ -107,7 +108,7 @@ sealed class AiSyncJournal : IDisposable
     {
         if (!Pending) return new(recorded, [], 0);
         var project = new DirectoryInfo(_project);
-        AiOwnershipPlan.Create(project, new(recorded, [], []), _files, []);
+        AiOwnershipPlan.Create(project, new(RetireNestedUnderJournaledLinks(recorded), [], []), _files, []);
         var journaled = new AiInstallationManifest(
             "journal",
             [.. Of(FileKind).Select(operation => new AiManagedFile(operation.Source!, operation.Path, (operation.After ?? operation.Before)!))],
@@ -168,6 +169,9 @@ sealed class AiSyncJournal : IDisposable
 
     static string Changed(string path) => $"{path} (changed after an interrupted synchronization; restore or remove it, then run again. To abandon the recovery instead, review the listed files and remove {RelativePath})";
 
+    static bool Supersedes(AiManagedIntegration link, AiManagedIntegration recorded) =>
+        Nests(recorded.Path, link.Path) || (recorded.Path == link.Path && recorded.Target != link.Target);
+
     static bool Nests(string path, string parent) => path.StartsWith($"{parent}/", StringComparison.Ordinal);
 
     static bool IsNeither(string? state, AiSyncOperation operation) => state is not null && state != operation.Before && state != operation.After;
@@ -217,6 +221,38 @@ sealed class AiSyncJournal : IDisposable
             recovered++;
         }
         return [.. files.Values.OrderBy(file => file.Destination, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// Drops the recorded skills links that the interrupted run has already replaced on disk: a record inside a skills
+    /// path now journaled as a link, and a record whose path now holds the journaled link with another target. This
+    /// keeps the recorded paths from being resolved through a link the run created. Nothing on disk is touched.
+    /// </summary>
+    /// <param name="recorded">The ownership manifest on disk.</param>
+    /// <returns>The manifest without the superseded records.</returns>
+    AiInstallationManifest RetireNestedUnderJournaledLinks(AiInstallationManifest recorded)
+    {
+        if (recorded.Integrations is not { Count: > 0 } integrations) return recorded;
+        var links = Of(IntegrationKind)
+            .Select(operation => operation.Integration!)
+            .Where(integration => AiHarnessIntegrations.IsSkillIntegration(integration) && IsJournaledLink(integration))
+            .ToArray();
+        if (links.Length == 0) return recorded;
+        var kept = integrations.Where(integration => !AiHarnessIntegrations.IsSkillIntegration(integration) || !links.Any(link => Supersedes(link, integration))).ToList();
+        return kept.Count == integrations.Count ? recorded : recorded with { Integrations = kept };
+    }
+
+    bool IsJournaledLink(AiManagedIntegration integration)
+    {
+        var current = _project;
+        var components = integration.Path.Split('/');
+        for (var index = 0; index < components.Length - 1; index++)
+        {
+            current = Path.Combine(current, components[index]);
+            if (FileSystemLinks.IsLink(new DirectoryInfo(current))) return false;
+        }
+        var link = new FileInfo(Path.Combine(current, components[^1]));
+        return link.LinkTarget is { } target && string.Equals(target, integration.Target, StringComparison.Ordinal);
     }
 
     List<AiManagedIntegration> RecoverIntegrations(AiInstallationManifest recorded, AiOwnershipPlan probe, ref int recovered)
