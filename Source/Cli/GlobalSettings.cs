@@ -114,6 +114,23 @@ public class GlobalSettings : CommandSettings
         return Console.IsOutputRedirected ? OutputFormats.Json : OutputFormats.Table;
     }
 
+    internal static GlobalSettings FromArguments(string[] args)
+    {
+        var settings = new GlobalSettings();
+        for (var index = 0; index < args.Length; index++)
+        {
+            if (args[index] == "--") break;
+            var option = args[index].Split('=', 2);
+            switch (option[0])
+            {
+                case "--debug": settings.Debug = true; break;
+                case "-q" or "--quiet": settings.Quiet = true; break;
+                case "-o" or "--output": settings.Output = option.Length == 2 ? option[1] : args.ElementAtOrDefault(++index) ?? OutputFormats.Auto; break;
+            }
+        }
+        return settings;
+    }
+
     internal static bool IsInteractiveEnvironment(bool interactionSupported, bool outputIsTerminal) =>
         IsInteractiveEnvironment(
             interactionSupported,

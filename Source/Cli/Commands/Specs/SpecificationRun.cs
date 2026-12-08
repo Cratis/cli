@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json.Nodes;
+using Cratis.Cli.Commands.Ai;
 using Cratis.Cli.Commands.Screenplay;
 using Cratis.Screenplay.Workspaces;
 
@@ -43,9 +44,12 @@ internal sealed record SpecificationRun(JsonObject Json, SpecificationReport Rep
 
     internal static SpecificationRun Of(string target, string? filter, CancellationToken cancellationToken)
     {
-        using var session = new ScreenplayMcpSession(new ScreenplayMcpRunner());
+        var opened = Opened(target);
+        var path = Path.GetFullPath(target);
+        var root = AiProjectPaths.PhysicalRoot(Directory.Exists(path) ? path : Path.GetDirectoryName(path)!);
+        using var session = new ScreenplayMcpSession(new ScreenplayMcpRunner(), root);
         session.Initialize();
-        session.Call("open-workspace", Opened(target));
+        session.Call("open-workspace", opened);
 
         var items = new JsonArray();
         JsonElement run;

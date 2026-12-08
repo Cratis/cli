@@ -1,8 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Xml.Linq;
-
 namespace Cratis.Cli.for_RenderingDocumentation.given;
 
 public class the_rendering_documentation : Specification
@@ -14,14 +12,11 @@ public class the_rendering_documentation : Specification
 
     void Establish()
     {
-        var root = FindRepositoryRoot();
+        var root = RepositoryPackagePins.FindRepositoryRoot();
         ScreenplayPage = File.ReadAllText(Path.Combine(root, "Documentation", "reference", "screenplay.md"));
         ScreenplayMcpPage = File.ReadAllText(Path.Combine(root, "Documentation", "reference", "screenplay-mcp.md"));
         RunPage = File.ReadAllText(Path.Combine(root, "Documentation", "reference", "run.md"));
-        Versions = XDocument.Load(Path.Combine(root, "Directory.Packages.props"))
-            .Descendants().Where(_ => _.Name.LocalName == "PropertyGroup")
-            .SelectMany(_ => _.Elements())
-            .ToDictionary(_ => _.Name.LocalName, _ => _.Value);
+        Versions = RepositoryPackagePins.Read(root);
     }
 
     /// <summary>
@@ -44,16 +39,5 @@ public class the_rendering_documentation : Specification
 
         start += fence.Length;
         return page[start..page.IndexOf("\n```", start, StringComparison.Ordinal)];
-    }
-
-    static string FindRepositoryRoot()
-    {
-        var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Directory.Packages.props")))
-        {
-            directory = directory.Parent;
-        }
-
-        return directory?.FullName ?? throw new InvalidOperationException("Directory.Packages.props was not found above the specification binaries.");
     }
 }

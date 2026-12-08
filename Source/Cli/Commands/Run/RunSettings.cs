@@ -143,10 +143,46 @@ public class RunSettings : ScreenplayDiagnosticSettings
     public bool Detach { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the model is verified in a disposable sandbox and one report is written.
+    /// </summary>
+    [CommandOption("--verify")]
+    [Description("Verify the model: compile it, check Cratis target admission, start a disposable Stage, run the specs, optionally make one command and one query call, stop the sandbox and write one report. Combine with -o json.")]
+    [DefaultValue(false)]
+    public bool Verify { get; set; }
+
+    /// <summary>
+    /// Gets or sets the command the verification calls once.
+    /// </summary>
+    [CommandOption("--verify-command <NAME>")]
+    [Description("With --verify, call this command once on the running Stage. The name is as listed by the Stage's /stage/routes.")]
+    public string? VerifyCommand { get; set; }
+
+    /// <summary>
+    /// Gets or sets the JSON object sent to the verification command.
+    /// </summary>
+    [CommandOption("--verify-args <JSON>")]
+    [Description("With --verify-command, the JSON object sent as the command's body. Defaults to {}.")]
+    public string? VerifyArguments { get; set; }
+
+    /// <summary>
+    /// Gets or sets the query the verification calls once.
+    /// </summary>
+    [CommandOption("--verify-query <NAME>")]
+    [Description("With --verify, call this query once on the running Stage. The name is as listed by the Stage's /stage/routes.")]
+    public string? VerifyQuery { get; set; }
+
+    /// <summary>
+    /// Gets or sets the JSON object of scalar parameters sent to the verification query.
+    /// </summary>
+    [CommandOption("--verify-params <JSON>")]
+    [Description("With --verify-query, a JSON object of scalar values sent as the query string. Defaults to none.")]
+    public string? VerifyParameters { get; set; }
+
+    /// <summary>
     /// Gets or sets how many seconds to wait for the Stage to become ready.
     /// </summary>
     [CommandOption("--timeout <SECONDS>")]
-    [Description("Seconds to wait for the Stage to become ready before stopping it and exiting with a server error. Defaults to 300 with --detach; foreground runs wait indefinitely unless set.")]
+    [Description("Seconds to wait for the Stage to become ready before stopping it and exiting with a server error. Defaults to 300 with --detach or --verify; foreground runs wait indefinitely unless set.")]
     public int? Timeout { get; set; }
 
     /// <summary>
@@ -157,7 +193,7 @@ public class RunSettings : ScreenplayDiagnosticSettings
         get
         {
             if (Timeout is { } seconds) return TimeSpan.FromSeconds(seconds);
-            return Detach ? TimeSpan.FromSeconds(300) : null;
+            return Detach || Verify ? TimeSpan.FromSeconds(300) : null;
         }
     }
 
@@ -181,12 +217,26 @@ public class RunSettings : ScreenplayDiagnosticSettings
     /// <inheritdoc/>
     public override ValidationResult Validate()
     {
-        if (Run.StageSettings.Error(StageSettings) is { } error) return ValidationResult.Error(error);
+        var error = SettingsError();
+        if (error is null) return base.Validate();
+
+        // A verification reports a settings error inside its one report, so it is not refused here.
+        return Verify ? ValidationResult.Success() : ValidationResult.Error(error);
+    }
+
+    /// <summary>
+    /// Finds what is wrong with the settings.
+    /// </summary>
+    /// <returns>The error, or null when the settings are consistent.</returns>
+    internal string? SettingsError()
+    {
+        if (Run.StageSettings.Error(StageSettings) is { } error) return error;
         Engine = Engine?.ToLowerInvariant();
-        if (Timeout is <= 0) return ValidationResult.Error("--timeout must be greater than zero.");
+        if (Timeout is <= 0) return "--timeout must be greater than zero.";
+        if (RunVerifySettings.Error(this) is { } verifyError) return verifyError;
         return Engine is null || string.Equals(Engine, "eventmodel", StringComparison.Ordinal) || string.Equals(Engine, "semantic", StringComparison.Ordinal)
-            ? base.Validate()
-            : ValidationResult.Error("--engine must be one of: eventmodel, semantic.");
+            ? null
+            : "--engine must be one of: eventmodel, semantic.";
     }
 
     static string Quote(string value)

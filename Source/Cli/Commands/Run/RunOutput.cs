@@ -218,6 +218,7 @@ public static class RunOutput
             StageDiagnosticOutput.WriteLine(format, "Warnings", heading: true);
             StageDiagnosticOutput.WriteGroups(format, StageRefusalGroups.Create(readiness.Warnings));
         }
+        WriteRefusals(format, readiness.Refusals);
         StageDiagnosticOutput.WriteNotes(format, readiness.Notes, verbose);
         if (IsPlain(format)) Console.WriteLine("status\tready");
         else WriteReadyFooter(readiness.Container);
@@ -229,6 +230,7 @@ public static class RunOutput
         engine = readiness.Engine,
         notes = readiness.Notes ?? [],
         warnings = readiness.Warnings.Count == 0 ? null : StageRefusalGroups.Create(readiness.Warnings),
+        refusals = readiness.Refusals.Count == 0 ? null : readiness.Refusals.Select(Sanitized).ToArray(),
         path = readiness.Path,
         eventModel = readiness.Startup.EventModel,
         eventStore = readiness.Startup.EventStore,
@@ -240,6 +242,25 @@ public static class RunOutput
         mailFolder = readiness.Stack?.MailFolder,
         container = readiness.Container
     };
+
+    static StageRuntimeRefusal Sanitized(StageRuntimeRefusal refusal) => refusal with
+    {
+        Kind = StageDisplay.Text(refusal.Kind),
+        Artifact = StageDisplay.Text(refusal.Artifact),
+        Capability = StageDisplay.Text(refusal.Capability),
+        Details = StageDisplay.Text(refusal.Details),
+        Name = refusal.Name is null ? null : StageDisplay.Text(refusal.Name)
+    };
+
+    static void WriteRefusals(string format, IReadOnlyList<StageRuntimeRefusal> refusals)
+    {
+        if (refusals.Count == 0) return;
+        StageDiagnosticOutput.WriteLine(format, $"Running, but {refusals.Count} artifacts are not executed:", heading: true);
+        foreach (var refusal in refusals.Select(Sanitized))
+        {
+            StageDiagnosticOutput.WriteLine(format, $"{refusal.DisplayName} ({refusal.Capability}): {refusal.Details}");
+        }
+    }
 
     static void WriteReadyPlain(RunReadiness readiness)
     {

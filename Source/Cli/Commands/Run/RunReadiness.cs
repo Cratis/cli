@@ -23,4 +23,6 @@ internal sealed record RunReadiness(
     string? Container = null)
 {
     internal IReadOnlyList<StageRuntimeIssue> Warnings { get; init; } = [];
+
+    internal IReadOnlyList<StageRuntimeRefusal> Refusals { get; init; } = [];
 }

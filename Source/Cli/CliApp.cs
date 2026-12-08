@@ -18,7 +18,9 @@ public static partial class CliApp
     /// <param name="console">The console for framework help and diagnostics, or the default console.</param>
     /// <param name="args">The raw arguments used to resolve error output and debug settings.</param>
     /// <returns>A configured <see cref="CommandApp"/> ready to run.</returns>
-    public static CommandApp Create(IAnsiConsole? console = null, string[]? args = null)
+    public static CommandApp Create(IAnsiConsole? console = null, string[]? args = null) => Create(console, args, compactHelp: false);
+
+    internal static CommandApp Create(IAnsiConsole? console, string[]? args, bool compactHelp)
     {
         var app = new CommandApp();
 
@@ -29,7 +31,7 @@ public static partial class CliApp
             config.SetApplicationName("cratis");
             config.SetApplicationVersion($"{VersionCommand.GetCliVersion()} (Screenplay {VersionCommand.GetScreenplayVersion()})");
             config.SetInterceptor(new EventStoreInterceptor());
-            RegisterDiscoveredCommands(config.SetHelpProvider(new DirectMcpHelp(config.Settings)));
+            RegisterDiscoveredCommands(config.SetHelpProvider(new DirectMcpHelp(config.Settings, compactHelp)));
         });
 
         return app;

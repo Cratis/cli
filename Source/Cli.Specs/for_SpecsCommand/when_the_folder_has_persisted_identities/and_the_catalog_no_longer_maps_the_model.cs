@@ -40,7 +40,7 @@ public class and_the_catalog_no_longer_maps_the_model : given.a_model_with_speci
     void DeriveWithoutTheCatalog()
     {
         // The one derived folder read the CLI has, asked for directly and without consulting the catalog first.
-        using var session = new ScreenplayMcpSession(new ScreenplayMcpRunner());
+        using var session = new ScreenplayMcpSession(new ScreenplayMcpRunner(), _root);
         session.Initialize();
         session.Call("open-workspace", new { path = _root });
     }

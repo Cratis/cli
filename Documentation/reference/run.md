@@ -50,7 +50,7 @@ is reported as a refusal instead of a ready session.
 
 | Option | Description |
 |---|---|
-| `--tag <TAG>` | The `cratis/stage` image tag to run. Default: `6.13.0`, the Stage version this CLI renders with. |
+| `--tag <TAG>` | The `cratis/stage` image tag to run. Default: `6.20.1`, the Stage version this CLI renders with. |
 | `--stage-setting <KEY=VALUE>` | Set Stage configuration; repeat for multiple settings. Keys are colon-separated and relative to `Stage`, for example `Sandbox:Users=true`. Passed as container environment variables, not shell text. Not for secrets. |
 | `--engine <ENGINE>` | Runtime engine: `semantic` (default) or `eventmodel` (deprecated explicit fallback), case-insensitive. A refusal never switches engines. See [Runtime engines](#runtime-engines). |
 | `--sample-data [PACK]` | Seed user-authored sample data into the disposable semantic sandbox. Off by default. Without `PACK`, use the first UI profile's bindings, then active pack. An explicit pack name or id overrides both. |
@@ -377,6 +377,98 @@ cratis run ./screenplays --detach -o json
 cratis stop cratis-stage-a1b2c3d4
 ```
 
+## Verifying a model
+
+`--verify` answers one question in one call: does this model work? It compiles
+the model, checks Cratis target admission, starts a disposable Stage, runs the
+model's specifications, optionally calls one command and one query, attempts to
+stop the sandbox and confirm it is gone, then writes **one** report. Combine it
+with `-o json`; stdout is exactly one JSON document.
+
+```bash
+cratis run ./screenplays --verify -o json
+cratis run ./screenplays --verify -o json \
+  --verify-command RegisterProject --verify-args '{"code":"abc"}' \
+  --verify-query ProjectByCode --verify-params '{"code":"abc"}'
+```
+
+| Option | Description |
+|---|---|
+| `--verify` | Verify the model and write one report. Cannot be combined with `--detach` or `--engine eventmodel`. |
+| `--verify-command <NAME>` | Call this command once on the running Stage. The name is as listed by the Stage's `/stage/routes`. |
+| `--verify-args <JSON>` | The JSON object sent as the command's body. Defaults to `{}`. |
+| `--verify-query <NAME>` | Call this query once on the running Stage. |
+| `--verify-params <JSON>` | A JSON object of scalar values sent as the query string. |
+| `--timeout <SECONDS>` | The budget up to and including the specifications and the calls. Defaults to `300`. Stopping the sandbox is outside it. |
+
+Unless you set them, the Stage and workbench ports are free ports chosen for
+the run, so verifications do not collide with a running sandbox.
+
+### Steps
+
+| Step | What it checks |
+|---|---|
+| `settings` | The options are consistent (for example no `--detach`, and `--packages` comes with `--package-set` naming a readable set). A missing package-set file gives exit code `1`; invalid options or package-set content give exit code `5`. Neither reaches Docker. |
+| `compile` | The model compiles into an executable model. |
+| `admission` | The Cratis target admits the model (the same check as `cratis screenplay validate --target cratis`). |
+| `ready` | The Stage starts, becomes ready, and reports no refused artifact. |
+| `specs` | The model's specifications pass. |
+| `smoke` | The requested command and query calls succeed. Skipped when none is requested. |
+| `stop` | The container is confirmed gone. This always runs when a sandbox was started, with `docker rm --force` as the last resort. Stopping the sandbox, waiting for background work and deleting temporary seed data each have separate time limits. Cleanup failures are reported here without changing the verification exit code. |
+
+The first failing step ends the verification; later steps are reported as
+`skipped`, except `stop`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Verification passed. Check the `stop` step separately for cleanup failures. |
+| `1` | A package-set file was not found, a specification failed, or a smoke call did not succeed. |
+| `2` | Docker is unavailable. |
+| `3` | The sandbox failed or the budget ran out. |
+| `5` | The model or the options were refused: the options are invalid, it does not compile, the target does not admit it, or the Stage refused part of it. |
+| `8` | Inconclusive or interrupted. |
+
+### The report
+
+```json
+{
+  "schema": "cratis.run.verify/1",
+  "path": "/work/screenplays",
+  "ok": false,
+  "failedStep": "ready",
+  "exitCode": 5,
+  "durationMs": 9120,
+  "timeoutSeconds": 300,
+  "stage": { "image": "cratis/stage:6.20.1", "engine": "semantic", "container": "cratis-stage-a1b2c3d4", "api": "http://localhost:51234" },
+  "steps": [
+    { "name": "compile", "status": "passed", "ok": true, "durationMs": 40 },
+    { "name": "ready", "status": "failed", "ok": false, "durationMs": 8000,
+      "error": { "code": "STAGE-IMPL-002", "message": "...", "location": "application.play(7,7)" } }
+  ]
+}
+```
+
+`ok` is authoritative for verification; `stop` reports cleanup separately. Fields are only ever added to the schema. Each step has
+`name`, `status` (`passed`, `failed` or `skipped`), `ok` and `durationMs`; a
+failed step has an `error`, and steps carry their `diagnostics`, `outcome`,
+`failures`, `calls` or `container` where they apply.
+
+### Strictness
+
+A Stage can report ready while it declines to execute some artifacts of the
+model. A normal `cratis run` prints these as a non-blocking warning block and
+includes them as `refusals` in `-o json`. `--verify` is stricter: any refused
+artifact fails the `ready` step. Stages that do not report refusals in their
+status are checked through their admission report instead; an admission report
+that cannot be read also fails the step, because it can never mean admitted.
+
+### Not supported yet
+
+`--verify` does not yet handle models that use extensions, `authentication` or
+`onboarding`; it refuses them with a validation error before anything starts.
+
 ## Errors
 
 | Condition | Result |
@@ -384,6 +476,7 @@ cratis stop cratis-stage-a1b2c3d4
 | The Stage is not ready within `--timeout` (always set with `--detach`, default `300`; foreground only when passed) | Server error (exit code `3`) — the container is stopped. |
 | `--detach` with `authentication`, `onboarding`, extensions or `--sample-data` | Validation error (exit code `5`) — nothing is started. |
 | `--engine` is not `eventmodel` or `semantic` | Settings validation error listing both values — nothing is started. |
+| `--verify` and a step fails | One report, with the exit code of the failed step. |
 | Stage reports `unsupported` | Validation error (exit code `5`) with all reported issues — the container is stopped. |
 | `--timeout` is zero or negative | Validation error — nothing is started. |
 | The folder contains no `.play` files | Validation error — nothing is started. |

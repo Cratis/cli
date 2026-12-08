@@ -10,7 +10,10 @@ using Cratis.Cli.Commands.Screenplay;
 using Cratis.Cli.Commands.Version;
 
 args = DesktopMcpRoute.Normalize(args);
-return await RunInteractiveCli(new CliInvocation(args));
+var invocation = new CliInvocation(args);
+
+// Verification owns its entire output and must validate before any Docker inspection.
+return invocation.IsRunVerification() ? await RunCommand(invocation) : await RunInteractiveCli(invocation);
 
 static async Task<int> RunInteractiveCli(CliInvocation invocation)
 {
@@ -99,7 +102,7 @@ static async Task<int> RunCommand(CliInvocation invocation)
     var console = invocation.IsProtocol
         ? AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(Console.Error) })
         : null;
-    return await CliApp.Create(console, args).RunAsync(forwardedArgs);
+    return await CliApp.Create(console, args, invocation.UsesCompactHelp()).RunAsync(forwardedArgs);
 }
 
 static void ShowCommunityPointer(CliInvocation invocation, int exitCode)

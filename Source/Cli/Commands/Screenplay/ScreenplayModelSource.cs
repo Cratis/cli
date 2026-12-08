@@ -57,7 +57,7 @@ internal sealed record ScreenplayModelSource(ScreenplayWorkspace Workspace, bool
     {
         // The disk workspace's traversal, exclusions, exact bytes and source limits are internal to 7.1.0.
         // Read its public MCP transport instead of approximating those admission rules with a recursive scan.
-        using var session = new ScreenplayMcpSession(new ScreenplayMcpRunner());
+        using var session = new ScreenplayMcpSession(new ScreenplayMcpRunner(), root);
         session.Initialize();
         var opened = session.Call("open-workspace", new { path = root });
         var expectedRevision = opened.GetProperty("revision").GetString();
