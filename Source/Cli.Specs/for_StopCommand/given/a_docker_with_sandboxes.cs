@@ -33,16 +33,24 @@ public class a_docker_with_sandboxes : Specification
     /// </summary>
     /// <param name="failures">How many verification queries fail before one is answered.</param>
     /// <param name="sandboxes">The names it reports as running.</param>
-    protected void InstallFailingVerification(int failures, params string[] sandboxes)
+    protected void InstallFailingVerification(int failures, params string[] sandboxes) =>
+        InstallDocker(failures, "remove_sandbox", sandboxes);
+
+    protected bool SandboxWasRemoved => File.Exists(Path.Combine(_root, "stopped"));
+
+    protected void InstallDocker(int failures, string stopAction, params string[] sandboxes)
     {
         if (OperatingSystem.IsWindows()) return;
         var stopped = Path.Combine(_root, "stopped");
+        var exited = Path.Combine(_root, "exited");
         var listing = string.Concat(sandboxes.Select(name => $"printf '%s\\n' '{name}'; "));
         var docker = Path.Combine(_root, "docker");
         File.WriteAllText(docker,
             $"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{_calls}'\n" +
-            $"case \"$1\" in\nstop) : > '{stopped}' ;;\n" +
-            $"ps) case \"$*\" in *--quiet*) {{ read n < '{_root}/count'; }} 2>/dev/null || n=0; if [ \"$n\" -lt {failures} ]; then echo $((n+1)) > '{_root}/count'; exit 1; fi ;; esac; if [ -e '{stopped}' ]; then exit 0; fi; case \"$*\" in *--format*) {listing}true ;; *--quiet*) printf '%s\\n' abc ;; esac ;;\nesac\n");
+            $"remove_sandbox() {{ : > '{stopped}'; }}\nmark_exited() {{ : > '{exited}'; }}\n" +
+            $"case \"$1\" in\nstop) {stopAction} ;;\nrm) if [ \"$2\" = -f ]; then remove_sandbox; else exit 1; fi ;;\n" +
+            "inspect) printf '%s\\n' '/mnt/models [demo]' ;;\n" +
+            $"ps) case \"$*\" in *--quiet*) {{ read n < '{_root}/count'; }} 2>/dev/null || n=0; if [ \"$n\" -lt {failures} ]; then echo $((n+1)) > '{_root}/count'; exit 1; fi ;; esac; if [ -e '{stopped}' ]; then exit 0; fi; case \"$*\" in *--format*) {listing}true ;; *--quiet*) if [ ! -e '{exited}' ] || [ \"$2\" = -a ]; then printf '%s\\n' abc; fi ;; esac ;;\nesac\n");
         File.SetUnixFileMode(docker, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 

@@ -125,14 +125,14 @@ public sealed partial class StageSession : IDisposable
     public Task WaitForExit(CancellationToken cancellationToken) => _process.WaitForExitAsync(cancellationToken);
 
     /// <summary>
-    /// Asks Docker to stop the container.
+    /// Stops the container and forcibly removes it if graceful shutdown leaves it behind.
     /// </summary>
     /// <returns>A task representing the asynchronous operation.</returns>
     /// <remarks>
     /// Safe to call when the container is already gone - "no such container" is a perfectly good outcome, which
     /// is what makes it safe to ask unconditionally rather than only when something concluded it was needed.
     /// </remarks>
-    public async Task Stop() => await DockerCli.Run(StageContainer.BuildStopArguments(Name));
+    public async Task Stop() => await Stop(StageSandboxes.DefaultStopTimeout);
 
     /// <summary>
     /// Asks Docker whether the container is still running.
@@ -147,6 +147,8 @@ public sealed partial class StageSession : IDisposable
 
     /// <inheritdoc/>
     public void Dispose() => _process.Dispose();
+
+    internal Task<bool> Stop(TimeSpan within) => StageSandboxes.Stop(Name, within);
 
     static Process? StartDocker(IReadOnlyList<string> arguments, Action<string, TextWriter> capture)
     {

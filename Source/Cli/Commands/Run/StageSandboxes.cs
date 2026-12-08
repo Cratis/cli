@@ -10,6 +10,8 @@ namespace Cratis.Cli.Commands.Run;
 /// </summary>
 public static class StageSandboxes
 {
+    internal static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Lists the names of the running sandboxes.
     /// </summary>
@@ -24,7 +26,7 @@ public static class StageSandboxes
     }
 
     /// <summary>
-    /// Asks Docker to stop a sandbox and waits until Docker confirms it is gone.
+    /// Asks Docker to stop a sandbox, forcibly removes it if needed, and waits until Docker confirms it is gone.
     /// </summary>
     /// <param name="name">The name of the sandbox.</param>
     /// <param name="within">The total time for the stop and the confirmation; every Docker call is limited to what remains of it.</param>
@@ -32,25 +34,19 @@ public static class StageSandboxes
     public static async Task<bool> Stop(string name, TimeSpan within)
     {
         var started = Stopwatch.GetTimestamp();
-        var stopAccepted = false;
 
-        while (Remaining(started, within) > TimeSpan.Zero)
+        // Keep time for both force-removal and confirmation even when the graceful Docker call hangs.
+        var gracefulBudget = within * (2d / 3d);
+        await DockerCli.Query(StageContainer.BuildStopArguments(name), Remaining(started, gracefulBudget));
+        var absent = await Absent(name, Remaining(started, gracefulBudget))
+            ?? await StoppedWithin(name, Remaining(started, gracefulBudget));
+        if (absent)
         {
-            if (!stopAccepted)
-            {
-                stopAccepted = (await DockerCli.Query(StageContainer.BuildStopArguments(name), Remaining(started, within))).Succeeded;
-            }
-
-            if (await Absent(name, Remaining(started, within)))
-            {
-                return true;
-            }
-
-            var pause = Remaining(started, within);
-            if (pause > TimeSpan.Zero) await Task.Delay(pause < StageReadiness.PollInterval ? pause : StageReadiness.PollInterval, CancellationToken.None);
+            return true;
         }
 
-        return false;
+        await DockerCli.Query(StageContainer.BuildRemoveArguments(name), Remaining(started, within) / 2);
+        return await StoppedWithin(name, Remaining(started, within));
     }
 
     /// <summary>
@@ -65,7 +61,7 @@ public static class StageSandboxes
 
         while (Remaining(started, within) > TimeSpan.Zero)
         {
-            if (await Absent(name, Remaining(started, within)))
+            if (await Absent(name, Remaining(started, within)) is true)
             {
                 return true;
             }
@@ -77,11 +73,17 @@ public static class StageSandboxes
         return false;
     }
 
+    internal static async Task<string> ModelSource(string name, CancellationToken cancellationToken)
+    {
+        var result = await DockerCli.Query(StageContainer.BuildModelSourceArguments(name), TimeSpan.FromSeconds(2), cancellationToken);
+        return result.Succeeded ? StageDisplay.Text(result.Output) : string.Empty;
+    }
+
     static TimeSpan Remaining(long started, TimeSpan within) => within - Stopwatch.GetElapsedTime(started);
 
-    static async Task<bool> Absent(string name, TimeSpan within)
+    static async Task<bool?> Absent(string name, TimeSpan within)
     {
-        var result = await DockerCli.Query(StageContainer.BuildIsRunningArguments(name), within);
-        return result.Succeeded && !StageContainer.IsRunningFrom(result.Output);
+        var result = await DockerCli.Query(StageContainer.BuildExistsByNameArguments(name), within);
+        return result.Succeeded ? string.IsNullOrWhiteSpace(result.Output) : null;
     }
 }

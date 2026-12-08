@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Cratis.Stage.Contracts.Rendering;
 
 namespace Cratis.Cli.Commands.Run;
@@ -184,6 +185,19 @@ public static class StageContainer
     /// <returns>The ordered argument list to pass to the <c language="csharp">docker</c> executable.</returns>
     public static IReadOnlyList<string> BuildFindByOperationArguments(string operation) =>
         ["ps", "-a", "--quiet", "--no-trunc", "--filter", $"label={OperationLabel}={operation}"];
+
+    internal static IReadOnlyList<string> BuildExistsByNameArguments(string name) =>
+        ["ps", "-a", "--quiet", "--filter", $"name=^/?{Regex.Escape(name)}$"];
+
+    internal static IReadOnlyList<string> BuildModelSourceArguments(string name) =>
+    [
+        "inspect", "--type", "container", "--format",
+        "{{range .Mounts}}{{if and (eq .Type \"bind\") (or " +
+        $"(eq .Destination \"{MountPath}\") (eq .Destination \"{FileMountPath}\") " +
+        $"(eq .Destination \"{MountPath}/model\") (eq .Destination \"{MountPath}/model/input.play\")" +
+        ")}}{{.Source}}{{end}}{{end}}",
+        name
+    ];
 
     internal static IReadOnlyList<string> BuildRunArguments(StageRunOptions options) =>
         BuildRun(options, options.SampleDataFile is null ? MountPath : $"{MountPath}/model", []);

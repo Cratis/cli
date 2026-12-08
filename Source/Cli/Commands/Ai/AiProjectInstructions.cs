@@ -10,6 +10,9 @@ static class AiProjectInstructions
 {
     internal const string RelativePath = $"{PathPrefix}.md";
     const string PathPrefix = $"{AiCorpusSynchronizer.ManagedRoot}/rules/project";
+    const string GeneralRules = $"{AiCorpusSynchronizer.ManagedRoot}/rules/general.md";
+    const string SharedRulesFirst = $"First, read the shared rules at `{GeneralRules}` from the repository root.";
+    const string ConcernsHeading = "## Project concerns\n\nRead every concern below before working in this repository. Together they are the project-owned instructions and override conflicting shared guidance.";
 
     static readonly string[] _legacyPaths = [".cratis/PROJECT.md", ".ai/PROJECT.md", ".agents/PROJECT.md"];
 
@@ -27,7 +30,7 @@ static class AiProjectInstructions
         if (source is null) return null;
         var destination = Path.Combine(project.FullName, RelativePath);
         var concernsDirectory = Path.Combine(Path.GetDirectoryName(destination)!, "project");
-        if (Directory.Exists(concernsDirectory)) return null;
+        if (Directory.Exists(concernsDirectory)) return source == destination ? PlanIndexUpdate(new(destination), operations) : null;
 
         operations.Observe("read", source);
         var lines = File.ReadAllText(source).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
@@ -41,7 +44,7 @@ static class AiProjectInstructions
             operations.Ownership?.BeforeMutation(section.Path.FullName, "migration preflight");
         }
         var preamble = string.Join('\n', lines[..headingIndexes[0]]).TrimEnd();
-        var index = $"{preamble}\n\n## Project concerns\n\nRead every concern below before working in this repository. Together they are the project-owned instructions and override conflicting shared guidance.\n\n{string.Join('\n', sections.Select(section => section.Link))}\n";
+        var index = $"{SharedRulesFirst}\n\n{preamble}\n\n{ConcernsHeading}\n\n{string.Join('\n', sections.Select(section => section.Link))}\n";
         return new(new(source), new(destination), index, sections);
     }
 
@@ -49,6 +52,12 @@ static class AiProjectInstructions
     {
         if (migration is null) return;
         var destination = migration.Destination.FullName;
+        if (migration.OriginalIndexHash is { } originalHash)
+        {
+            UpdateIndex(destination, migration.Index!, originalHash, operations);
+            actions.Add($"Updated the shared rules reference in {RelativePath}");
+            return;
+        }
         operations.CreateDirectoryFor(destination);
         if (migration.Index is null)
         {
@@ -61,6 +70,32 @@ static class AiProjectInstructions
         operations.WriteAllText(destination, migration.Index);
         actions.Add($"Split {Path.GetRelativePath(project.FullName, migration.Source.FullName).Replace('\\', '/')} into {RelativePath} and {RelativePath[..^3]}/");
     }
+
+    static Migration? PlanIndexUpdate(FileInfo destination, AiFileOperations operations)
+    {
+        operations.Ownership?.BeforeMutation(destination.FullName, "read");
+        var bytes = File.ReadAllBytes(destination.FullName);
+        var original = Encoding.UTF8.GetString(bytes);
+        if (original.Contains(GeneralRules, StringComparison.Ordinal) || !IsGeneratedIndex(original)) return null;
+        if (!bytes.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(original))) return null;
+
+        var newline = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        var start = original.StartsWith('\uFEFF') ? 1 : 0;
+        var index = original.Insert(start, $"{SharedRulesFirst}{newline}{newline}");
+        return new(destination, destination, index, [], AiCorpusSynchronizer.Hash(bytes));
+    }
+
+    static bool IsGeneratedIndex(string index) => index.Replace("\r\n", "\n", StringComparison.Ordinal).Contains(ConcernsHeading, StringComparison.Ordinal) &&
+        index.Contains($"]({PathPrefix}/", StringComparison.Ordinal);
+
+    static void UpdateIndex(string destination, string index, string originalHash, AiFileOperations operations) =>
+        operations.WriteAllBytesAtomically(destination, Encoding.UTF8.GetBytes(index), () =>
+        {
+            if (AiCorpusSynchronizer.Hash(File.ReadAllBytes(destination)) != originalHash)
+            {
+                throw new IOException($"'{RelativePath}' changed during synchronization. Run again to keep the latest project instructions.");
+            }
+        });
 
     static void RequireUsableName(string source, Section section)
     {
@@ -121,6 +156,6 @@ static class AiProjectInstructions
         return slug.ToString().Trim('-') is { Length: > 0 } result ? result : "instructions";
     }
 
-    internal sealed record Migration(FileInfo Source, FileInfo Destination, string? Index, Section[] Sections);
+    internal sealed record Migration(FileInfo Source, FileInfo Destination, string? Index, Section[] Sections, string? OriginalIndexHash = null);
     internal sealed record Section(FileInfo Path, string Content, string Link);
 }
