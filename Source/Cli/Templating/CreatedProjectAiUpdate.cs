@@ -63,13 +63,12 @@ public static class CreatedProjectAiUpdate
             return new CreatedProjectAiUpdateResult("using-install", [], "using the install at the project root.", "using-existing-install", ".");
         }
 
-        var configurationFile = Path.Combine(outputRoot, ConfigurationPath);
-        var comparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-
-        // Unknown (null) rendered files keep the sync; a known set that lacks the file means this run did not render it.
-        var rendered = renderedFiles?.Contains(configurationFile, comparer) ?? true;
-        var provenNew = renderedFiles?.Contains(configurationFile, comparer) == true && replacedFiles?.Contains(configurationFile, comparer) != true;
-        if (!File.Exists(configurationFile) || !rendered)
+        // The rendered file counts as the AI configuration only when its separator-normalized relative path is exactly
+        // .cratis/ai.json (ordinal, so a case alias is a different file). Unknown rendered files keep the sync.
+        var renderedConfiguration = renderedFiles?.FirstOrDefault(file => IsConfiguration(outputRoot, file));
+        var configurationFile = renderedConfiguration ?? Path.Combine(outputRoot, ".cratis", "ai.json");
+        var provenNew = renderedConfiguration is not null && replacedFiles?.Contains(renderedConfiguration, StringComparer.Ordinal) != true;
+        if (!File.Exists(configurationFile) || (renderedFiles is not null && renderedConfiguration is null))
         {
             return new CreatedProjectAiUpdateResult(
                 "skipped",
@@ -108,6 +107,9 @@ public static class CreatedProjectAiUpdate
                 $"running 'cratis ai update' in the created project failed: {error.Message}");
         }
     }
+
+    static bool IsConfiguration(string outputRoot, string file) =>
+        string.Equals(Path.GetRelativePath(outputRoot, file).Replace('\\', '/'), ConfigurationPath, StringComparison.Ordinal);
 
     static string? FindEnclosingInstall(string outputRoot)
     {
