@@ -44,22 +44,12 @@ internal sealed class AiMcpTomlDocument : IAiMcpDocument
         {
             RemoveTable([collection, id], required: true);
             RemoveTable([collection, id, "env"], required: false);
+            RemoveTable([collection, id, "http_headers"], required: false);
         }
         if (value is not null)
         {
-            TomlArray arguments = [.. value["args"]!.AsArray().Select(item => item!.GetValue<string>())];
-            var entry = new Dictionary<string, object>(StringComparer.Ordinal)
-            {
-                ["command"] = value["command"]!.GetValue<string>(),
-                ["args"] = arguments
-            };
             var separator = WithoutBom(_content).Length == 0 ? string.Empty : _newLine;
-            _content += $"{separator}[{collection}.{id}]{_newLine}{TomlSerializer.Serialize(entry).ReplaceLineEndings(_newLine)}";
-            if (value["env"] is JsonObject env && env.Count > 0)
-            {
-                var variables = env.ToDictionary(variable => variable.Key, variable => (object)variable.Value!.GetValue<string>(), StringComparer.Ordinal);
-                _content += $"[{collection}.{id}.env]{_newLine}{TomlSerializer.Serialize(variables).ReplaceLineEndings(_newLine)}";
-            }
+            _content += separator + Serialize(collection, id, value, _newLine);
         }
 
         // Inline parent tables and ambiguous dotted-key shapes must not be extended with invalid TOML.
@@ -71,6 +61,40 @@ internal sealed class AiMcpTomlDocument : IAiMcpDocument
     {
         if (_changed) _file.Apply(_content, operations);
     }
+
+    /// <summary>Renders the TOML tables for a Codex MCP member.</summary>
+    /// <param name="collection">The collection name.</param>
+    /// <param name="id">The member name.</param>
+    /// <param name="value">The member value.</param>
+    /// <param name="newLine">The line ending to write.</param>
+    /// <returns>The serialized member, including its trailing line ending.</returns>
+    internal static string Serialize(string collection, string id, JsonNode value, string newLine)
+    {
+        var table = $"{collection}.{id}";
+        if (value["url"] is JsonValue url && url.TryGetValue<string>(out var resource))
+        {
+            var remote = new Dictionary<string, object>(StringComparer.Ordinal) { ["url"] = resource };
+            return SerializeTable(table, remote, newLine) + SerializeSubtable(table, "http_headers", value, newLine);
+        }
+
+        TomlArray arguments = [.. value["args"]!.AsArray().Select(item => item!.GetValue<string>())];
+        var stdio = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["command"] = value["command"]!.GetValue<string>(),
+            ["args"] = arguments
+        };
+        return SerializeTable(table, stdio, newLine) + SerializeSubtable(table, "env", value, newLine);
+    }
+
+    static string SerializeSubtable(string table, string name, JsonNode value, string newLine)
+    {
+        if (value[name] is not JsonObject { Count: > 0 } members) return string.Empty;
+        var entries = members.ToDictionary(member => member.Key, member => (object)member.Value!.GetValue<string>(), StringComparer.Ordinal);
+        return SerializeTable($"{table}.{name}", entries, newLine);
+    }
+
+    static string SerializeTable(string table, Dictionary<string, object> entries, string newLine) =>
+        $"[{table}]{newLine}{TomlSerializer.Serialize(entries).ReplaceLineEndings(newLine)}";
 
     static IEnumerable<string> Parts(KeySyntax key) => new[] { Value(key.Key!) }.Concat(key.DotKeys.Select(item => Value(item.Key!)));
     static string Value(BareKeyOrStringValueSyntax key) => key is StringValueSyntax quoted ? quoted.Value! : ((BareKeySyntax)key).Key!.Text!;

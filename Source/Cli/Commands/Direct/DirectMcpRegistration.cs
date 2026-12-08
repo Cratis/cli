@@ -5,8 +5,6 @@ using System.Security.AccessControl;
 using System.Text.Json.Nodes;
 using Cratis.Cli.Commands.Ai;
 using Microsoft.Win32.SafeHandles;
-using Tomlyn;
-using Tomlyn.Model;
 
 namespace Cratis.Cli.Commands.Direct;
 
@@ -26,7 +24,7 @@ internal sealed record DirectMcpChange(string Client, string Path, string Member
 internal sealed record DirectMcpClientStatus(string Client, string? Path, string State, string? Detail);
 
 /// <summary>
-/// Plans registering, removing or inspecting the Direct stdio bridge in AI client configuration, owning only the
+/// Plans registering, removing or inspecting Direct MCP entries in AI client configuration, owning only the
 /// members it wrote, as recorded in a per-scope manifest.
 /// </summary>
 internal sealed class DirectMcpRegistration
@@ -73,27 +71,17 @@ internal sealed class DirectMcpRegistration
     /// <param name="args">The launch arguments after 'cratis'.</param>
     /// <returns>The plan.</returns>
     /// <exception cref="AiMcpConfigurationInvalid">When no client is selected or found, or a configuration file is unusable.</exception>
-    internal static DirectMcpRegistration Install(DirectMcpScope scope, DirectMcpLocations locations, IReadOnlyList<string> clients, IReadOnlyList<string> args)
-    {
-        var plan = new DirectMcpRegistration(scope, locations);
-        var selected = clients.Count > 0 ? Validate(clients) : [.. DirectMcpClients.All.Where(client => DirectMcpClients.IsPresent(client, scope, locations))];
-        if (selected.Count == 0)
-        {
-            throw new AiMcpConfigurationInvalid($"No supported MCP client configuration was found in the {Describe(scope)}; choose one with --client.");
-        }
-        var desired = new List<AiManagedMcpServer>();
-        foreach (var client in selected)
-        {
-            var rendered = DirectMcpClients.Render(client, scope, locations, args);
-            if (rendered.Entry is null) plan.Unsupported.Add($"{client}: {rendered.Unsupported}");
-            else desired.Add(rendered.Entry);
-        }
-        plan.NothingRegistrable = desired.Count == 0;
+    internal static DirectMcpRegistration Install(DirectMcpScope scope, DirectMcpLocations locations, IReadOnlyList<string> clients, IReadOnlyList<string> args) =>
+        Install(scope, locations, clients, client => DirectMcpClients.Render(client, scope, locations, args));
 
-        // An unsupported client's earlier registration is kept as it is rather than removed.
-        plan.Prepare([.. desired.Select(entry => entry.Harness)], desired);
-        return plan;
-    }
+    /// <summary>Plans registering the remote server for clients, updating registrations this command owns.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="locations">The locations to resolve against.</param>
+    /// <param name="clients">The clients; empty selects every client whose configuration exists.</param>
+    /// <param name="remote">The remote server.</param>
+    /// <returns>The plan.</returns>
+    internal static DirectMcpRegistration InstallRemote(DirectMcpScope scope, DirectMcpLocations locations, IReadOnlyList<string> clients, DirectMcpRemote remote) =>
+        Install(scope, locations, clients, client => DirectMcpClients.RenderRemote(client, scope, locations, remote));
 
     /// <summary>Plans removing the registrations this command owns.</summary>
     /// <param name="scope">The scope.</param>
@@ -183,8 +171,38 @@ internal sealed class DirectMcpRegistration
 
     static string Describe(DirectMcpScope scope) => scope == DirectMcpScope.User ? "home directory" : "project";
 
+    static DirectMcpRegistration Install(DirectMcpScope scope, DirectMcpLocations locations, IReadOnlyList<string> clients, Func<string, DirectMcpClientEntry> render)
+    {
+        var plan = new DirectMcpRegistration(scope, locations);
+        var selected = clients.Count > 0 ? Validate(clients) : [.. DirectMcpClients.All.Where(client => DirectMcpClients.IsPresent(client, scope, locations))];
+        if (selected.Count == 0)
+        {
+            throw new AiMcpConfigurationInvalid($"No supported MCP client configuration was found in the {Describe(scope)}; choose one with --client.");
+        }
+        var desired = new List<AiManagedMcpServer>();
+        foreach (var client in selected)
+        {
+            var rendered = render(client);
+            if (rendered.Entry is null) plan.Unsupported.Add($"{client}: {rendered.Unsupported}");
+            else desired.Add(rendered.Entry);
+        }
+        plan.NothingRegistrable = desired.Count == 0;
+
+        // An unsupported client's earlier registration is kept as it is rather than removed.
+        plan.Prepare([.. desired.Select(entry => entry.Harness)], desired);
+        return plan;
+    }
+
     static string Launch(AiManagedMcpServer entry)
     {
+        if (entry.Installed["url"] is JsonValue url && url.TryGetValue<string>(out var resource))
+        {
+            var headers = entry.Installed[entry.Harness == "codex" ? "http_headers" : "headers"] as JsonObject;
+            return headers?["X-Organization"] is JsonValue header && header.TryGetValue<string>(out var organization)
+                ? $"{resource} (X-Organization: {organization})"
+                : resource;
+        }
+
         var command = entry.Installed["args"] is JsonArray args
             ? ["cratis", .. args.Select(value => value!.GetValue<string>())]
             : entry.Installed["command"]!.AsArray().Select(value => value!.GetValue<string>());
@@ -196,10 +214,7 @@ internal sealed class DirectMcpRegistration
         if (value is null) return string.Empty;
         if (!path.EndsWith(".toml", StringComparison.Ordinal)) return new JsonObject { [id] = value.DeepClone() }.ToJsonString(_indented);
 
-        // The same serialization the Codex document appends, so the dry run shows the exact table.
-        TomlArray arguments = [.. value["args"]!.AsArray().Select(item => item!.GetValue<string>())];
-        var entry = new Dictionary<string, object>(StringComparer.Ordinal) { ["command"] = value["command"]!.GetValue<string>(), ["args"] = arguments };
-        return $"[{collection}.{id}]\n{TomlSerializer.Serialize(entry)}".TrimEnd();
+        return AiMcpTomlDocument.Serialize(collection, id, value, "\n").TrimEnd();
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]

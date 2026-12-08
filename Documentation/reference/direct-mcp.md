@@ -24,12 +24,12 @@ Direct accepts only a Cratis Identity sign-in; it no longer issues or accepts pe
 ## Registering the bridge in AI clients
 
 ```bash
-cratis direct mcp install [--client <CLIENTS>] [--scope user|project] [--url <ORIGIN>] [--tenant <TENANT> | --no-tenant] [--dry-run]
+cratis direct mcp install [--remote] [--client <CLIENTS>] [--scope user|project] [--url <ORIGIN>] [--tenant <TENANT> | --no-tenant] [--dry-run]
 cratis direct mcp status [--client <CLIENTS>] [--scope user|project]
 cratis direct mcp uninstall [--client <CLIENTS>] [--scope user|project] [--dry-run]
 ```
 
-`install` writes one stdio server entry named `cratis-direct` that runs `cratis direct mcp --url <origin> --tenant <tenant>`, or `cratis direct mcp --url <origin> --no-tenant` when there is no tenant. Both are always pinned, so a later `cratis direct use` does not redirect an existing registration; run `install` again to move it. Without options the origin and tenant are those of the active Direct login. `--url`, `--tenant` and `--no-tenant` choose them the same way they do for the bridge, so `--url` without a tenant option pins no tenant. A stored login for the pinned origin and tenant is required.
+By default, `install` writes one stdio server entry named `cratis-direct` that runs `cratis direct mcp --url <origin> --tenant <tenant>`, or `cratis direct mcp --url <origin> --no-tenant` when there is no tenant. Both are always pinned, so a later `cratis direct use` does not redirect an existing registration; run `install` again to move it. Without options the origin and tenant are those of the active Direct login. `--url`, `--tenant` and `--no-tenant` choose them the same way they do for the bridge, so `--url` without a tenant option pins no tenant. A stored login for the pinned origin and tenant is required.
 
 `--client` takes a comma-separated list of `claude`, `codex`, `copilot`, `cursor`, `opencode` and `pi`. Without it, `install` registers every client whose configuration file or directory already exists in the scope, `uninstall` removes every registration it recorded in the scope, and `status` reports every client. `--scope user` (the default) writes your own client configuration for every project; `--scope project` writes the current directory's configuration, which is shared with everyone using the repository.
 
@@ -52,6 +52,29 @@ Some registrations are reported as unsupported instead of guessed, and nothing i
 - **Copilot** means the VS Code integration. VS Code Insiders, non-default VS Code profiles and the standalone Copilot CLI are not registered.
 
 `install` fails without changing anything when none of the selected clients can be registered, or when it finds no client configuration and `--client` is not given.
+
+### Registering Direct's remote server
+
+Use `--remote` to let the MCP client connect to Direct and sign in with OAuth itself. This mode does not need `cratis direct login` or launch the CLI bridge.
+
+```bash
+cratis direct mcp install --remote --client claude
+```
+
+The entry uses `<origin>/mcp`. The origin comes from `--url`, then your active Direct configuration, then `https://app.cratis.direct`. To pin an organization, pass `--tenant <TENANT>` to write it as an `X-Organization` header. Without the header (including with `--no-tenant`), Direct uses your default organization.
+
+| Client | Remote `cratis-direct` entry | Organization header |
+|---|---|---|
+| Claude Code | `type: "http"` and `url` | `headers` |
+| Codex | `url` in `[mcp_servers.cratis-direct]` | `[mcp_servers.cratis-direct.http_headers]` |
+| Copilot in VS Code | `type: "http"` and `url` | `headers` |
+| Cursor | `url` | `headers` |
+
+In Claude Code, run `/mcp`, select `cratis-direct`, and choose **Authenticate**. For Codex, run `codex mcp login cratis-direct`. Follow the client's OAuth sign-in prompt and list its MCP tools to check the connection; Direct's tools start with `direct_`.
+
+Remote registration skips pi and OpenCode. pi needs separate OAuth settings in `mcp-adapter.json`, and Direct does not document remote OAuth sign-in for OpenCode. For these clients, omit `--remote` to register the bridge. There is no automatic fallback.
+
+An owned registration can switch between the two modes by running `install` again with or without `--remote` for the same client and scope. Use `--dry-run` to preview what would be written.
 
 ## Ownership and safety
 
