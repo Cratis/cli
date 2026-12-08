@@ -88,7 +88,7 @@ public static class ChronicleDocGenerator
             .AppendLine()
             .AppendLine("- **GitHub Copilot**: invoke the `chronicle-cli` skill")
             .AppendLine("- **Claude Code**: run the `/chronicle-cli` slash command")
-            .AppendLine("- **Any tool**: run `cratis llm-context` for a live JSON dump, or `cratis llm-context --schema` for the JSON Schema");
+            .AppendLine("- **Any tool**: run `cratis llm-context --index` for a compact index, `--topic <group>` for one group, `cratis llm-context` for the full JSON catalog, or `--schema` for its JSON Schema");
 
         return sb.ToString();
     }

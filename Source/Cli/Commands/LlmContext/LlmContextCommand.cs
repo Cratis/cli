@@ -112,7 +112,29 @@ public partial class LlmContextCommand : AsyncCommand<LlmContextSettings>
     /// <inheritdoc/>
     public override Task<int> ExecuteAsync(CommandContext context, LlmContextSettings settings, CancellationToken cancellationToken)
     {
-        Console.WriteLine(settings.Schema ? JsonSchema : BuildDescriptorJson());
+        var topic = settings.Topic;
+        if (HasConflictingModes(settings))
+        {
+            return Task.FromResult(WriteValidationError(settings.ResolveOutputFormat(), "Choose one of --schema, --index, --full or --topic."));
+        }
+
+        if (settings.Schema)
+        {
+            Console.WriteLine(JsonSchema);
+        }
+        else if (settings.Index)
+        {
+            WriteIndex(settings.ResolveOutputFormat());
+        }
+        else if (!string.IsNullOrEmpty(topic))
+        {
+            return Task.FromResult(WriteTopic(topic, settings.ResolveOutputFormat()));
+        }
+        else
+        {
+            Console.WriteLine(BuildDescriptorJson());
+        }
+
         return Task.FromResult(ExitCodes.Success);
     }
 
@@ -123,7 +145,11 @@ public partial class LlmContextCommand : AsyncCommand<LlmContextSettings>
     internal static string BuildDescriptorJson() =>
         JsonSerializer.Serialize(BuildDescriptor(), SerializerOptions);
 
-    static LlmContextDescriptor BuildDescriptor() => new()
+    /// <summary>
+    /// Builds the complete command catalog.
+    /// </summary>
+    /// <returns>The live command catalog.</returns>
+    internal static LlmContextDescriptor BuildDescriptor() => new()
     {
         Tool = "cratis",
         Version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "0.0.0",
@@ -169,6 +195,52 @@ public partial class LlmContextCommand : AsyncCommand<LlmContextSettings>
             PerCommand = BuildDiscoveredOutputAdvice(),
         },
     };
+
+    static bool HasConflictingModes(LlmContextSettings settings) =>
+        (settings.Schema ? 1 : 0) + (settings.Index ? 1 : 0) + (settings.Full ? 1 : 0) + (string.IsNullOrEmpty(settings.Topic) ? 0 : 1) > 1;
+
+    static void WriteIndex(string format)
+    {
+        var index = CommandIndex.From(BuildDescriptor());
+        if (string.Equals(format, OutputFormats.Json, StringComparison.Ordinal) || string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal))
+        {
+            OutputFormatter.WriteObject(format, index);
+        }
+        else
+        {
+            Console.WriteLine(index.AsText());
+        }
+    }
+
+    static int WriteTopic(string topic, string format)
+    {
+        var catalog = CatalogTopic.Find(BuildDescriptor(), topic, out var knownGroups);
+        if (catalog is null)
+        {
+            var names = string.Join(", ", knownGroups);
+            return WriteValidationError(format, $"No command group or command named '{topic}'.", $"Known groups: {names}. Run 'cratis llm-context --index'.");
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(catalog, SerializerOptions));
+        return ExitCodes.Success;
+    }
+
+    static int WriteValidationError(string format, string message, string? suggestion = null)
+    {
+        // The formatter uses Spectre for non-JSON errors; keep those off catalog stdout too.
+        var previousConsole = AnsiConsole.Console;
+        try
+        {
+            AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(Console.Error) });
+            OutputFormatter.WriteError(format, message, suggestion, ExitCodes.ValidationErrorCode);
+        }
+        finally
+        {
+            AnsiConsole.Console = previousConsole;
+        }
+
+        return ExitCodes.ValidationError;
+    }
 
     static IReadOnlyList<OptionDescriptor> EventStoreOptions() =>
     [
