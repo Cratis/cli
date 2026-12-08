@@ -6,7 +6,7 @@ description: Run the specifications a Screenplay model declares with cratis spec
 `cratis specs` runs the specifications a Screenplay model declares and reports which ones hold. It answers a different question from [`cratis screenplay validate`](screenplay.md): validate asks whether the model binds, while `specs` executes each `Given`/`When`/`Then` example against the Screenplay reference evaluator and reports pass, fail or unsupported.
 
 ```bash
-cratis specs [PATH] [--filter ADDRESS_OR_ID] [--format text|json]
+cratis specs [PATH] [--filter ADDRESS_OR_ID] [--format text|json] [--verbose]
 ```
 
 ```bash
@@ -31,6 +31,7 @@ The run itself is the Screenplay library's own reference evaluator, reached thro
 | Option | Description |
 |---|---|
 | `--filter <ADDRESS_OR_ID>` | Run one specification instead of all of them. Takes its exact, case-sensitive dotted address or its exact semantic id. |
+| `--verbose` | Opt in to the evaluator's verbose report. The CLI sends `verbose: true` on every page of the run and reports what comes back. It needs a Screenplay MCP whose `run-specifications` tool advertises a `verbose` parameter; if the one embedded in the CLI does not, the run is refused with exit `2` and a message asking you to upgrade the CLI. Without the flag the request and the report are unchanged. |
 | `--format <FORMAT>` | `text` (the default, even when redirected) or `json`, case-sensitive. `--format json` writes the report as one compact line. |
 | `-o/--output <FORMAT>` | `plain` writes one line per specification; `table` keeps the default full text detail. `json` indents the report; `json-compact` writes one line. If both this and `--format` are given, they must agree. |
 

@@ -42,13 +42,22 @@ internal sealed record SpecificationRun(JsonObject Json, SpecificationReport Rep
     static readonly string[] _fields =
         ["sourceRevision", "outcome", "discovered", "selected", "executed", "passed", "failed", "unsupported", "diagnostics", "planIssues", "results"];
 
-    internal static SpecificationRun Of(string target, string? filter, CancellationToken cancellationToken)
+    internal static SpecificationRun Of(string target, string? filter, CancellationToken cancellationToken) =>
+        Of(target, filter, false, new ScreenplayMcpRunner(), cancellationToken);
+
+    internal static SpecificationRun Of(string target, string? filter, bool verbose, IScreenplayMcpRunner runner, CancellationToken cancellationToken)
     {
         var opened = Opened(target);
         var path = Path.GetFullPath(target);
         var root = AiProjectPaths.PhysicalRoot(Directory.Exists(path) ? path : Path.GetDirectoryName(path)!);
-        using var session = new ScreenplayMcpSession(new ScreenplayMcpRunner(), root);
+        using var session = new ScreenplayMcpSession(runner, root);
         session.Initialize();
+        if (verbose && !session.Advertises("run-specifications", "verbose"))
+        {
+            throw new ScreenplayModelReadRefused(
+                "--verbose needs a Screenplay MCP whose run-specifications tool accepts a verbose parameter, and the one embedded in this CLI does not advertise it. Upgrade the CLI to a version that bundles it, or run without --verbose.");
+        }
+
         session.Call("open-workspace", opened);
 
         var items = new JsonArray();
@@ -58,7 +67,7 @@ internal sealed record SpecificationRun(JsonObject Json, SpecificationReport Rep
         do
         {
             cancellationToken.ThrowIfCancellationRequested();
-            run = session.CallForReport("run-specifications", Selection(filter, offset, revision));
+            run = session.CallForReport("run-specifications", Selection(filter, offset, revision, verbose));
 
             // An unbound model reports its diagnostics with no page of results at all.
             if (!run.TryGetProperty("page", out var page) || page.ValueKind != JsonValueKind.Object) break;
@@ -89,11 +98,12 @@ internal sealed record SpecificationRun(JsonObject Json, SpecificationReport Rep
         return new { workspaceJson = Encoding.UTF8.GetString(ScreenplayWorkspaceSerializer.Serialize(workspace)) };
     }
 
-    static Dictionary<string, object> Selection(string? filter, int offset, string? revision)
+    static Dictionary<string, object> Selection(string? filter, int offset, string? revision, bool verbose)
     {
         var selection = new Dictionary<string, object>(StringComparer.Ordinal) { ["offset"] = offset, ["limit"] = Page };
         if (filter is not null) selection["specification"] = filter;
         if (revision is not null) selection["expectedSourceRevision"] = revision;
+        if (verbose) selection["verbose"] = true;
         return selection;
     }
 

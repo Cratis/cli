@@ -43,6 +43,32 @@ internal sealed class ScreenplayMcpSession : IDisposable
         _requests.Add("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
     }
 
+    internal bool Advertises(string tool, string parameter)
+    {
+        string? cursor = null;
+        do
+        {
+            var page = Request("tools/list", cursor is null ? new { } : new { cursor });
+            if (page.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var candidate in tools.EnumerateArray())
+                {
+                    if (candidate.TryGetProperty("name", out var name) && name.GetString() == tool)
+                    {
+                        return candidate.TryGetProperty("inputSchema", out var schema) &&
+                            schema.TryGetProperty("properties", out var properties) &&
+                            properties.ValueKind == JsonValueKind.Object &&
+                            properties.TryGetProperty(parameter, out _);
+                    }
+                }
+            }
+
+            cursor = page.TryGetProperty("nextCursor", out var next) && next.ValueKind == JsonValueKind.String ? next.GetString() : null;
+        }
+        while (cursor is not null);
+        return false;
+    }
+
     internal JsonElement Call(string name, object arguments, bool allowAuthoringRefusal = false)
     {
         var result = Request("tools/call", new { name, arguments });

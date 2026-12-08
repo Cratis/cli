@@ -118,5 +118,8 @@ public sealed class ScreenplayBinding(ISemanticModelCompiler compiler)
             (ScreenplayDiagnosticSeverity)(int)diagnostic.Severity,
             diagnostic.Code,
             diagnostic.Message,
-            diagnostic.Location.Path is null ? null : $"{diagnostic.Location.Path}({diagnostic.Location.Line},{diagnostic.Location.Column})");
+            diagnostic.Location.Path is null ? null : $"{diagnostic.Location.Path}({diagnostic.Location.Line},{diagnostic.Location.Column})")
+        {
+            Guidance = ScreenplayDiagnosticGuidance.Of(diagnostic)
+        };
 }

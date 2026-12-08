@@ -163,7 +163,10 @@ public sealed class ScreenplayValidation : IScreenplayValidation
             (ScreenplayDiagnosticSeverity)(int)diagnostic.Severity,
             diagnostic.Code,
             diagnostic.Message,
-            path is null ? null : $"{path}({diagnostic.Location.Line},{diagnostic.Location.Column})");
+            path is null ? null : $"{path}({diagnostic.Location.Line},{diagnostic.Location.Column})")
+        {
+            Guidance = ScreenplayDiagnosticGuidance.Of(diagnostic)
+        };
 
     static int CountScopedDocuments(string targetPath)
     {
