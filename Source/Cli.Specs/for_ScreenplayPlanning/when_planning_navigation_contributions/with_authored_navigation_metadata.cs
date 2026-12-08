@@ -1,8 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace Cratis.Cli.for_ScreenplayPlanning.when_planning_navigation_contributions;
 
 public class with_authored_navigation_metadata : given.a_navigation_contribution
@@ -18,5 +16,5 @@ public class with_authored_navigation_metadata : given.a_navigation_contribution
     void should_carry_the_metadata_in_the_planned_scene() => new[] { "\"id\":\"work-items\"", "\"icon\":\"work\"", "\"presentation\":\"rail\"", "\"group\":\"work\"", "https://example.com" }
         .All(text => Scene(_results[0]).Contains(text, StringComparison.Ordinal)).ShouldBeTrue();
 
-    static string Scene(ScreenplayRenderPlan plan) => Encoding.UTF8.GetString(plan.Artifacts.Artifacts.Single(artifact => string.Equals(artifact.RelativePath, "scene.json", StringComparison.Ordinal)).Bytes.AsSpan());
+    static string Scene(ScreenplayRenderPlan plan) => CompactScene.From(plan);
 }

@@ -65,7 +65,7 @@ public class when_planning_the_screen_composition_corpus : Specification
     [Fact] void should_emit_the_renamed_details_query_specification() => ArtifactText.ShouldContain("when_showing_renamed_details_is_queried");
 
     string ArtifactText => Encoding.UTF8.GetString([.. _result.Artifacts.Artifacts.SelectMany(_ => _.Bytes)]);
-    string SceneText => Encoding.UTF8.GetString(_result.Artifacts.Artifacts.Single(_ => _.RelativePath == "scene.json").Bytes.AsSpan());
+    string SceneText => CompactScene.From(_result);
     IEnumerable<JsonElement> CloseActions()
     {
         var found = new List<JsonElement>();
