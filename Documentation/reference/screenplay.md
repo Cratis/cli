@@ -1129,6 +1129,10 @@ cratis screenplay validate ./plays --check navigation --check field-origins --ex
 
 `--warnaserror` is an alias of `--warnings-as-errors`; both fail on compiler and completeness warnings with exit `5`. Unknown options fail with exit `5` rather than being ignored.
 
+### Mistyped commands
+
+The canonical commands are `cratis screenplay validate [PATH]` to validate and `cratis specs [PATH]` to run specifications. A few natural guesses are not commands: `cratis validate`, `cratis screenplay test` and `cratis screenplay ./plays` (a path where a subcommand belongs). They still fail with the usual unknown-command error and the same exit code, and the CLI adds one `Did you mean: cratis screenplay validate [PATH]` (or `cratis specs [PATH]`) line to the error output. The hint is advice, not an alias: nothing runs, and other misspellings only get the framework's own nearest-name suggestion.
+
 ### Declared validation gate
 
 Commit `screenplay.json` at your model root to share a validation gate with the standalone `screenplay` tool:
