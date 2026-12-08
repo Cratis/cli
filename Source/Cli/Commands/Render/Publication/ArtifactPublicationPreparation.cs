@@ -82,13 +82,14 @@ internal static class ArtifactPublicationPreparation
     }
 
     static ManagedArtifact[] RetainedArtifacts(ArtifactPublicationRequest request, ArtifactManifest? previous) =>
-        request.Selection is null ? [] : [.. (previous?.Artifacts ?? []).Where(artifact =>
-            !request.Plan.Artifacts.Any(planned => planned.RelativePath == artifact.Path) && !IsSelected(artifact, request))];
+        [.. (previous?.Artifacts ?? []).Where(artifact =>
+            !request.Plan.Artifacts.Any(planned => planned.RelativePath == artifact.Path) &&
+            ((request.Selection is not null && !IsSelected(artifact, request)) || !request.Exclusions.IsDefaultOrEmpty))];
 
     static ArtifactManifest NextManifest(ArtifactPublicationRequest request, ImmutableArray<PlannedArtifact> artifacts, ManagedArtifact[] retained)
     {
         var next = ArtifactManifest.From(request.Plan, request.SemanticAddresses, artifacts);
-        return request.Selection is null ? next : next with { Artifacts = [.. next.Artifacts.Concat(retained).OrderBy(artifact => artifact.Path, StringComparer.Ordinal)] };
+        return retained.Length == 0 ? next : next with { Artifacts = [.. next.Artifacts.Concat(retained).OrderBy(artifact => artifact.Path, StringComparer.Ordinal)] };
     }
 
     static ArtifactPublicationAnalysis AnalyzeArtifacts(ArtifactPublicationRequest request, PreviousPublication previous, NextPublication next)
@@ -112,7 +113,8 @@ internal static class ArtifactPublicationPreparation
         var excluded = unsafePaths.Concat(removals).Concat(planned.Keys).ToHashSet(StringComparer.Ordinal);
         AnalyzeStale(
             destination,
-            previousByPath.Values.Where(_ => !excluded.Contains(_.Path) && (request.Selection is null || IsSelected(_, request))),
+            previousByPath.Values.Where(_ => !excluded.Contains(_.Path) && (request.Selection is null || IsSelected(_, request)) &&
+                !next.Retained.Any(retained => retained.Path == _.Path)),
             decisions);
         return CompleteAnalysis(request, previous, next, decisions);
     }
@@ -187,8 +189,9 @@ internal static class ArtifactPublicationPreparation
             PreviousManifestJson = previous.Json,
             BaseManifestSha256 = previous.Bytes is null ? null : ArtifactPublicationStorage.Hash(previous.Bytes),
             Changes = changes,
-            Orphaned = [.. next.Retained.Where(artifact => artifact.Sources.Any(id => request.SemanticAddresses.Resolve(id).Kind == "unknown"))
-                .Select(artifact => artifact.Path).Order(StringComparer.Ordinal)]
+            Orphaned = request.Exclusions.IsDefaultOrEmpty
+                ? [.. next.Retained.Where(artifact => artifact.Sources.Any(id => request.SemanticAddresses.Resolve(id).Kind == "unknown")).Select(artifact => artifact.Path).Order(StringComparer.Ordinal)]
+                : []
         };
 
         return new(prepared, verdicts, decisions.Refusals);

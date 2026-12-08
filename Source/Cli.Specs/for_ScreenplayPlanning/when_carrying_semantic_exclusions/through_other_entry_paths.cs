@@ -8,12 +8,10 @@ namespace Cratis.Cli.for_ScreenplayPlanning.when_carrying_semantic_exclusions;
 
 public class through_other_entry_paths : given.an_excluded_slice
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task should_carry_real_exclusions_from_a_file_to_stage_evidence(bool strict)
+    [Fact]
+    public async Task should_carry_real_exclusions_from_a_file_to_stage_evidence()
     {
-        var result = await _planning.Plan(new(_file, "Projects", "cratis") { Strict = strict }, CancellationToken.None);
+        var result = await _planning.Plan(new(_file, "Projects", "cratis"), CancellationToken.None);
         result.Success.ShouldBeTrue();
         var request = _requests.Single();
         var feature = request.Model.Application.Modules.Single().Features.Single();
@@ -26,18 +24,9 @@ public class through_other_entry_paths : given.an_excluded_slice
         report.ShouldContain(exclusion.Address);
         report.ShouldContain(exclusion.Diagnostics[0].Code);
         result.Artifacts.Artifacts.Any(artifact => artifact.Sources.Contains(feature.Id) && Text(artifact).Contains("// Differs from Screenplay: Projects/Registration/Removed excluded (PLAY0268)", StringComparison.Ordinal)).ShouldBeTrue();
-        if (strict)
-        {
-            var inventory = result.Artifacts.Inventory;
-            inventory.ShouldNotBeNull();
-            inventory.Constructs.ShouldNotBeEmpty();
-            inventory.Constructs.Any(entry => entry.SemanticLocator.Parts.Any(part => part.Key == "Removed")).ShouldBeFalse();
-        }
-        else
-        {
-            // Stage 6.4.1 does not infer an inventory without the identity catalog supplied in strict mode.
-            result.Artifacts.Inventory.ShouldBeNull();
-        }
+
+        // Stage 6.4.1 does not infer an inventory without the identity catalog supplied in strict mode.
+        result.Artifacts.Inventory.ShouldBeNull();
     }
 
     [Theory]

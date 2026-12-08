@@ -130,7 +130,7 @@ public class RenderSettings : ScreenplayDiagnosticSettings
     /// Gets or sets a value indicating whether strict render acceptance is required after safe publication.
     /// </summary>
     [CommandOption("--strict")]
-    [Description("Require strict acceptance after safe publication. Exit precedence: errors 1/5/10 > strict_unaccepted 9 > changes_pending 6 > success 0; report all applicable conditions. --check never writes.")]
+    [Description("Require strict acceptance after safe publication, and refuse the render when Screenplay binding excludes any slice or specification (original PLAY codes, exit 5). Exit precedence: errors 1/5/10 > strict_unaccepted 9 > changes_pending 6 > success 0; report all applicable conditions. --check never writes.")]
     public bool Strict { get; set; }
 
     /// <summary>

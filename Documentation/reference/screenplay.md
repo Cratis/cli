@@ -208,6 +208,10 @@ Upgrade every copy of the CLI that renders the destination, including CI, before
 |---|---|
 | `CLI-RENDER-025` | A file the migration must delete changed after the migration evidence was taken, or cannot be removed safely. Render and `--check` exit 5 and nothing is written or deleted. A file that changes during publication is kept and the rest of the publication is rolled back. A recovery whose backup of a deleted file no longer matches its verified hash refuses, restores nothing and names the journal and backup to inspect and clear. |
 | `CLI-RENDER-026` | The read model cannot be migrated: `--scope` was given, no destination or ownership manifest, an unknown read model, no or several managed classic reducers for it, a reducer Stage cannot migrate, or a managed reducer that was edited (even with `--force`). Exit 5; nothing is published. |
+| `CLI-RENDER-036` | The Axon target refuses a model with excluded slices until Stage.Axon supports exclusions. |
+| `CLI-RENDER-037` | A slice or specification was excluded from the render because Screenplay binding refused it. Warning; the message names the unit, the codes and the remedy. |
+| `CLI-RENDER-038` | Summary of the excluded slices and specifications. Informational. |
+| `CLI-RENDER-039` | `--scope` names an excluded unit that does not resolve to a healthy module, feature or slice. Exits with 5. |
 
 Stage's own refusals for a reducer it cannot migrate (`STAGE-REDUCER-001` to `STAGE-REDUCER-004`) surface as render diagnostics and exit 5, like other Stage refusals.
 
@@ -224,7 +228,7 @@ cratis render ./plays --name Shop --destination ./out --scope Orders.Placing --c
 
 [Release-baseline warnings](#release-baseline-warnings) cover the whole application, including admitted event revisions outside the selected scopes.
 
-The entire source set must compile and bind. In default mode, execution-plan (`PLAN-*`) problems that belong to a slice, selected or not, are reported as warnings for every target (for example `PLAN-UNSUPPORTEDEVENTCONTEXT`), and the model still goes to the renderer, which may refuse the slice with its own `STAGE-*` diagnostic. With `--strict`, problems in selected slices refuse the render. Problems in application-level declarations, or that cannot be attributed to a slice, always block. When the selected module or feature no longer contains any slices, execution admission covers application-level declarations only; unrelated slice problems remain warnings, so they do not prevent removing that scope's previously owned artifacts. Renderer (`STAGE-ESM-*`) refusals in unselected slices do not block a scoped render: Stage admits and renders only the selected slices. Shared concepts and composite types referenced by those slices are included. Authored XML documentation and shared policy artifacts have the same bytes as in a full render. Unknown addresses report `CLI-RENDER-011`, including existing sibling names at the first unmatched level. An address that names both a feature and a slice reports `CLI-RENDER-012`. Both exit with 5.
+The source set must compile and bind. In default mode, slices that Screenplay binding refuses are excluded instead (see [Rendering with excluded slices](#rendering-with-excluded-slices)); with `--strict` they refuse the render. In default mode, execution-plan (`PLAN-*`) problems that belong to a slice, selected or not, are reported as warnings for every target (for example `PLAN-UNSUPPORTEDEVENTCONTEXT`), and the model still goes to the renderer, which may refuse the slice with its own `STAGE-*` diagnostic. With `--strict`, problems in selected slices refuse the render. Problems in application-level declarations, or that cannot be attributed to a slice, always block. When the selected module or feature no longer contains any slices, execution admission covers application-level declarations only; unrelated slice problems remain warnings, so they do not prevent removing that scope's previously owned artifacts. Renderer (`STAGE-ESM-*`) refusals in unselected slices do not block a scoped render: Stage admits and renders only the selected slices. Shared concepts and composite types referenced by those slices are included. Authored XML documentation and shared policy artifacts have the same bytes as in a full render. Unknown addresses report `CLI-RENDER-011`, including existing sibling names at the first unmatched level. An address that names both a feature and a slice reports `CLI-RENDER-012`. Both exit with 5.
 
 The application scaffold and default Scene belong to Application scope. A scoped plan excludes both. When the destination has **no ownership manifest**, publication adds the plain application scaffold, using the same application name, project name and root namespace as a full render; it does not add a default Scene. Once a manifest exists, scoped publication leaves the existing scaffold alone.
 
@@ -281,9 +285,20 @@ Revision verification detects content inconsistency, not authenticity. Import do
 | `--file-header-file <FILE>` | Text file whose lines form the file header, as for `--file-header`. An empty file means no header; a missing file is reported as `not_found`. |
 | `--force` | Replace a modified active file already owned by the manifest. It never authorizes an unmanaged overwrite or deletion of a modified stale file. With `--check`, evaluate that forced render without writing. |
 | `--check` | Plan normally and check publication against the real destination without writing or recovering. Exit 0 when artifacts and the ownership manifest are current, 6 when writes, deletions or a manifest rewrite are pending, 9 for strict acceptance failure, 5 for planning failures, publication refusals, or pending recovery, or 10 for unexpected failures. Existing errors take precedence. |
-| `--strict` | Fail acceptance on Stage's typed degradation evidence after publishing safe artifacts, removals and reports. Returns 9 (`strict_unaccepted`) unless an existing error takes precedence. With `--check`, writes nothing; strict failure outranks pending changes. See [Strict rendering](#strict-rendering). |
+| `--strict` | Fail acceptance on Stage's typed degradation evidence after publishing safe artifacts, removals and reports. Returns 9 (`strict_unaccepted`) unless an existing error takes precedence. Also refuses the render, with exit 5 and nothing published, when Screenplay binding would exclude any slice or specification. With `--check`, writes nothing; strict failure outranks pending changes. See [Strict rendering](#strict-rendering). |
 
 Rendering overrides must be dot-separated C# identifiers without paths, empty segments, surrounding whitespace, or reserved keywords. Invalid names produce the blocking `CLI-RENDER-002` diagnostic and no artifacts are published. Plain-source `--name` retains its existing single-identifier requirement.
+
+### Rendering with excluded slices
+
+In default mode the Cratis target renders the part of the model that Screenplay binding admits. Each slice or specification that binding refuses is excluded, together with anything that depends on it, and the render continues with the rest.
+
+- Each exclusion reports one `CLI-RENDER-037` warning that names the unit, the Screenplay diagnostic codes and a remedy, followed by one `CLI-RENDER-038` summary such as `Excluded 1 of 3 slices`.
+- The destination receives an `UNSUPPORTED.md` entry for each exclusion and a `ScreenplayExclusions.g.cs` file next to the affected feature.
+- While a render has any exclusions, publication deletes no stale file: every previously owned file that is no longer planned is kept and stays in the ownership manifest unchanged. Planned files overwrite as in any render. The next render without exclusions removes the stale files.
+- A `--scope` that names an excluded unit reports `CLI-RENDER-039` and exits with 5.
+- `--strict` refuses the render with the original Screenplay codes (for example `PLAY0268`), exits with 5 and publishes nothing.
+- The Axon target does not support exclusions yet. It keeps refusing a model with exclusions with `CLI-RENDER-036` until Stage.Axon supports them.
 
 ### Strict rendering
 

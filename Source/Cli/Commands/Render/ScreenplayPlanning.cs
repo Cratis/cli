@@ -119,7 +119,7 @@ internal sealed partial class ScreenplayPlanning(
 
         var compilation = workspace?.Compilation is { Success: true } saved
             ? new AdmissibleCompilationResult(saved, [])
-            : SemanticCompilationSupport.Compile(compiler, request.ApplicationName, request.Documents);
+            : SemanticCompilationSupport.Compile(compiler, request.ApplicationName, request.Documents, request.Strict);
         return PlanCompiled(request, compilation.Compilation, workspace, baseline, cancellationToken, compilation.Exclusions);
     }
 
@@ -163,7 +163,8 @@ internal sealed partial class ScreenplayPlanning(
         }
 
         var addresses = SemanticAddressIndex.From(compilation.Value!.Model.Application, request.Scope.Length > 0);
-        var selection = RenderSelection.Resolve(request.Scope, addresses, diagnostics);
+        var scopes = RenderExclusionDiagnostics.RejectExcludedScopes(request.Scope, exclusions, addresses, diagnostics);
+        var selection = RenderSelection.Resolve(scopes, addresses, diagnostics);
         if (diagnostics.Exists(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error))
         {
             return new(count, diagnostics, null);
@@ -197,9 +198,11 @@ internal sealed partial class ScreenplayPlanning(
             var selectedExclusions = SelectedExclusions(selection, exclusions, addresses);
             var artifacts = target!.Plan(compilation.Value, execution.Plan!, request.ProjectName, request.RootNamespace, compilation.ImplementationRequirements, contents, compilation.TypedContextDescriptors, request.AttachmentDiagnostics, diagnostics, scene, selection, request.ApprovedPackages, releaseBaseline, inputs.Input, inputs.Migrations, request.FileHeader, request.Strings, request.Strict, request.RepositoryRoot, request.ModelRoot, inputs.ProfileVersion, request.Destination, selectedExclusions);
             cancellationToken.ThrowIfCancellationRequested();
-            return RenderedPlan(count, diagnostics, artifacts, compilation.Value) with
+            diagnostics.AddRange(RenderExclusionDiagnostics.Describe(selectedExclusions, addresses.Slices.Count()));
+            return RenderedPlan(count, diagnostics, artifacts, compilation.Value, selectedExclusions) with
             {
                 SemanticAddresses = addresses,
+                Exclusions = exclusions.IsDefault ? [] : exclusions,
                 Selection = selection,
                 ScaffoldOptions = ScaffoldOptionsOrNull(target, compilation.Value.Model.Application.Name, request, inputs.Input, scene, inputs.ProfileVersion),
                 Target = target
@@ -320,8 +323,8 @@ internal sealed partial class ScreenplayPlanning(
         return degraded.Success ? degraded : execution;
     }
 
-    static ScreenplayRenderPlan RenderedPlan(int count, List<ScreenplayDiagnostic> planningDiagnostics, ArtifactRenderPlan artifacts, SemanticCompilation compilation) =>
-        new(count, [.. planningDiagnostics, .. artifacts.Diagnostics.Select(diagnostic => CratisRenderAdmission.Map(diagnostic, compilation))], artifacts)
+    static ScreenplayRenderPlan RenderedPlan(int count, List<ScreenplayDiagnostic> planningDiagnostics, ArtifactRenderPlan artifacts, SemanticCompilation compilation, ImmutableArray<SemanticExclusion> exclusions = default) =>
+        new(count, [.. planningDiagnostics, .. RenderExclusionDiagnostics.WithoutDuplicates(artifacts.Diagnostics, exclusions).Select(diagnostic => CratisRenderAdmission.Map(diagnostic, compilation))], artifacts)
         {
             PlanningDiagnostics = [.. planningDiagnostics]
         };

@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
+using Cratis.Screenplay.Semantics;
 using Cratis.Stage.Contracts.Rendering;
 using Cratis.Stage.Rendering.Cratis;
 
@@ -61,6 +63,11 @@ internal sealed record ArtifactPublicationRequest(ArtifactRenderPlan Plan, strin
     /// Gets the current model's semantic declaration addresses.
     /// </summary>
     public SemanticAddressIndex SemanticAddresses { get; init; } = SemanticAddressIndex.Empty;
+
+    /// <summary>
+    /// Gets every exclusion of the compiled model; files an excluded unit rendered earlier stay managed.
+    /// </summary>
+    public ImmutableArray<SemanticExclusion> Exclusions { get; init; } = [];
 
     /// <summary>
     /// Gets the resolved scope selection, or null for the application.
