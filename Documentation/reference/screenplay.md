@@ -286,6 +286,8 @@ Revision verification detects content inconsistency, not authenticity. Import do
 | `--force` | Replace a modified active file already owned by the manifest. It never authorizes an unmanaged overwrite or deletion of a modified stale file. With `--check`, evaluate that forced render without writing. |
 | `--check` | Plan normally and check publication against the real destination without writing or recovering. Exit 0 when artifacts and the ownership manifest are current, 6 when writes, deletions or a manifest rewrite are pending, 9 for strict acceptance failure, 5 for planning failures, publication refusals, or pending recovery, or 10 for unexpected failures. Existing errors take precedence. |
 | `--strict` | Fail acceptance on Stage's typed degradation evidence after publishing safe artifacts, removals and reports. Returns 9 (`strict_unaccepted`) unless an existing error takes precedence. Also refuses the render, with exit 5 and nothing published, when Screenplay binding would exclude any slice or specification. With `--check`, writes nothing; strict failure outranks pending changes. See [Strict rendering](#strict-rendering). |
+| `--summary` | Opt in to a concise text view of a check or publication: destination, counts, and only the writes, deletions, refusals and a pending manifest rewrite; unchanged files are skipped. `-q` and explicit `-o json` or `-o json-compact` take precedence and keep their output. Without it, output is unchanged. |
+| `--verbose` | With `--summary`, add before and after hashes and semantic sources to each listed row. Has no effect without `--summary`. |
 
 Rendering overrides must be dot-separated C# identifiers without paths, empty segments, surrounding whitespace, or reserved keywords. Invalid names produce the blocking `CLI-RENDER-002` diagnostic and no artifacts are published. Plain-source `--name` retains its existing single-identifier requirement.
 
@@ -549,6 +551,16 @@ Refusals name directory collisions, unmanaged files, user-modified managed files
 The check receipt uses the publication receipt's `schemaVersion`, path, and hash fields. For an unchanged artifact, the before and after hashes match. A refused path may omit hashes that could not be observed safely. The separate `manifest` hashes describe the prior bytes and proposed manifest, never a manifest written by the check. A real render rewrites the manifest whenever its bytes differ, so a manifest-only difference (for example after a CLI or renderer upgrade, or a non-canonical manifest) also exits 6.
 
 With `--force --check`, a modified active managed file is evaluated as a write instead of a refusal. This never changes the file and still refuses unmanaged overwrites and modified stale deletions. Pending recovery is always a refusal: run render without `--check` to recover it. Table output lists verdicts and refusal reasons; quiet output emits no receipt or summary and communicates the verdict through the exit code.
+
+### Read a check concisely
+
+The default check output in a terminal lists every artifact verdict, and automatic JSON carries the full receipt. For a human or an agent that only needs the outcome, opt in to the concise view and keep the exit code as the verdict:
+
+```bash
+cratis render ./Model --name App --destination ./src/App --check --summary --min-severity warning
+```
+
+It prints the destination, one counts line, then one row per write, deletion or refusal with its reason, and a `manifest:` row when only the ownership manifest would change. Unchanged artifacts are skipped. Add `--verbose` for before and after hashes and semantic sources. `--summary` also shortens a normal render to its counts and the writes and deletions it performed. The exit codes, diagnostics on stderr and files written are the same. Scripts and CI that parse the result should keep `-o json` or `-o json-compact`, which are unaffected by `--summary`; `-q` also keeps its behavior.
 
 ### Release-baseline warnings
 
@@ -1117,6 +1129,10 @@ cratis screenplay validate ./plays --check navigation --check field-origins --ex
 
 `--warnaserror` is an alias of `--warnings-as-errors`; both fail on compiler and completeness warnings with exit `5`. Unknown options fail with exit `5` rather than being ignored.
 
+### Mistyped commands
+
+The canonical commands are `cratis screenplay validate [PATH]` to validate and `cratis specs [PATH]` to run specifications. A few natural guesses are not commands: `cratis validate`, `cratis screenplay test` and `cratis screenplay ./plays` (a path where a subcommand belongs). They still fail with the usual unknown-command error and the same exit code, and the CLI adds one `Did you mean: cratis screenplay validate [PATH]` (or `cratis specs [PATH]`) line to the error output. The hint is advice, not an alias: nothing runs, and other misspellings only get the framework's own nearest-name suggestion.
+
 ### Declared validation gate
 
 Commit `screenplay.json` at your model root to share a validation gate with the standalone `screenplay` tool:
@@ -1259,6 +1275,16 @@ Stage diagnostics in validation, `render` and `render --check` resolve semantic 
 | An unexpected failure occurs | `10` (`unexpected_error`) | Unexpected error. |
 
 These are the Cratis CLI's exit codes, not the standalone `screenplay` tool's codes. With `--scope`, the validation result covers only the reported diagnostics; whole-application counts remain separate.
+
+### Reading the summary and the diagnostics
+
+JSON validation writes two streams: the summary object on stdout and the diagnostic records on stderr. Capture them separately and parse each on its own:
+
+```bash
+cratis screenplay validate ./plays --executable -o json-compact --min-severity warning >summary.json 2>diagnostics.json
+```
+
+Use `diagnosticCount` in `summary.json` for the number of diagnostics the compiler found. It is counted before `--min-severity` filtering and always agrees with `diagnostics` on stdout, which remains a number for compatibility (`diagnosticCount` was added beside it; nothing was renamed). Read the diagnostic records themselves from stderr, where `--min-severity` applies and a `suppressed` count reports what was hidden; target admission diagnostics stay under `targetAdmission` as before. Stderr can be empty or hold separate diagnostic and error records, so never merge the streams before parsing.
 
 ## Where a Screenplay comes from
 
