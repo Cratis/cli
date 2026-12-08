@@ -48,6 +48,23 @@ internal static class ArtifactPublicationRecovery
         return true;
     }
 
+    /// <summary>
+    /// Refuses to continue under <c language="text">--keep-scaffold-edits</c> while an interrupted publication awaits recovery,
+    /// because recovery would restore or delete files the user edited since the interruption before they could be kept.
+    /// </summary>
+    /// <param name="destination">The publication destination.</param>
+    /// <exception cref="UnsafeArtifactPublication">An interrupted publication is pending.</exception>
+    public static void RefuseWhilePending(string destination)
+    {
+        if (ArtifactPublicationStorage.HasPendingRecovery(Path.GetFullPath(destination)))
+        {
+            throw new UnsafeArtifactPublication(
+                "An interrupted publication needs recovery, and recovery would overwrite files edited since the interruption before --keep-scaffold-edits could keep them.",
+                null,
+                "Render again without --keep-scaffold-edits to recover first (save any edits you want to keep elsewhere), then render with --keep-scaffold-edits.");
+        }
+    }
+
     static bool CleanupAbandonedStaging(string destination)
     {
         if (!Directory.Exists(ArtifactPublicationStorage.ControlPath(destination)))

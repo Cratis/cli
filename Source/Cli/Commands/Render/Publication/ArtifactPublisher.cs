@@ -69,6 +69,11 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
         cancellationToken.ThrowIfCancellationRequested();
         var destination = Path.GetFullPath(request.Destination);
         var destinationExisted = Directory.Exists(destination);
+        if (request.KeepScaffoldEdits)
+        {
+            ArtifactPublicationRecovery.RefuseWhilePending(destination);
+        }
+
         var recovered = await Recover(destination, cancellationToken);
         var journalWritten = false;
         var staged = false;
@@ -97,7 +102,7 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
             WriteJournal(destination, journal);
             observer.OnCheckpoint(ArtifactPublicationCheckpoint.BackupsCompleted);
 
-            Apply(destination, prepared, observer, cancellationToken);
+            Apply(destination, prepared, journal, observer, cancellationToken);
             RepairExecutableScripts(destination, prepared);
             cancellationToken.ThrowIfCancellationRequested();
             var manifestBytes = new UTF8Encoding(false).GetBytes(ArtifactPublicationStorage.Serialize(prepared.Manifest));
@@ -180,6 +185,7 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
     static void Apply(
         string destination,
         PreparedArtifactPublication prepared,
+        ArtifactPublicationJournal journal,
         IArtifactPublicationObserver observer,
         CancellationToken cancellationToken)
     {
@@ -189,6 +195,11 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
             var path = ArtifactPublicationStorage.ArtifactPath(destination, operation.Path);
             if (operation.Kind == ArtifactOperationKind.Write)
             {
+                if (prepared.Guarded.TryGetValue(operation.Path, out var analyzed))
+                {
+                    RevalidateScaffold(destination, operation, path, analyzed, journal);
+                }
+
                 ArtifactPublicationStorage.CopyAtomic(
                     ArtifactPublicationStorage.StagingPath(destination, operation.Path),
                     path);
@@ -202,6 +213,42 @@ internal sealed class ArtifactPublisher(IArtifactPublicationObserver observer) :
 
             observer.OnCheckpoint(ArtifactPublicationCheckpoint.OperationApplied);
         }
+    }
+
+    /// <summary>
+    /// Verifies, immediately before it is replaced, that a scaffold file still holds what analysis saw. When it changed,
+    /// the change is preserved as the file's recoverable state, everything applied so far is rolled back and the publication is refused.
+    /// </summary>
+    /// <param name="destination">The publication destination.</param>
+    /// <param name="operation">The scheduled write.</param>
+    /// <param name="path">The full artifact path.</param>
+    /// <param name="analyzed">The hash analysis saw, or null when the file did not exist.</param>
+    /// <param name="journal">The current journal.</param>
+    /// <exception cref="UnsafeArtifactPublication">The scaffold file changed since analysis.</exception>
+    static void RevalidateScaffold(string destination, ArtifactOperation operation, string path, string? analyzed, ArtifactPublicationJournal journal)
+    {
+        var exists = File.Exists(path);
+        var current = exists ? ArtifactPublicationStorage.Hash(path) : null;
+        if (string.Equals(current, analyzed, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (exists)
+        {
+            // Make the edit the state rollback restores, so recovery cannot discard it.
+            ArtifactPublicationStorage.WriteControlFile(destination, ArtifactPublicationStorage.BackupPath(destination, operation.Path), File.ReadAllBytes(path));
+            if (!operation.HadPrevious)
+            {
+                WriteJournal(destination, journal with { Operations = [.. journal.Operations.Select(_ => _.Path == operation.Path ? _ with { HadPrevious = true } : _)] });
+            }
+        }
+
+        ArtifactPublicationRecovery.Recover(destination, CancellationToken.None);
+        throw new UnsafeArtifactPublication(
+            $"Scaffold file '{operation.Path}' changed while the render was publishing; nothing was replaced and your change is kept.",
+            null,
+            "Render again with --keep-scaffold-edits.");
     }
 
     /// <summary>

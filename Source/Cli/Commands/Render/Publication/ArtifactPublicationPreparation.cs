@@ -18,6 +18,11 @@ internal sealed record PreparedArtifactPublication(
     public IReadOnlyList<ArtifactPublicationChange> Changes { get; init; } = [];
     public IReadOnlyList<string> Orphaned { get; init; } = [];
     public IReadOnlyList<ArtifactPublicationVerdict> Kept { get; init; } = [];
+
+    /// <summary>
+    /// Gets, for each scaffold file written under <c language="text">--keep-scaffold-edits</c>, the hash analysis saw (null when the file did not exist).
+    /// </summary>
+    public IReadOnlyDictionary<string, string?> Guarded { get; init; } = new Dictionary<string, string?>();
 }
 
 internal static class ArtifactPublicationPreparation
@@ -157,6 +162,10 @@ internal static class ArtifactPublicationPreparation
             {
                 decisions.Operations.Add(new(ArtifactOperationKind.Write, artifact.Path, exists));
                 decisions.Verdicts.Add(new(artifact.Path, "write", currentHash, artifact.Sha256));
+                if (request.KeepScaffoldEdits && decisions.Scaffold.Value.Contains(artifact.Path))
+                {
+                    decisions.Guarded[artifact.Path] = currentHash;
+                }
             }
         }
     }
@@ -220,6 +229,7 @@ internal static class ArtifactPublicationPreparation
             BaseManifestSha256 = previous.Bytes is null ? null : ArtifactPublicationStorage.Hash(previous.Bytes),
             Changes = changes,
             Kept = [.. verdicts.Where(_ => _.Kind == "kept")],
+            Guarded = decisions.Guarded,
             Orphaned = request.Exclusions.IsDefaultOrEmpty
                 ? [.. next.Retained.Where(artifact => artifact.Sources.Any(id => request.SemanticAddresses.Resolve(id).Kind == "unknown")).Select(artifact => artifact.Path).Order(StringComparer.Ordinal)]
                 : []
@@ -373,6 +383,8 @@ internal static class ArtifactPublicationPreparation
         public List<ArtifactOperation> Operations { get; } = [];
 
         public HashSet<string> Kept { get; } = [with(StringComparer.Ordinal)];
+
+        public Dictionary<string, string?> Guarded { get; } = [with(StringComparer.Ordinal)];
 
         public bool ScaffoldRefused { get; set; }
     }

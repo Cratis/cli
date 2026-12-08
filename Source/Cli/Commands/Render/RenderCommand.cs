@@ -199,6 +199,11 @@ public class RenderCommand : AsyncCommand<RenderSettings>
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (settings.KeepScaffoldEdits && !settings.Check)
+            {
+                ArtifactPublicationRecovery.RefuseWhilePending(destination);
+            }
+
             var recovered = !settings.Check && await _publication.Recover(destination, cancellationToken);
             ScreenplayRenderPlan planned;
             if (workspace is null)
