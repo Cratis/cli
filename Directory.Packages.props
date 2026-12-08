@@ -6,7 +6,7 @@
     <CratisCritterStackScreenplayVersion>0.30.0</CratisCritterStackScreenplayVersion>
     <CratisScreenplayGenerationVersion>0.38.0</CratisScreenplayGenerationVersion>
     <CratisPrologueVersion>3.3.0</CratisPrologueVersion>
-    <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">7.5.0</ScreenplayVersion>
+    <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">7.6.0</ScreenplayVersion>
     <!-- The Stage packages the renderer uses and the Stage container 'cratis run' starts are the same release. -->
     <StageVersion Condition="'$(StageVersion)' == ''">6.20.1</StageVersion>
     <CratisStageAxonVersion Condition="'$(CratisStageAxonVersion)' == ''">0.13.0</CratisStageAxonVersion>
