@@ -1,10 +1,13 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
 using Cratis.Cli.Commands.Ai;
+using Cratis.Screenplay;
 using Cratis.Screenplay.Diagnostics;
 using Cratis.Screenplay.Files;
 using Cratis.Screenplay.Syntax;
+using Cratis.Screenplay.Workspaces;
 
 namespace Cratis.Cli.Commands.Screenplay;
 
@@ -22,7 +25,14 @@ internal static class ScreenplayScaffold
             return ScreenplayScaffoldOutcome.Refused(2, "A previous write to this model did not finish. Recover it with the Screenplay MCP recover-workspace tool before scaffolding.");
         }
 
-        var hasModel = Directory.EnumerateFiles(path, "*.play", SearchOption.AllDirectories).Any();
+        // Read the model from the guarded workspace snapshot, so files the workspace excludes (bin/, obj/) never count.
+        using var session = new ScreenplayMcpSession(runner, path);
+        session.Initialize();
+        var workspace = session.Call("open-workspace", new { path });
+        var expectedRevision = workspace.GetProperty("revision").GetString();
+        var expectedCatalogRevision = workspace.GetProperty("catalogRevision").GetString();
+        var documents = ReadDocuments(session, expectedRevision);
+        var hasModel = documents.Length > 0;
         var file = into ?? (hasModel ? $"{request.Plural}.play" : "application.play");
         var normalized = file.Replace('\\', '/');
         if (Path.IsPathRooted(file) || !normalized.EndsWith(".play", StringComparison.Ordinal) || normalized.Split('/').Any(segment => string.Equals(segment, "..", StringComparison.Ordinal) || string.Equals(segment, ".", StringComparison.Ordinal) || segment.Length == 0))
@@ -33,7 +43,7 @@ internal static class ScreenplayScaffold
         RecordScaffoldFacts facts;
         try
         {
-            facts = hasModel ? ReadFacts(path) : RecordScaffoldFacts.Empty;
+            facts = hasModel ? ReadFacts(documents) : RecordScaffoldFacts.Empty;
         }
         catch (ScreenplayModelReadRefused exception)
         {
@@ -45,11 +55,6 @@ internal static class ScreenplayScaffold
         var scaffold = RecordScaffold.Build(request, facts, !hasModel);
         var target = Path.Combine(path, normalized);
         var exists = File.Exists(target);
-        using var session = new ScreenplayMcpSession(runner, path);
-        session.Initialize();
-        var workspace = session.Call("open-workspace", new { path });
-        var expectedRevision = workspace.GetProperty("revision").GetString();
-        var expectedCatalogRevision = workspace.GetProperty("catalogRevision").GetString();
         var source = scaffold.Source;
         object document;
         if (exists)
@@ -93,9 +98,25 @@ internal static class ScreenplayScaffold
         return new(0, null, normalized, !exists, scaffold.Declarations, applied.GetProperty("workspace").GetProperty("catalogRevision").GetString(), null);
     }
 
-    static RecordScaffoldFacts ReadFacts(string path)
+    static ImmutableArray<WorkspaceDocument> ReadDocuments(ScreenplayMcpSession session, string? expectedRevision)
     {
-        var result = new PlayFileCompiler().CompileFolder(path).Result;
+        using var bytes = new MemoryStream();
+        var offset = 0;
+        do
+        {
+            var page = session.Call("export-workspace", new { expectedRevision, offset });
+            bytes.Write(page.GetProperty("bytesBase64").GetBytesFromBase64());
+            var next = page.GetProperty("nextOffset");
+            offset = next.ValueKind == JsonValueKind.Number ? next.GetInt32() : 0;
+        }
+        while (offset > 0);
+
+        return ScreenplayWorkspaceSerializer.Deserialize(bytes.ToArray()).Documents;
+    }
+
+    static RecordScaffoldFacts ReadFacts(ImmutableArray<WorkspaceDocument> documents)
+    {
+        var result = new PlayFileCompiler().CompileFolder(documents.Select(document => new PlayFileContent(document.Path.Value, document.Text))).Result;
         if (!result.Success || result.Value is null)
         {
             var errors = result.Diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Take(3).Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}");
