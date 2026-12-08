@@ -9,6 +9,7 @@ description: Generate, conform and validate Cratis Screenplay documents from Arc
 ```bash
 cratis render [PATH] --name MyApplication
 cratis render --workspace application.workspace.json
+cratis screenplay guide
 cratis screenplay generate [PATH]
 cratis screenplay conform <MODEL_ROOT> [--project <PATH>]
 cratis screenplay conform-namespace <MODEL_ROOT> --event-store <NAME> --namespace <NAME> [--sequence <ID>]
@@ -607,6 +608,14 @@ An omitted hash means the path was absent at that observed boundary, not that it
 The top-level `recovered` flag includes recovery before planning and recovery inside publication. A receipt does **not** reconstruct changes made by recovery. Automated Git delivery must stop for reconciliation when `recovered` is true, including when a later planning failure produces no receipt.
 
 Use exclusive access to the destination while orchestrating recovery, publication, verification, and Git operations. These receipts are not a concurrent-writer protocol, repository-HEAD compare-and-swap, or a Git diff. A future Git step must verify the expected base and current hashes, and stage only its approved artifact paths and changed ownership manifest. This command does not create branches, commits, pushes, or pull requests.
+
+## `cratis screenplay guide`
+
+Prints a compact authoring card for modeling an application in Screenplay: a five-step method, one complete example, the validate, specs and run loop, common traps with their diagnostic codes, the limits of the Stage target and where to go deeper. It reads nothing, writes nothing and exits 0. It is the first command a person or an agent should run before authoring a model.
+
+The card is embedded in the CLI and is about 4,400 characters. The first line of text output is `Screenplay <version>`, the Screenplay version this CLI bundles; the card itself follows verbatim. With `-o json` the output is `{ "screenplayVersion": "7.5.0", "characters": N, "guide": "<card>" }`.
+
+The card cannot drift from the bundled Screenplay: the specs for this command validate the complete example with executable binding and the Cratis target (no errors or warnings, target admission passed), run its specifications (all pass, none unsupported), check that every trap example produces exactly the diagnostic code it names, and check that every `cratis` command it mentions resolves. A Screenplay package update that changes the grammar fails those specs until the card is corrected. `cratis`, `cratis get-started` and `cratis llm-context` point at this command.
 
 ## `cratis screenplay generate [PATH]`
 
