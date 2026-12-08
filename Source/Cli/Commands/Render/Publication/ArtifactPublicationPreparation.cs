@@ -122,7 +122,8 @@ internal static class ArtifactPublicationPreparation
             destination,
             previousByPath.Values.Where(_ => !excluded.Contains(_.Path) && (request.Selection is null || IsSelected(_, request)) &&
                 !next.Retained.Any(retained => retained.Path == _.Path)),
-            decisions);
+            decisions,
+            request.KeepScaffoldEdits);
         return CompleteAnalysis(request, previous, next, decisions);
     }
 
@@ -180,7 +181,7 @@ internal static class ArtifactPublicationPreparation
             ? [.. scaffold.Artifacts.Select(_ => _.RelativePath)]
             : [];
 
-    static void AnalyzeStale(string destination, IEnumerable<ManagedArtifact> artifacts, ArtifactDecisions decisions)
+    static void AnalyzeStale(string destination, IEnumerable<ManagedArtifact> artifacts, ArtifactDecisions decisions, bool guard)
     {
         foreach (var stale in artifacts)
         {
@@ -201,6 +202,10 @@ internal static class ArtifactPublicationPreparation
             {
                 decisions.Operations.Add(new(ArtifactOperationKind.Delete, stale.Path, true));
                 decisions.Verdicts.Add(new(stale.Path, "delete", currentHash, null));
+                if (guard)
+                {
+                    decisions.Guarded[stale.Path] = currentHash;
+                }
             }
         }
     }

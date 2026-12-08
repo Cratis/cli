@@ -87,6 +87,13 @@ internal sealed record ArtifactOperation(ArtifactOperationKind Kind, string Path
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ExpectedSha256 { get; init; }
+
+    /// <summary>
+    /// Gets whether the transaction began applying this operation, or null for a journal that does not track ownership.
+    /// Under <c language="text">--keep-scaffold-edits</c> recovery rolls back only operations the transaction owns.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Applied { get; init; }
 }
 
 internal sealed record ArtifactPublicationJournal(
