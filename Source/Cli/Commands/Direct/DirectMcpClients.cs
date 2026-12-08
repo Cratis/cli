@@ -47,7 +47,12 @@ internal sealed record DirectMcpLocations(string Home, string Project, string Pl
 /// <param name="Unsupported">The reason the client cannot be registered in the scope.</param>
 internal sealed record DirectMcpClientEntry(AiManagedMcpServer? Entry, string? Unsupported);
 
-/// <summary>Native MCP configuration adapters for the clients that can launch the Direct stdio bridge.</summary>
+/// <summary>The Direct remote MCP server and its optional organization pin.</summary>
+/// <param name="Resource">The streamable HTTP endpoint.</param>
+/// <param name="Organization">The organization to name in an X-Organization header.</param>
+internal sealed record DirectMcpRemote(Uri Resource, string? Organization);
+
+/// <summary>Native MCP configuration adapters for Direct registrations.</summary>
 internal static class DirectMcpClients
 {
     /// <summary>The member name every client registration uses.</summary>
@@ -79,13 +84,31 @@ internal static class DirectMcpClients
     /// <param name="locations">The locations to resolve against.</param>
     /// <param name="args">The launch arguments after <c language="shell">cratis</c>.</param>
     /// <returns>The member to own, or why the client is unsupported.</returns>
-    internal static DirectMcpClientEntry Render(string client, DirectMcpScope scope, DirectMcpLocations locations, IReadOnlyList<string> args)
+    internal static DirectMcpClientEntry Render(string client, DirectMcpScope scope, DirectMcpLocations locations, IReadOnlyList<string> args) =>
+        Render(client, scope, locations, () => Value(client, args));
+
+    /// <summary>Validates the origin and organization for a remote registration.</summary>
+    /// <param name="origin">The Direct origin.</param>
+    /// <param name="tenant">The organization to pin, or null for the member's default.</param>
+    /// <returns>The remote server.</returns>
+    internal static DirectMcpRemote Remote(string origin, string? tenant)
     {
-        var (paths, unsupported) = Paths(client, scope, locations);
-        if (unsupported is not null) return new(null, unsupported);
-        var path = client == "opencode" ? OpenCodePath(locations.Root(scope), paths) : paths[0];
-        return new(new(client, path, Collection(client), Id, Value(client, args)), null);
+        var target = DirectTarget.Create(origin, tenant);
+        return new(target.Resource, target.Tenant);
     }
+
+    /// <summary>Renders the remote registration for a client in a scope.</summary>
+    /// <param name="client">The client name.</param>
+    /// <param name="scope">The scope.</param>
+    /// <param name="locations">The locations to resolve against.</param>
+    /// <param name="remote">The remote server.</param>
+    /// <returns>The member to own, or why the client is unsupported.</returns>
+    internal static DirectMcpClientEntry RenderRemote(string client, DirectMcpScope scope, DirectMcpLocations locations, DirectMcpRemote remote) => client switch
+    {
+        "pi" => new(null, "Direct's remote server needs pi's MCP adapter OAuth settings (mcp-adapter.json); register the bridge without --remote, or follow Direct's pi instructions."),
+        "opencode" => new(null, "Direct does not document remote OAuth sign-in for opencode; register the bridge without --remote."),
+        _ => Render(client, scope, locations, () => RemoteValue(client, remote))
+    };
 
     /// <summary>Gets the configuration file a client would be registered in, for reporting.</summary>
     /// <param name="client">The client name.</param>
@@ -164,6 +187,26 @@ internal static class DirectMcpClients
         "opencode" => new JsonObject { ["type"] = "local", ["command"] = Array(["cratis", .. args]), ["enabled"] = true },
         _ => new JsonObject { ["type"] = "stdio", ["command"] = "cratis", ["args"] = Array(args) }
     };
+
+    static DirectMcpClientEntry Render(string client, DirectMcpScope scope, DirectMcpLocations locations, Func<JsonObject> value)
+    {
+        var (paths, unsupported) = Paths(client, scope, locations);
+        if (unsupported is not null) return new(null, unsupported);
+        var path = client == "opencode" ? OpenCodePath(locations.Root(scope), paths) : paths[0];
+        return new(new(client, path, Collection(client), Id, value()), null);
+    }
+
+    static JsonObject RemoteValue(string client, DirectMcpRemote remote)
+    {
+        var value = new JsonObject();
+        if (client == "claude" || client == "copilot") value["type"] = "http";
+        value["url"] = remote.Resource.AbsoluteUri;
+        if (remote.Organization is { } organization)
+        {
+            value[client == "codex" ? "http_headers" : "headers"] = new JsonObject { ["X-Organization"] = organization };
+        }
+        return value;
+    }
 
     static bool IsOwnedRecord(DirectMcpScope scope, AiManagedMcpServer entry) =>
         All.Contains(entry.Harness, StringComparer.Ordinal) && IsWritable(entry.Harness, scope, entry.Path) &&

@@ -99,3 +99,5 @@ The CLI keeps the non-secret index of stored credentials (origin, tenant, issuer
 ## MCP
 
 `cratis direct mcp` is a stdio MCP bridge to Direct's `<origin>/mcp` that uses the stored login, refreshing its resource-bound access token as needed. `cratis direct mcp install` registers the bridge in Claude Code, Codex, Copilot in VS Code, Cursor and OpenCode, pinned to the current origin and tenant. Continue with [Direct MCP](../reference/direct-mcp.md) to configure the bridge for your coding agent.
+
+Use [`install --remote`](../reference/direct-mcp.md#registering-directs-remote-server) instead to let Claude Code, Codex, Copilot in VS Code, or Cursor connect to Direct's remote server and sign in with OAuth without the bridge.

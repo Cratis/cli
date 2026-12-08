@@ -34,6 +34,13 @@ public class a_home_and_a_project : Specification
         return plan;
     }
 
+    private protected DirectMcpRegistration InstallRemote(DirectMcpScope scope, string[] clients, string? tenant = null, bool dryRun = false)
+    {
+        var plan = DirectMcpRegistration.InstallRemote(scope, Locations, clients, DirectMcpClients.Remote(Origin, tenant));
+        if (plan.Conflicts.Count == 0) plan.Apply(new(dryRun));
+        return plan;
+    }
+
     private protected DirectMcpRegistration Uninstall(DirectMcpScope scope, params string[] clients) => Uninstall(scope, false, clients);
 
     private protected DirectMcpRegistration Uninstall(DirectMcpScope scope, bool dryRun, params string[] clients)

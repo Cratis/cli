@@ -38,9 +38,14 @@ public class DirectMcpChangeSettings : DirectMcpRegistrationSettings
     public bool DryRun { get; set; }
 }
 
-/// <summary>Options for registering the Direct MCP bridge.</summary>
+/// <summary>Options for registering Direct with MCP clients.</summary>
 public sealed class DirectMcpInstallSettings : DirectMcpChangeSettings
 {
+    /// <summary>Gets or sets whether clients connect directly and sign in themselves.</summary>
+    [CommandOption("--remote")]
+    [Description("Register Direct's remote MCP server for clients that sign in with OAuth themselves, instead of the cratis bridge")]
+    public bool Remote { get; set; }
+
     /// <summary>Gets or sets the Direct origin the registration pins.</summary>
     [CommandOption("--url <ORIGIN>")]
     [Description("Direct origin to pin in the registration (default: the active Direct login's)")]
@@ -57,13 +62,15 @@ public sealed class DirectMcpInstallSettings : DirectMcpChangeSettings
     public bool NoTenant { get; set; }
 }
 
-/// <summary>Registers the Direct stdio bridge in AI client configuration.</summary>
-[LlmDescription("Register 'cratis direct mcp --url <origin> (--tenant <tenant> | --no-tenant)' as a stdio MCP server named 'cratis-direct' in AI client configuration: user scope (~/.claude.json, ~/.codex/config.toml, ~/.cursor/mcp.json, VS Code's user mcp.json, ~/.config/opencode/opencode.json, ~/.pi/agent/mcp.json or $PI_CODING_AGENT_DIR/mcp.json) or project scope (.mcp.json, .codex/config.toml, .cursor/mcp.json, .vscode/mcp.json, opencode.json, .pi/mcp.json). Only the 'cratis-direct' member is written; an existing entry with that name that this command did not write is reported as a conflict and nothing is changed. Ownership is recorded in .cratis/direct-mcp.json in the home directory or project. Without --client, every client whose configuration exists is registered. The registration always pins both the origin and the tenant, writing '--no-tenant' when there is none, so a later 'cratis direct use' never redirects it. Without --url, --tenant or --no-tenant it pins the active 'cratis direct login', tenant included; with --url and no tenant option it pins no tenant. The pinned origin and tenant must have a stored login. pi requires a compatible MCP extension reading the mcpServers map; registration does not install it. PI_CODING_AGENT_DIR outside home is refused; unset it or use --scope project. Other unsupported relocated configurations are reported, not guessed.")]
+/// <summary>Registers Direct in AI client configuration.</summary>
+[LlmDescription("Register 'cratis direct mcp --url <origin> (--tenant <tenant> | --no-tenant)' as a stdio MCP server named 'cratis-direct' in AI client configuration: user scope (~/.claude.json, ~/.codex/config.toml, ~/.cursor/mcp.json, VS Code's user mcp.json, ~/.config/opencode/opencode.json, ~/.pi/agent/mcp.json or $PI_CODING_AGENT_DIR/mcp.json) or project scope (.mcp.json, .codex/config.toml, .cursor/mcp.json, .vscode/mcp.json, opencode.json, .pi/mcp.json). Only the 'cratis-direct' member is written; an existing entry with that name that this command did not write is reported as a conflict and nothing is changed. Ownership is recorded in .cratis/direct-mcp.json in the home directory or project. Without --client, every client whose configuration exists is registered. The registration always pins both the origin and the tenant, writing '--no-tenant' when there is none, so a later 'cratis direct use' never redirects it. Without --url, --tenant or --no-tenant it pins the active 'cratis direct login', tenant included; with --url and no tenant option it pins no tenant. The pinned origin and tenant must have a stored login. pi requires a compatible MCP extension reading the mcpServers map; registration does not install it. PI_CODING_AGENT_DIR outside home is refused; unset it or use --scope project. Other unsupported relocated configurations are reported, not guessed. With --remote, install writes Direct's <origin>/mcp URL for claude, codex, copilot and cursor, which sign in with OAuth themselves and use --tenant as an X-Organization header; pi and opencode are unsupported in this mode.")]
 [CommandEffect(CommandEffect.Local)]
 [CliCommand("install", "Register the Direct MCP bridge in AI clients", Branch = typeof(DirectBranch.Mcp))]
 [CliExample("direct", "mcp", "install", "--client", "claude")]
 [CliExample("direct", "mcp", "install", "--client", "codex", "--scope", "project", "--dry-run")]
 [CliExample("direct", "mcp", "install", "--client", "cursor", "--tenant", "my-tenant")]
+[CliExample("direct", "mcp", "install", "--remote", "--client", "claude")]
+[LlmOption("--remote", "bool", "Register Direct's remote MCP server for clients that sign in with OAuth themselves, instead of the cratis bridge")]
 [LlmOption("--client", "string", "claude, codex, copilot, cursor, opencode or pi; comma-separated (default: every client whose configuration exists)")]
 [LlmOption("--scope", "string", "user (default) or project")]
 [LlmOption("--dry-run", "bool", "Show the exact member values without writing")]
@@ -74,8 +81,16 @@ public sealed class DirectMcpInstallCommand : AsyncCommand<DirectMcpInstallSetti
 {
     /// <inheritdoc/>
     public override Task<int> ExecuteAsync(CommandContext context, DirectMcpInstallSettings settings, CancellationToken cancellationToken) =>
-        Task.FromResult(DirectMcpRegistrationOutput.Run(settings, () =>
-            DirectMcpRegistration.Install(settings.SelectedScope, DirectMcpLocations.Current, settings.SelectedClients, Pinned(settings))));
+        Task.FromResult(DirectMcpRegistrationOutput.Run(settings, () => settings.Remote
+            ? DirectMcpRegistration.InstallRemote(settings.SelectedScope, DirectMcpLocations.Current, settings.SelectedClients, Remote(settings))
+            : DirectMcpRegistration.Install(settings.SelectedScope, DirectMcpLocations.Current, settings.SelectedClients, Pinned(settings))));
+
+    static DirectMcpRemote Remote(DirectMcpInstallSettings settings)
+    {
+        ValidatePin(settings);
+        var origin = settings.Url ?? CliConfiguration.Load().Direct?.Origin ?? "https://app.cratis.direct";
+        return DirectMcpClients.Remote(origin, settings.Tenant);
+    }
 
     /// <summary>Resolves the origin and tenant the bridge would use now, requiring a stored login for them.</summary>
     /// <param name="settings">The requested origin and tenant.</param>
@@ -83,9 +98,14 @@ public sealed class DirectMcpInstallCommand : AsyncCommand<DirectMcpInstallSetti
     /// <exception cref="AiMcpConfigurationInvalid">When --tenant and --no-tenant are combined.</exception>
     static IReadOnlyList<string> Pinned(DirectMcpInstallSettings settings)
     {
-        if (settings.NoTenant && settings.Tenant is not null) throw new AiMcpConfigurationInvalid("--tenant and --no-tenant cannot be combined.");
+        ValidatePin(settings);
         var (target, _) = DirectMcpRunner.Resolve(CliConfiguration.Load().Direct, new(settings.Url, settings.Tenant, settings.NoTenant));
         return DirectMcpClients.Arguments(target.Origin.ToString(), target.Tenant);
+    }
+
+    static void ValidatePin(DirectMcpInstallSettings settings)
+    {
+        if (settings.NoTenant && settings.Tenant is not null) throw new AiMcpConfigurationInvalid("--tenant and --no-tenant cannot be combined.");
     }
 }
 
