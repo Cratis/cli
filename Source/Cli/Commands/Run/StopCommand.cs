@@ -70,15 +70,7 @@ public class StopCommand : AsyncCommand<StopSettings>
         var mount = string.IsNullOrWhiteSpace(path) ? string.Empty : $" (mounted from {path})";
         AnsiConsole.WriteLine($"Stopping Stage run {displayName}{mount}...");
 
-        if (format == OutputFormats.Plain || !GlobalSettings.IsInteractiveEnvironment())
-        {
-            return await StageSandboxes.Stop(name, StopTimeout);
-        }
-
-        return await AnsiConsole.Status()
-            .Spinner(Spinner.Known.Dots)
-            .SpinnerStyle(new Style(OutputFormatter.Accent))
-            .StartAsync("Waiting for the container to be removed...", _ => StageSandboxes.Stop(name, StopTimeout));
+        return await StageSandboxes.WithStopProgress(format, () => StageSandboxes.Stop(name, StopTimeout));
     }
 
     static async Task<(IReadOnlyList<string> Targets, StopError? Error)> Resolve(StopSettings settings, CancellationToken cancellationToken)

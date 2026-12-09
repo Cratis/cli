@@ -60,10 +60,18 @@ public class a_serving_stage : a_run_command
                     body = _statusBody;
                 }
                 if (status) _statusRequests++;
-                context.Response.StatusCode = status ? _statusCode : 404;
-                var bytes = Encoding.UTF8.GetBytes(body);
-                await context.Response.OutputStream.WriteAsync(bytes, cancellationToken);
-                context.Response.Close();
+                try
+                {
+                    context.Response.StatusCode = status ? _statusCode : 404;
+                    var bytes = Encoding.UTF8.GetBytes(body);
+                    await context.Response.OutputStream.WriteAsync(bytes, cancellationToken);
+                    context.Response.Close();
+                }
+                catch (Exception exception) when (exception is HttpListenerException or IOException or ObjectDisposedException)
+                {
+                    // The client dropped the probe (for example when the run is cancelled); keep serving.
+                    context.Response.Abort();
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

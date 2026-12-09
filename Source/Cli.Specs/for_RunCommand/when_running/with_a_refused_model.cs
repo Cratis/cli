@@ -21,7 +21,7 @@ public class with_a_refused_model : given.a_serving_stage
     [Unix.Fact] void should_start_only_one_container() => DockerArguments.Count(argument => argument == "run").ShouldEqual(1);
     [Unix.Fact] void should_exit_with_a_validation_error() => _result.ShouldEqual(ExitCodes.ValidationError);
     [Unix.Fact] void should_stop_the_container_it_started() => DockerArguments.Count(argument => argument == "stop").ShouldEqual(1);
-    [Unix.Fact] void should_stop_by_the_name_it_started() => DockerArguments[DockerArguments.ToList().IndexOf("stop") + 1].ShouldEqual(DockerArguments[3]);
+    [Unix.Fact] void should_stop_by_the_name_it_started() => DockerArguments[DockerArguments.ToList().IndexOf("stop") + 1].ShouldEqual(DockerRunArguments[3]);
     [Unix.Fact] void should_report_the_refusal() => _error.ToString().ShouldContain("STAGE-ESM-030");
     [Unix.Fact] void should_suggest_semantic() => _error.ToString().ShouldContain("--engine semantic");
 }

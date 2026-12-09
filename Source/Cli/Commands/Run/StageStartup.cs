@@ -110,6 +110,8 @@ public partial class StageStartup(string image)
         return true;
     }
 
+    internal static string OccupiedPort(string port) => $"Host port {port} is already in use";
+
     static bool IsPortConflict(string line) =>
         line.Contains("port is already allocated", StringComparison.OrdinalIgnoreCase) || line.Contains("address already in use", StringComparison.OrdinalIgnoreCase);
 
@@ -128,7 +130,7 @@ public partial class StageStartup(string image)
             var binding = HostPortRegex.Match(line);
             if (binding.Success)
             {
-                Error = $"Host port {binding.Groups["port"].Value} is already in use";
+                Error = OccupiedPort(binding.Groups["port"].Value);
                 HasPortConflict = true;
             }
             else if (IsDockerError(line))
