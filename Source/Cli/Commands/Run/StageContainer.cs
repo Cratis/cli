@@ -189,13 +189,16 @@ public static class StageContainer
     internal static IReadOnlyList<string> BuildExistsByNameArguments(string name) =>
         ["ps", "-a", "--quiet", "--filter", $"name=^/?{Regex.Escape(name)}$"];
 
-    internal static IReadOnlyList<string> BuildModelSourceArguments(string name) =>
+    internal static IReadOnlyList<string> BuildRestartCandidatesArguments() =>
+        ["ps", "--no-trunc", "--filter", $"name={NamePrefix}", "--format", $"{{{{.Names}}}}\t{{{{.ID}}}}\t{{{{json (.Label \"{OperationLabel}\")}}}}\t{{{{.Image}}}}\t{{{{.Ports}}}}"];
+
+    internal static IReadOnlyList<string> BuildModelSourceArguments(string name, bool encode = false) =>
     [
         "inspect", "--type", "container", "--format",
         "{{range .Mounts}}{{if and (eq .Type \"bind\") (or " +
         $"(eq .Destination \"{MountPath}\") (eq .Destination \"{FileMountPath}\") " +
         $"(eq .Destination \"{MountPath}/model\") (eq .Destination \"{MountPath}/model/input.play\")" +
-        ")}}{{.Source}}{{end}}{{end}}",
+        ")}}" + (encode ? "{{json .Source}}{{println}}" : "{{.Source}}") + "{{end}}{{end}}",
         name
     ];
 

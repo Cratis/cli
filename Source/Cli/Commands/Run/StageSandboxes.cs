@@ -31,23 +31,7 @@ public static class StageSandboxes
     /// <param name="name">The name of the sandbox.</param>
     /// <param name="within">The total time for the stop and the confirmation; every Docker call is limited to what remains of it.</param>
     /// <returns>True only when a query that succeeded showed the sandbox absent in time.</returns>
-    public static async Task<bool> Stop(string name, TimeSpan within)
-    {
-        var started = Stopwatch.GetTimestamp();
-
-        // Keep time for both force-removal and confirmation even when the graceful Docker call hangs.
-        var gracefulBudget = within * (2d / 3d);
-        await DockerCli.Query(StageContainer.BuildStopArguments(name), Remaining(started, gracefulBudget));
-        var absent = await Absent(name, Remaining(started, gracefulBudget))
-            ?? await StoppedWithin(name, Remaining(started, gracefulBudget));
-        if (absent)
-        {
-            return true;
-        }
-
-        await DockerCli.Query(StageContainer.BuildRemoveArguments(name), Remaining(started, within) / 2);
-        return await StoppedWithin(name, Remaining(started, within));
-    }
+    public static Task<bool> Stop(string name, TimeSpan within) => Stop(name, within, StageContainer.BuildExistsByNameArguments(name));
 
     /// <summary>
     /// Waits until Docker says the sandbox is gone.
@@ -55,13 +39,49 @@ public static class StageSandboxes
     /// <param name="name">The name of the sandbox.</param>
     /// <param name="within">How long to wait.</param>
     /// <returns>True when a successful query showed the sandbox gone in time; a failed or unavailable Docker never counts.</returns>
-    public static async Task<bool> StoppedWithin(string name, TimeSpan within)
+    public static Task<bool> StoppedWithin(string name, TimeSpan within) => StoppedWithin(StageContainer.BuildExistsByNameArguments(name), within);
+
+    internal static Task<bool> StopById(string id, TimeSpan within) => Stop(id, within, StageContainer.BuildExistsArguments(id));
+
+    internal static async Task<string> ModelSource(string name, CancellationToken cancellationToken)
+    {
+        var result = await DockerCli.Query(StageContainer.BuildModelSourceArguments(name), TimeSpan.FromSeconds(2), cancellationToken);
+        return result.Succeeded ? StageDisplay.Text(result.Output) : string.Empty;
+    }
+
+    internal static Task<bool> WithStopProgress(string format, Func<Task<bool>> stop) =>
+        format == OutputFormats.Table && GlobalSettings.IsInteractiveEnvironment()
+            ? AnsiConsole.Status()
+                .Spinner(Spinner.Known.Dots)
+                .SpinnerStyle(new Style(OutputFormatter.Accent))
+                .StartAsync("Waiting for the container to be removed...", _ => stop())
+            : stop();
+
+    static async Task<bool> Stop(string target, TimeSpan within, IReadOnlyList<string> exists)
+    {
+        var started = Stopwatch.GetTimestamp();
+
+        // Keep time for both force-removal and confirmation even when the graceful Docker call hangs.
+        var gracefulBudget = within * (2d / 3d);
+        await DockerCli.Query(StageContainer.BuildStopArguments(target), Remaining(started, gracefulBudget));
+        var absent = await Absent(exists, Remaining(started, gracefulBudget))
+            ?? await StoppedWithin(exists, Remaining(started, gracefulBudget));
+        if (absent)
+        {
+            return true;
+        }
+
+        await DockerCli.Query(StageContainer.BuildRemoveArguments(target), Remaining(started, within) / 2);
+        return await StoppedWithin(exists, Remaining(started, within));
+    }
+
+    static async Task<bool> StoppedWithin(IReadOnlyList<string> exists, TimeSpan within)
     {
         var started = Stopwatch.GetTimestamp();
 
         while (Remaining(started, within) > TimeSpan.Zero)
         {
-            if (await Absent(name, Remaining(started, within)) is true)
+            if (await Absent(exists, Remaining(started, within)) is true)
             {
                 return true;
             }
@@ -73,17 +93,11 @@ public static class StageSandboxes
         return false;
     }
 
-    internal static async Task<string> ModelSource(string name, CancellationToken cancellationToken)
-    {
-        var result = await DockerCli.Query(StageContainer.BuildModelSourceArguments(name), TimeSpan.FromSeconds(2), cancellationToken);
-        return result.Succeeded ? StageDisplay.Text(result.Output) : string.Empty;
-    }
-
     static TimeSpan Remaining(long started, TimeSpan within) => within - Stopwatch.GetElapsedTime(started);
 
-    static async Task<bool?> Absent(string name, TimeSpan within)
+    static async Task<bool?> Absent(IReadOnlyList<string> exists, TimeSpan within)
     {
-        var result = await DockerCli.Query(StageContainer.BuildExistsByNameArguments(name), within);
+        var result = await DockerCli.Query(exists, within);
         return result.Succeeded ? string.IsNullOrWhiteSpace(result.Output) : null;
     }
 }

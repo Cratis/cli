@@ -32,6 +32,11 @@ public class a_run_command : Specification
     /// </summary>
     protected IReadOnlyList<string> DockerArguments => File.Exists(_dockerArguments) ? File.ReadAllLines(_dockerArguments) : [];
 
+    /// <summary>
+    /// Gets the trace starting at the container launch, excluding discovery calls before it.
+    /// </summary>
+    protected IReadOnlyList<string> DockerRunArguments => [.. DockerArguments.SkipWhile(argument => argument != "run")];
+
     void Establish()
     {
         _previousDirectory = Directory.GetCurrentDirectory();

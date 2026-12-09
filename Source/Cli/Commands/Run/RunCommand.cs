@@ -306,6 +306,9 @@ public partial class RunCommand : AsyncCommand<RunSettings>
         var format = launch.Format;
         if (cancellationToken.IsCancellationRequested) return ExitCodes.Success;
 
+        if (!await StageRestart.Prepare(launch, ModelFolder(launch.Target), cancellationToken)) return ExitCodes.ServerError;
+        if (cancellationToken.IsCancellationRequested) return ExitCodes.Success;
+
         var (host, hostExitCode) = await PrepareHost(launch, cancellationToken);
         if (hostExitCode != ExitCodes.Success) return hostExitCode;
 

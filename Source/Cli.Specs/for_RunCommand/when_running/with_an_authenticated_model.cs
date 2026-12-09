@@ -22,8 +22,16 @@ public class with_an_authenticated_model : given.an_authenticated_model
         _runDirectory = Directory.GetParent(Directory.GetParent(mount[..mount.IndexOf(':', StringComparison.Ordinal)]).FullName).FullName;
     }
 
-    [Unix.Fact] void should_create_a_network_before_anything_else() => DockerArguments.Take(3).ToArray().ShouldEqual(["network", "create", DockerArguments[2]]);
-    [Unix.Fact] void should_name_the_network_after_the_run() => DockerArguments[2].StartsWith("cratis-run-", StringComparison.Ordinal).ShouldBeTrue();
+    [Unix.Fact]
+    void should_create_a_network_before_starting_the_stage()
+    {
+        var beforeRun = DockerArguments.TakeWhile(argument => argument != "run").ToArray();
+        beforeRun.Zip(beforeRun.Skip(1)).ShouldContain(("network", "create"));
+    }
+
+    [Unix.Fact]
+    void should_name_the_network_after_the_run() => DockerArguments.SkipWhile(argument => argument != "network").ElementAt(2).StartsWith("cratis-run-", StringComparison.Ordinal).ShouldBeTrue();
+
     [Unix.Fact] void should_start_the_stage_on_the_network() => DockerArguments.ShouldContain("--network-alias");
     [Unix.Fact] void should_publish_the_stage_on_loopback_only() => DockerArguments.ShouldContain("127.0.0.1:9090:9090");
     [Unix.Fact] void should_hand_the_environment_name_to_the_stage() => DockerArguments.ShouldContain("CRATIS_ENVIRONMENT=development");

@@ -365,6 +365,14 @@ the command immediately, leaving whatever Docker is doing to finish on its own.
 When the session ends by itself, the command exits with a server error if the
 container failed.
 
+Running `cratis run` again for the same project stops the existing Stage sandbox
+and waits for Docker to remove it before starting the new one. Paths that resolve
+to the same project directory, including through symlinks, count as the same
+project. If another Cratis run holds a port you need and its project directory is
+different or cannot be verified, the command reports the occupied port and the
+mounted path when available. Review that sandbox before stopping it with
+[`cratis stop`](stop.md). Containers that are not Cratis sandboxes are left alone.
+
 ## Running in the background
 
 With `--detach` the command returns once the Stage is ready and leaves the
