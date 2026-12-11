@@ -37,6 +37,50 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
     }
 
     /// <summary>
+    /// Splits every group whose filter would be longer than the limit into consecutive runs within it.
+    /// The whole test command reaches the collector as one argument, and an operating system caps the length of a single argument.
+    /// A unit that alone exceeds the limit still runs, on its own.
+    /// </summary>
+    /// <param name="groups">The units of each run.</param>
+    /// <param name="filterLength">The filter length of one unit.</param>
+    /// <param name="maxLength">The longest filter of one run, or 0 for no limit.</param>
+    /// <returns>The units of each run, each run within the limit.</returns>
+    public static IReadOnlyList<IReadOnlyList<string>> LimitFilterLength(IReadOnlyList<IReadOnlyList<string>> groups, Func<string, int> filterLength, int maxLength)
+    {
+        if (maxLength <= 0)
+        {
+            return groups;
+        }
+
+        var limited = new List<IReadOnlyList<string>>();
+        foreach (var group in groups)
+        {
+            var current = new List<string>();
+            var length = 0;
+            foreach (var unit in group)
+            {
+                var unitLength = filterLength(unit);
+                if (current.Count > 0 && length + unitLength > maxLength)
+                {
+                    limited.Add(current);
+                    current = [];
+                    length = 0;
+                }
+
+                current.Add(unit);
+                length += unitLength;
+            }
+
+            if (current.Count > 0)
+            {
+                limited.Add(current);
+            }
+        }
+
+        return limited;
+    }
+
+    /// <summary>
     /// Runs every unit of a test project and builds its coverage map.
     /// </summary>
     /// <param name="assembly">The built test assembly.</param>
@@ -46,6 +90,7 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
     /// <param name="grouping">How many units share one coverage run.</param>
     /// <param name="maxGroups">The most coverage runs for the project, or 0 for no limit.</param>
     /// <param name="workDirectory">A directory for the temporary coverage reports.</param>
+    /// <param name="maxFilterLength">The longest filter text, in characters, of one coverage run, or 0 for no limit.</param>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>The map and whether every unit passed.</returns>
     public async Task<(CoverageMap Map, bool AllPassed)> AttributeAsync(
@@ -56,6 +101,7 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
         AttributionGroup grouping,
         int maxGroups,
         string workDirectory,
+        int maxFilterLength,
         CancellationToken cancellationToken)
     {
         var units = await runner.DiscoverUnitsAsync(assembly, granularity, cancellationToken);
@@ -63,7 +109,10 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
         var declarations = DeclarationFinder.FindInProject(git.Root, project, tracked);
         Directory.CreateDirectory(workDirectory);
 
-        var groups = GroupUnits(units, granularity, grouping, maxGroups);
+        var groups = LimitFilterLength(
+            GroupUnits(units, granularity, grouping, maxGroups),
+            unit => FilterLength(runner.CreateUnitFilter(unit, granularity)),
+            maxFilterLength);
 
         var isCoverlet = Path.GetFileNameWithoutExtension(collector).StartsWith("coverlet", StringComparison.OrdinalIgnoreCase);
         var degree = isCoverlet ? 1 : Math.Max(1, parallelism);
@@ -127,6 +176,8 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
         var allPassed = passed.All(ok => ok);
         return (CoverageMap.Create(commit, project.Path, granularity, collected), allPassed);
     }
+
+    static int FilterLength(IReadOnlyList<string> filter) => filter.Sum(argument => Quote(argument).Length + 1);
 
     static List<List<string>> BoundGroups(List<List<string>> groups, int maxGroups)
     {

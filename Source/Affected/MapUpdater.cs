@@ -62,6 +62,7 @@ public class MapUpdater(IGitRepository git, ITestRunner runner, CoverageAttribut
                 configuration.AttributionGroup,
                 configuration.MaxAttributionGroups,
                 Path.Combine(workDirectory, project.Path.Replace('/', '_')),
+                configuration.MaxFilterLength,
                 cancellationToken);
             if (!allPassed)
             {
