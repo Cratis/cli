@@ -11,10 +11,15 @@ static class AiCorpusMarker
 {
     static readonly JsonSerializerOptions _serializerOptions = new() { WriteIndented = true };
 
-    internal static string Add(string source, string path, string content)
+    // Codex rejects unknown top-level keys; ownership is tracked by the manifest hash.
+    static readonly HashSet<string> _strictSchemaDestinations = [with(StringComparer.Ordinal), "harnesses/codex/hooks.json"];
+
+    internal static string Add(string source, string destination, string content)
     {
+        if (_strictSchemaDestinations.Contains(destination)) return content;
+
         var marker = $"cratis-ai-managed: {source}";
-        return Path.GetExtension(path).ToLowerInvariant() switch
+        return Path.GetExtension(destination).ToLowerInvariant() switch
         {
             ".md" or ".mdc" => AddMarkdownMarker(marker, content),
             ".html" or ".htm" => $"<!-- {marker} -->\n{content}",

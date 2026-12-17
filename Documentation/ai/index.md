@@ -50,10 +50,16 @@ Installs the corpus into the current repository and records your selection in `.
 
 AGENTS.md, CLAUDE.md        links to the project instruction index or shared rules
 .claude/ .cursor/ .github/  native adapters, each linking into .cratis/ai/
-.opencode/ .pi/ .agents/
+.opencode/ .pi/ .agents/ .codex/
 ```
 
 Guidance adapters are symbolic links into `.cratis/ai/`, not copies. Copilot's `.github/instructions` links to `.cratis/ai/harnesses/copilot/instructions` when the selected corpus supplies native `*.instructions.md` files; older corpora fall back to `.cratis/ai/rules`. In the same way, pi's `.pi/agents` links to `.cratis/ai/harnesses/pi/agents` when the corpus supplies pi-native agent adapters, whose tool names any pi agent loader understands; older corpora fall back to the canonical `.cratis/ai/agents`, whose Claude-style tool names only Cratis' own pi subagent loader translates. OpenCode's `.opencode/agents` follows the same pattern with `.cratis/ai/harnesses/opencode/agents`. `cratis ai update` relinks an unchanged Cratis-owned link when its target changes. A harness is linked only to what the selected corpus carries: when a corpus no longer ships a directory such as agents or prompts, `cratis ai update` removes the unchanged links Cratis created into it along with the files, and reports a managed file you edited as a conflict instead of removing it. Directories that removal leaves empty, inside `.cratis/ai` and the harness directories that held Cratis links, are removed too; a directory that still holds any file of yours is kept. A user-owned file already sitting at one of those paths is left exactly as it is — install never replaces your own content.
+
+When the corpus supplies a Codex hook adapter, `cratis ai install` and `cratis ai update` link `.codex/hooks.json` to
+`.cratis/ai/harnesses/codex/hooks.json`. Codex asks you to review and trust the hook before it runs. The hook checks shell commands only;
+it does not check patches or direct file writes, and there is no end-of-turn gate. It needs Node and Git and must run in a Git working tree.
+If Codex cannot launch the hook, it does not block the command. If your repository already owns `.codex/hooks.json`, the CLI keeps it and
+warns on each install or update that the Cratis shell-command guards are not active.
 
 When the CLI splits project instructions into separate concerns, it generates an index at
 `.cratis/ai/rules/project.md`. The index directs agents to read `.cratis/ai/rules/general.md` first,
