@@ -139,7 +139,8 @@ internal static class ScreenplayValidationResult
             _ => "valid and executable"
         };
         var checkedPart = validated.Executable is null ? "source only" : "source and executable binding";
-        Console.WriteLine($"{status} {targetPath}: {validated.FileCount} file(s), {errors} error(s), {warnings} warning(s), {information} information; {checkedPart}");
+        var scopeLabel = validated.Scoped is { } selected ? $"In scope {selected.Scope}: " : string.Empty;
+        Console.WriteLine($"{scopeLabel}{status} {targetPath}: {validated.FileCount} file(s), {errors} error(s), {warnings} warning(s), {information} information; {checkedPart}");
         if (validated.Scoped is { } scope)
         {
             var warningsAsErrors = gate.WarningsAsErrors.Value;
