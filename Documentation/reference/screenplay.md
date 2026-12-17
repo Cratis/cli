@@ -791,7 +791,7 @@ Projects:    Library.Api, Library.Domain, Library.ReadModels
 
 Anything the generator cannot express in Screenplay is reported rather than silently dropped — a projection operator with no counterpart, a validator rule that has no equivalent, a construct only available as compiled metadata because it lives in a referenced package.
 
-Diagnostics go to **standard error**, most severe first, so redirecting standard output to a `.play` file never mixes them in. Table output groups diagnostics by severity. With `-o plain`, each diagnostic occupies one line as `severity CODE location: message`. A model address, when available instead of a file and position, is the location:
+Diagnostics go to **standard error**, most severe first, so redirecting standard output to a `.play` file never mixes them in. Table output groups diagnostics by severity. With `-o plain`, each diagnostic starts a line as `severity CODE location: message`; any guidance follows on indented continuation lines. A model address, when available instead of a file and position, is the location:
 
 ```text
 error SP0203 Library.Lending.Reserving: projection uses $combine, which has no Screenplay counterpart
@@ -1231,7 +1231,7 @@ The JSON summary includes `valid` (whether validation passed), `errors` and `war
 
 ### Compiler diagnostics
 
-Diagnostics go to **standard error**, most severe first. Table output groups diagnostics by severity. Use `-o plain` for one line per diagnostic, `severity CODE file(line,col): message`, omitting the coordinates when unknown:
+Diagnostics go to **standard error**, most severe first. Table output groups diagnostics by severity. Use `-o plain` for diagnostics that each start a line as `severity CODE file(line,col): message`, omitting the coordinates when unknown; any guidance follows on indented continuation lines:
 
 ```text
 error PLAY0027 MyApp.play(5,5): Invalid slice declaration 'slice Reserving' - expected 'slice <Type> <Name>'
