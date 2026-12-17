@@ -2,3 +2,5 @@
   href: index.md
 - name: Test AI conformance
   href: test.md
+- name: Analyze local agent session usage
+  href: usage.md
