@@ -13,7 +13,7 @@ internal static class AiPluginResolver
         if (plugins.Count == 0) return new([], []);
 
         var corpusSkills = Path.Combine(corpusPath, ".cratis", "ai", "skills");
-        var reserved = new HashSet<string>(Directory.Exists(corpusSkills) ? Directory.EnumerateDirectories(corpusSkills).Select(path => Path.GetFileName(path)!) : [], StringComparer.OrdinalIgnoreCase);
+        var reserved = new HashSet<string>(Directory.Exists(corpusSkills) ? Directory.EnumerateDirectories(corpusSkills).Select(path => Path.GetFileName(path)) : [], StringComparer.OrdinalIgnoreCase);
         var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         List<AiCorpusAsset> assets = [];
         List<AiInstalledPlugin> installed = [];
@@ -56,7 +56,7 @@ internal static class AiPluginResolver
         {
             var directory = $"skills/{skill.Name}";
             if (!CanRead(skill, directory, plugin, warnings)) continue;
-            if (plugin.Skills is not null && !plugin.Skills.Contains(skill.Name, StringComparer.Ordinal)) continue;
+            if (plugin.Skills?.Contains(skill.Name, StringComparer.Ordinal) == false) continue;
             var definition = new FileInfo(Path.Combine(skill.FullName, "SKILL.md"));
             if (CanRead(definition, $"{directory}/SKILL.md", plugin, warnings, checkoutLinks) && definition.Exists) yield return skill;
         }
@@ -95,7 +95,10 @@ internal static class AiPluginResolver
             var destination = $"{relative}/{entry.Name}";
             if (entry is DirectoryInfo && AiCorpusResolver.IsVerificationAsset($"{destination}/")) continue;
             if (!CanRead(entry, destination, plugin, warnings, checkoutLinks) || AiCorpusResolver.IsVerificationAsset(destination)) continue;
-            if (entry is DirectoryInfo subdirectory) AddAssets(subdirectory, destination, plugin, warnings, assets, checkoutLinks);
+            if (entry is DirectoryInfo subdirectory)
+            {
+                AddAssets(subdirectory, destination, plugin, warnings, assets, checkoutLinks);
+            }
             else
             {
                 AiOwnershipPlan.Canonical(destination);

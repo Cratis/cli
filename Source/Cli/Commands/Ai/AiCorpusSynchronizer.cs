@@ -71,6 +71,7 @@ public static class AiCorpusSynchronizer
     internal static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution)
     {
         projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
+
         // Validate and resolve third-party content before the journal can write anything in the project.
         var plugins = configuration.Plugins ?? ReadPlugins(projectPath) ?? [];
         AiPluginReference.Validate(plugins);
@@ -88,6 +89,90 @@ public static class AiCorpusSynchronizer
             foreach (var (_, checkout) in checkouts) checkout.Dispose();
         }
     }
+
+    internal static AiStatus Status(string projectPath, AiFileOperations operations)
+    {
+        projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
+        var recorded = ReadManifest(projectPath);
+        var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, [], []), operations);
+        var manifest = ownership.Previous;
+        operations.Observe("configuration", projectPath);
+        var configuration = ReadConfiguration(projectPath);
+        var modified = ModifiedFiles(ownership, manifest);
+        modified.AddRange(ModifiedIntegrations(ownership, manifest));
+        operations.Observe("mcp", projectPath);
+        modified.AddRange(AiMcpPlan.Drift(projectPath, manifest));
+        modified.AddRange(AiMcpPlan.RootProblems(projectPath, configuration, manifest));
+        return new(configuration, manifest.SourceRevision, DistinctOrdered(modified), manifest.UnsupportedMcpServers ?? [], manifest.McpServers ?? [], manifest.McpExtensions ?? [], manifest.Plugins);
+    }
+
+    internal static SyncResult Uninstall(string projectPath, bool force, bool dryRun, AiFileOperations operations)
+    {
+        projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
+        var recorded = ReadManifest(projectPath);
+        var warnings = new List<string>();
+        var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, [], []), operations, warnings);
+        var manifest = ownership.Previous;
+        var ownershipWarnings = warnings.Count > 0 ? warnings : null;
+        if (ownership.UnownedIntegrations() is { Count: > 0 } unowned) return new([], DistinctOrdered(unowned), Warnings: ownershipWarnings);
+        operations.Observe("mcp", projectPath);
+        var mcp = AiMcpPlan.Removal(projectPath, manifest);
+        if (mcp.Conflicts.Count > 0) return new([], mcp.Conflicts, Warnings: ownershipWarnings);
+        var modified = ModifiedFiles(ownership, manifest);
+        modified.AddRange(ModifiedIntegrations(ownership, manifest));
+        if (modified.Count > 0 && !force) return new([], DistinctOrdered(modified), Warnings: ownershipWarnings);
+
+        var actions = new List<string>();
+        operations.ReportModeWarning = warnings.Add;
+        List<string> removed = [.. RemoveManagedFiles(ownership, manifest, operations, actions), .. RemoveManagedIntegrations(ownership, manifest, operations, actions)];
+        AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations, warnings);
+
+        mcp.Apply(operations);
+        actions.AddRange(mcp.Actions);
+        var manifestPath = AiProjectPaths.Within(projectPath, ManifestPath);
+        if (File.Exists(manifestPath)) operations.DeleteFile(manifestPath);
+        return new(actions, [], Warnings: warnings.Count > 0 ? warnings : null);
+    }
+
+    internal static AiConfiguration ReadConfiguration(string projectPath) =>
+        ReadConfigurationIfPresent(projectPath) ?? throw new InvalidOperationException("No .cratis/ai.json exists. Run 'cratis ai install' first.");
+
+    internal static AiConfiguration? ReadConfigurationIfPresent(string projectPath, bool requireProject = true)
+    {
+        var path = AiProjectPaths.Within(AiProjectPaths.PhysicalRoot(projectPath, requireExists: requireProject), ConfigurationPath);
+        if (!File.Exists(path)) return null;
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        return new(ReadArray(document, "harnesses"), ReadArray(document, "profiles"), ReadArray(document, "languages"), AiMcpConfiguration.Read(document.RootElement), AiPluginReference.Read(document.RootElement));
+    }
+
+    internal static List<string> ModifiedFiles(AiOwnershipPlan ownership, AiInstallationManifest manifest) => [.. manifest.Files
+        .Where(file => !MatchesFile(ownership, file, legacy: manifest.FileHashVersion is null))
+        .Select(file => file.Destination)];
+
+    internal static List<string> ModifiedIntegrations(AiOwnershipPlan ownership, AiInstallationManifest manifest) => [.. (manifest.Integrations ?? [])
+        .Where(integration => !ownership.Matches(integration))
+        .Select(integration => integration.Path)];
+
+    internal static string Hash(string content) => Hash(Encoding.UTF8.GetBytes(content));
+
+    internal static bool PathExists(string path)
+    {
+        try
+        {
+            _ = File.GetAttributes(path);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return new FileInfo(path).LinkTarget is not null || new DirectoryInfo(path).LinkTarget is not null;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    internal static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution, AiPluginSelection plugins, List<string> warnings)
     {
@@ -162,61 +247,6 @@ public static class AiCorpusSynchronizer
         return new(installer.Actions, [], mcp.Unsupported, installer.Warnings);
     }
 
-    internal static AiStatus Status(string projectPath, AiFileOperations operations)
-    {
-        projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
-        var recorded = ReadManifest(projectPath);
-        var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, [], []), operations);
-        var manifest = ownership.Previous;
-        operations.Observe("configuration", projectPath);
-        var configuration = ReadConfiguration(projectPath);
-        var modified = ModifiedFiles(ownership, manifest);
-        modified.AddRange(ModifiedIntegrations(ownership, manifest));
-        operations.Observe("mcp", projectPath);
-        modified.AddRange(AiMcpPlan.Drift(projectPath, manifest));
-        modified.AddRange(AiMcpPlan.RootProblems(projectPath, configuration, manifest));
-        return new(configuration, manifest.SourceRevision, DistinctOrdered(modified), manifest.UnsupportedMcpServers ?? [], manifest.McpServers ?? [], manifest.McpExtensions ?? [], manifest.Plugins);
-    }
-
-    internal static SyncResult Uninstall(string projectPath, bool force, bool dryRun, AiFileOperations operations)
-    {
-        projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
-        var recorded = ReadManifest(projectPath);
-        var warnings = new List<string>();
-        var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, [], []), operations, warnings);
-        var manifest = ownership.Previous;
-        var ownershipWarnings = warnings.Count > 0 ? warnings : null;
-        if (ownership.UnownedIntegrations() is { Count: > 0 } unowned) return new([], DistinctOrdered(unowned), Warnings: ownershipWarnings);
-        operations.Observe("mcp", projectPath);
-        var mcp = AiMcpPlan.Removal(projectPath, manifest);
-        if (mcp.Conflicts.Count > 0) return new([], mcp.Conflicts, Warnings: ownershipWarnings);
-        var modified = ModifiedFiles(ownership, manifest);
-        modified.AddRange(ModifiedIntegrations(ownership, manifest));
-        if (modified.Count > 0 && !force) return new([], DistinctOrdered(modified), Warnings: ownershipWarnings);
-
-        var actions = new List<string>();
-        operations.ReportModeWarning = warnings.Add;
-        List<string> removed = [.. RemoveManagedFiles(ownership, manifest, operations, actions), .. RemoveManagedIntegrations(ownership, manifest, operations, actions)];
-        AiEmptyDirectories.Prune(ownership.ProjectPath, removed, operations, warnings);
-
-        mcp.Apply(operations);
-        actions.AddRange(mcp.Actions);
-        var manifestPath = AiProjectPaths.Within(projectPath, ManifestPath);
-        if (File.Exists(manifestPath)) operations.DeleteFile(manifestPath);
-        return new(actions, [], Warnings: warnings.Count > 0 ? warnings : null);
-    }
-
-    internal static AiConfiguration ReadConfiguration(string projectPath) =>
-        ReadConfigurationIfPresent(projectPath) ?? throw new InvalidOperationException("No .cratis/ai.json exists. Run 'cratis ai install' first.");
-
-    internal static AiConfiguration? ReadConfigurationIfPresent(string projectPath, bool requireProject = true)
-    {
-        var path = AiProjectPaths.Within(AiProjectPaths.PhysicalRoot(projectPath, requireExists: requireProject), ConfigurationPath);
-        if (!File.Exists(path)) return null;
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
-        return new(ReadArray(document, "harnesses"), ReadArray(document, "profiles"), ReadArray(document, "languages"), AiMcpConfiguration.Read(document.RootElement), AiPluginReference.Read(document.RootElement));
-    }
-
     static IReadOnlyList<AiPluginReference>? ReadPlugins(string projectPath)
     {
         var path = AiProjectPaths.Within(projectPath, ConfigurationPath);
@@ -224,35 +254,6 @@ public static class AiCorpusSynchronizer
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         return AiPluginReference.Read(document.RootElement);
     }
-
-    internal static List<string> ModifiedFiles(AiOwnershipPlan ownership, AiInstallationManifest manifest) => [.. manifest.Files
-        .Where(file => !MatchesFile(ownership, file, legacy: manifest.FileHashVersion is null))
-        .Select(file => file.Destination)];
-
-    internal static List<string> ModifiedIntegrations(AiOwnershipPlan ownership, AiInstallationManifest manifest) => [.. (manifest.Integrations ?? [])
-        .Where(integration => !ownership.Matches(integration))
-        .Select(integration => integration.Path)];
-
-    internal static string Hash(string content) => Hash(Encoding.UTF8.GetBytes(content));
-
-    internal static bool PathExists(string path)
-    {
-        try
-        {
-            _ = File.GetAttributes(path);
-            return true;
-        }
-        catch (FileNotFoundException)
-        {
-            return new FileInfo(path).LinkTarget is not null || new DirectoryInfo(path).LinkTarget is not null;
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return false;
-        }
-    }
-
-    internal static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     static bool MatchesFile(AiOwnershipPlan ownership, AiManagedFile file, bool legacy)
     {

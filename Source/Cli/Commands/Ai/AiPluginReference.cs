@@ -36,7 +36,7 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
             if (!names.Add(plugin.Name)) throw Invalid(plugin.Name, "duplicate name");
             ValidateSource(plugin);
             if (plugin.Path is not null && !IsRelative(plugin.Path)) throw Invalid(plugin.Name, "path");
-            if (plugin.Skills is not null && plugin.Skills.Any(skill => !IsName(skill))) throw Invalid(plugin.Name, "skills");
+            if (plugin.Skills?.Any(skill => !IsName(skill)) == true) throw Invalid(plugin.Name, "skills");
         }
     }
 
@@ -46,17 +46,17 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
         {
             throw Invalid(plugin.Name, "source");
         }
-        if (plugin.Ref is not null && (plugin.IsLocal || !GitRef().IsMatch(plugin.Ref))) throw Invalid(plugin.Name, "ref");
+        if (plugin.Ref is not null && (plugin.IsLocal || !GitRef.IsMatch(plugin.Ref))) throw Invalid(plugin.Name, "ref");
     }
 
-    [GeneratedRegex(@"\A[a-z0-9]+(-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex PluginName();
+    [GeneratedRegex(@"\A[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex PluginName { get; }
 
-    [GeneratedRegex(@"\A[A-Za-z0-9._/][A-Za-z0-9._/-]*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex GitRef();
+    [GeneratedRegex(@"\A[A-Za-z0-9._/][A-Za-z0-9._/-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex GitRef { get; }
 
-    [GeneratedRegex(@"\A[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*:[^-]", RegexOptions.CultureInvariant)]
-    private static partial Regex ScpSource();
+    [GeneratedRegex(@"\A[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*:[^-]", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ScpSource { get; }
 
     static AiPluginReference ReadEntry(JsonElement entry)
     {
@@ -97,7 +97,7 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
     static string ReadString(string name, JsonProperty property) =>
         property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString()! : throw Invalid(name, property.Name);
 
-    static bool IsName(string? name) => name is { Length: > 0 and <= 64 } && PluginName().IsMatch(name);
+    static bool IsName(string? name) => name is { Length: > 0 and <= 64 } && PluginName.IsMatch(name);
 
     static bool IsRelative(string path) =>
         !string.IsNullOrWhiteSpace(path) && !path.StartsWith('/') && !path.Contains('\\') && !path.Contains(':') &&
@@ -111,7 +111,7 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
         var source = plugin.Source;
         if (HasUnsafeGitCharacters(source)) return false;
         var schemeEnd = source.IndexOf("://", StringComparison.Ordinal);
-        if (schemeEnd < 0) return ScpSource().IsMatch(source);
+        if (schemeEnd < 0) return ScpSource.IsMatch(source);
         var scheme = source[..schemeEnd];
         if (scheme is not ("https" or "ssh" or "file")) return false;
 
@@ -127,15 +127,15 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
     static bool HasAllowedAuthority(string name, string scheme, string authority)
     {
         var userEnd = authority.LastIndexOf('@');
-        if (userEnd >= 0 && (scheme != "ssh" || !SshUser().IsMatch(authority[..userEnd])))
+        if (userEnd >= 0 && (scheme != "ssh" || !SshUser.IsMatch(authority[..userEnd])))
         {
             throw new AiMcpConfigurationInvalid($"Plugin '{name}' source URL must not contain credentials. Configure Git authentication separately.");
         }
         return !authority[(userEnd + 1)..].StartsWith('-');
     }
 
-    [GeneratedRegex(@"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
-    private static partial Regex SshUser();
+    [GeneratedRegex(@"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex SshUser { get; }
 
     static AiMcpConfigurationInvalid Invalid(string name, string setting) => new($"Plugin '{name}' has an invalid {setting} setting.");
 }

@@ -18,7 +18,7 @@ internal static class AiPluginSource
         var relative = plugin.Source[2..];
         var path = Path.GetFullPath(Path.Combine(projectPath, relative));
         var underProject = Path.GetRelativePath(projectPath, path);
-        if (underProject is "." or ".." || Path.IsPathRooted(underProject) || underProject.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+        if (string.Equals(underProject, ".", StringComparison.Ordinal) || string.Equals(underProject, "..", StringComparison.Ordinal) || Path.IsPathRooted(underProject) || underProject.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
         {
             throw new AiMcpConfigurationInvalid($"Plugin '{plugin.Name}' must use a folder below the project root.");
         }
@@ -33,7 +33,12 @@ internal static class AiPluginSource
         return new(path, false);
     }
 
-    // With core.symlinks=false Git checks link blobs out as regular files. They are still not skill files.
+    /// <summary>
+    /// Lists checkout entries that Git stores as links. With core.symlinks=false Git checks link blobs out as regular files; they are still not skill files.
+    /// </summary>
+    /// <param name="checkout">The plugin checkout folder.</param>
+    /// <param name="plugin">The plugin reference.</param>
+    /// <returns>The relative paths of link entries.</returns>
     internal static HashSet<string> CheckoutLinks(string checkout, AiPluginReference plugin)
     {
         HashSet<string> links = [with(StringComparer.OrdinalIgnoreCase)];
