@@ -17,7 +17,7 @@ public class with_a_release_baseline : for_ScreenplayReleaseBaseline.given.a_rel
     ScreenplayPlanning _planning = null!;
     ScreenplayRenderPlan _result = null!;
 
-    protected override string ModelSource => Source + "    slice StateView Review\n      event Reviewed\n      readmodel ReviewView\n        id String\n" + ReviewQuery + '\n';
+    protected override string ModelSource => Source + "    slice StateView Review\n      event Reviewed\n      readmodel ReviewView\n        reviewId String\n" + ReviewQuery + '\n';
 
     void Establish()
     {
