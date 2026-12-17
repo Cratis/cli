@@ -29,6 +29,32 @@ public class and_a_reference_is_given : given.a_temporary_root
 
     [Fact] void should_check_out_the_reference() => File.ReadAllText(Path.Combine(_destination, "corpus.txt")).ShouldEqual("tagged");
 
+    [Fact]
+    void should_use_private_disposable_folders_for_plugin_checkouts()
+    {
+        var plugin = new AiPluginReference("spec", new Uri(_repository).AbsoluteUri, "v1");
+        string path;
+        using (var first = AiPluginSource.Fetch(_root, plugin))
+        using (var second = AiPluginSource.Fetch(_root, plugin))
+        {
+            path = first.Path;
+            AssertPrivateCheckout(first.Path, "cratis-ai-plugin-");
+            AssertPrivateCheckout(second.Path, "cratis-ai-plugin-");
+            first.Path.ShouldNotEqual(second.Path);
+        }
+        Directory.Exists(path).ShouldBeFalse();
+    }
+
+    static void AssertPrivateCheckout(string path, string prefix)
+    {
+        Path.GetDirectoryName(path).ShouldEqual(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+        Path.GetFileName(path).ShouldStartWith(prefix);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.GetUnixFileMode(path).ShouldEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     static void Git(string directory, params string[] arguments)
     {
         var start = new ProcessStartInfo("git")
