@@ -8,8 +8,8 @@ namespace Cratis.Cli.for_TemplateCatalogue;
 public class when_reading_the_language_table : Specification
 {
     [Fact]
-    void should_carry_the_three_languages() =>
-        TemplateCatalogue.Languages.Select(language => language.Language).ShouldContainOnly(["csharp", "kotlin", "java"]);
+    void should_carry_the_four_languages() =>
+        TemplateCatalogue.Languages.Select(language => language.Language).ShouldContainOnly(["csharp", "kotlin", "java", "typescript"]);
 
     [Fact]
     void should_publish_csharp_with_the_cratis_template() =>
@@ -26,11 +26,16 @@ public class when_reading_the_language_table : Specification
     [Fact]
     void should_publish_every_language() =>
         TemplateCatalogue.Languages.Where(language => language.IsPublished)
-            .Select(language => language.Language).ShouldContainOnly(["csharp", "kotlin", "java"]);
+            .Select(language => language.Language).ShouldContainOnly(["csharp", "kotlin", "java", "typescript"]);
 
     [Fact]
-    void should_pin_all_three_packages_in_lockstep() =>
+    void should_keep_the_legacy_lockstep_packages() =>
         TemplateCatalogue.PinnedPackages.ShouldContainOnly(
+            ["Cratis.Templates", "Cratis.Templates.Kotlin", "Cratis.Templates.Java"]);
+
+    [Fact]
+    void should_use_only_the_legacy_packages_without_a_catalog() =>
+        TemplateSetCatalog.BuiltIn.Packages.ShouldContainOnly(
             ["Cratis.Templates", "Cratis.Templates.Kotlin", "Cratis.Templates.Java"]);
 
     [Fact]

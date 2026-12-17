@@ -1,10 +1,10 @@
 ---
 title: Template catalogue
-description: Cratis CLI templates scaffold C#, Kotlin, and Java projects with selectable databases, package managers, and managed template acquisition.
+description: Cratis CLI templates scaffold C#, Kotlin, Java, and TypeScript projects with selectable databases, package managers, and managed template acquisition.
 ---
 
-The templates come from [Cratis.Templates](https://www.nuget.org/packages/Cratis.Templates),
-`Cratis.Templates.Kotlin`, and `Cratis.Templates.Java`, installed on your machine under
+The templates come from [Cratis.Templates](https://www.nuget.org/packages/Cratis.Templates)
+and the language packages listed in its catalog, installed on your machine under
 `~/.cratis/templates`. You never install them by hand: the first `cratis new` downloads the
 latest set from NuGet, and `cratis update` keeps it current (see
 [Where templates come from](#where-templates-come-from)). `--version` uses another version for
@@ -15,7 +15,7 @@ cratis new cratis --language csharp --version <version>
 ```
 
 `cratis new list` shows four project concepts. The `cratis` web application has
-C#, Kotlin, and Java variants; the other three projects are C# only. Inspect a
+C#, Kotlin, Java, and TypeScript variants; the other three projects are C# only. Inspect a
 project's parameters with `cratis new <template> --language <name> --parameters`.
 
 ## Languages
@@ -28,14 +28,18 @@ and the project variant, defaulting to `cratis` when no project is named:
 | `csharp` (C#; `c#` accepted) | `cratis` | `Cratis.Templates` |
 | `kotlin` | `cratis` | `Cratis.Templates.Kotlin` |
 | `java` | `cratis` | `Cratis.Templates.Java` |
+| `typescript` | `cratis` | `Cratis.Templates.TypeScript` |
 
-The three packages release in lockstep, so one installed version covers all of them; `--version`
-overrides it for a single run.
+The packages listed in the catalog release in lockstep, so one installed version covers all of
+them; `--version` overrides it for a single run. TypeScript requires a `Cratis.Templates` release
+that lists `Cratis.Templates.TypeScript` in its catalog. Run `cratis update` if your installed
+set does not include it.
 
 ```bash
 cratis new --language csharp -n MyApp
 cratis new --language kotlin -n MyKotlinApp
 cratis new --language java -n MyJavaApp
+cratis new --language typescript -n MyTypeScriptApp
 ```
 
 Languages and templates are matched case-insensitively. For another project, use its short
@@ -48,7 +52,7 @@ Package IDs and complete version tokens are validated before acquisition. Exact 
 
 ## How templates are organized
 
-Templates are **concepts**: the `cratis` concept is one template with C#, Kotlin, and Java
+Templates are **concepts**: the `cratis` concept is one template with C#, Kotlin, Java, and TypeScript
 derivatives, formalized by the packages themselves — the derivatives share a `groupIdentity`,
 each declares its language in `tags.language`, and the C# member carries the higher precedence
 so it is the concept's default. The listing and the wizard collapse them into one entry; the
@@ -58,8 +62,8 @@ databases through the `Database` parameter's choices.
 ## cratis — Cratis Web Application
 
 The full-stack starting point: a Cratis web application with an Arc backend, a React frontend
-built with Vite, and the Cratis AI configuration wired in. Available in C#, Kotlin, and Java —
-same concept, same questions, same databases, three language runtimes.
+built with Vite, and the Cratis AI configuration wired in. Available in C#, Kotlin, Java, and
+TypeScript. The TypeScript variant uses MongoDB and requires Node.js `^22.19.0` or `>=24`.
 
 ```bash
 cratis new cratis --language csharp -n MyApp -o MyApp
@@ -174,7 +178,8 @@ The set's packages and the oldest CLI that can use it are listed in the catalog 
 `Cratis.Templates` package carries (`catalog.json`, maintained in the
 [Cratis/Templates](https://github.com/Cratis/Templates) repository). When a newer set needs a
 newer CLI, `cratis update` keeps the installed set and tells you which CLI version it needs. A
-package without a catalog is treated as the three packages above.
+package without a catalog uses the three legacy packages: `Cratis.Templates`,
+`Cratis.Templates.Kotlin`, and `Cratis.Templates.Java`.
 
 To start over, delete `~/.cratis/templates` — the next `cratis new` downloads the latest set again.
 
