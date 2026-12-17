@@ -13,7 +13,8 @@ public class and_a_plugin_fetch_fails_before_install : given.a_corpus_and_a_loca
     {
         Directory.CreateDirectory(Path.Combine(_project, ".git"));
         Write(IgnorePath, Ignore);
-        WriteConfiguration("""[{"name":"acme","source":"./tools/missing"}]""");
+        var missing = new Uri(Path.Combine(_corpus, "missing.git")).AbsoluteUri;
+        WriteConfiguration($$"""[{"name":"acme","source":"{{missing}}"}]""");
     }
 
     void Because() => _exception = Catch.Exception(() => Install());

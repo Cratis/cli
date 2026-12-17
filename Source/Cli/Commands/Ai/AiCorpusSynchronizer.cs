@@ -52,8 +52,9 @@ public static class AiCorpusSynchronizer
     /// <returns>The source revision identity.</returns>
     public static string Revision(string corpusPath)
     {
-        using var process = Process.Start(new ProcessStartInfo("git", $"-C \"{corpusPath}\" rev-parse HEAD")
+        using var process = Process.Start(new ProcessStartInfo("git")
         {
+            ArgumentList = { "-C", corpusPath, "rev-parse", "HEAD" },
             RedirectStandardError = true,
             RedirectStandardOutput = true,
             UseShellExecute = false,
@@ -69,9 +70,29 @@ public static class AiCorpusSynchronizer
 
     internal static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution)
     {
+        projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
+        // Validate and resolve third-party content before the journal can write anything in the project.
+        var plugins = configuration.Plugins ?? ReadPlugins(projectPath) ?? [];
+        AiPluginReference.Validate(plugins);
+        List<(AiPluginReference Plugin, AiCorpus Checkout)> checkouts = [];
+        try
+        {
+            foreach (var plugin in plugins) checkouts.Add((plugin, AiPluginSource.Fetch(projectPath, plugin)));
+            var warnings = new List<string>();
+            if (checkouts.Count > 0) corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
+            var selection = AiPluginResolver.Resolve(corpusPath, checkouts, warnings);
+            return Synchronize(projectPath, corpusPath, configuration, execution, selection, warnings);
+        }
+        finally
+        {
+            foreach (var (_, checkout) in checkouts) checkout.Dispose();
+        }
+    }
+
+    static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution, AiPluginSelection plugins, List<string> warnings)
+    {
         var (force, operations, writeOnlyProfiles) = execution;
         var dryRun = operations.DryRun;
-        projectPath = AiProjectPaths.PhysicalRoot(projectPath, requireExists: false);
         using var journal = AiSyncJournal.Open(projectPath, operations);
         var recovery = journal.Recover(ReadManifest(projectPath));
         if (recovery.Conflicts.Count > 0) return new([], DistinctOrdered(recovery.Conflicts));
@@ -83,11 +104,11 @@ public static class AiCorpusSynchronizer
             journal.Complete();
         }
         corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
-        var warnings = new List<string>();
         var requestedProfiles = configuration.Profiles;
         configuration = AiMigrationProfiles.DropRetired(corpusPath, configuration, warnings);
-        var assets = AiCorpusResolver.Resolve(corpusPath, configuration, warnings).ToArray();
-        AiOwnershipPlan.ValidateSources(corpusPath, assets);
+        var corpusAssets = AiCorpusResolver.Resolve(corpusPath, configuration, warnings).ToArray();
+        AiOwnershipPlan.ValidateSources(corpusPath, corpusAssets);
+        AiCorpusAsset[] assets = [.. corpusAssets, .. plugins.Assets];
         var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, assets, configuration.Harnesses), operations, warnings);
         var previous = ownership.Previous;
         operations.Observe("configuration", projectPath);
@@ -133,7 +154,8 @@ public static class AiCorpusSynchronizer
             mcp.Unsupported,
             mcp.Extensions)
         {
-            FileHashVersion = AiInstallationManifest.ByteHashVersion
+            FileHashVersion = AiInstallationManifest.ByteHashVersion,
+            Plugins = plugins.Installed.Length == 0 ? null : plugins.Installed
         };
         WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), manifest, operations);
         journal.Complete();
@@ -153,7 +175,7 @@ public static class AiCorpusSynchronizer
         operations.Observe("mcp", projectPath);
         modified.AddRange(AiMcpPlan.Drift(projectPath, manifest));
         modified.AddRange(AiMcpPlan.RootProblems(projectPath, configuration, manifest));
-        return new(configuration, manifest.SourceRevision, DistinctOrdered(modified), manifest.UnsupportedMcpServers ?? [], manifest.McpServers ?? [], manifest.McpExtensions ?? []);
+        return new(configuration, manifest.SourceRevision, DistinctOrdered(modified), manifest.UnsupportedMcpServers ?? [], manifest.McpServers ?? [], manifest.McpExtensions ?? [], manifest.Plugins);
     }
 
     internal static SyncResult Uninstall(string projectPath, bool force, bool dryRun, AiFileOperations operations)
@@ -192,7 +214,15 @@ public static class AiCorpusSynchronizer
         var path = AiProjectPaths.Within(AiProjectPaths.PhysicalRoot(projectPath, requireExists: requireProject), ConfigurationPath);
         if (!File.Exists(path)) return null;
         using var document = JsonDocument.Parse(File.ReadAllText(path));
-        return new(ReadArray(document, "harnesses"), ReadArray(document, "profiles"), ReadArray(document, "languages"), AiMcpConfiguration.Read(document.RootElement));
+        return new(ReadArray(document, "harnesses"), ReadArray(document, "profiles"), ReadArray(document, "languages"), AiMcpConfiguration.Read(document.RootElement), AiPluginReference.Read(document.RootElement));
+    }
+
+    static IReadOnlyList<AiPluginReference>? ReadPlugins(string projectPath)
+    {
+        var path = AiProjectPaths.Within(projectPath, ConfigurationPath);
+        if (!File.Exists(path)) return null;
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        return AiPluginReference.Read(document.RootElement);
     }
 
     internal static List<string> ModifiedFiles(AiOwnershipPlan ownership, AiInstallationManifest manifest) => [.. manifest.Files
@@ -334,4 +364,5 @@ public sealed record SyncResult(IReadOnlyList<string> Actions, IReadOnlyList<str
 /// <param name="UnsupportedMcpServers">Selected servers without a supported adapter.</param>
 /// <param name="McpServers">Installed native server members.</param>
 /// <param name="McpExtensions">Native extensions providing MCP servers.</param>
-public sealed record AiStatus(AiConfiguration Configuration, string SourceRevision, IReadOnlyList<string> ModifiedFiles, IReadOnlyList<string>? UnsupportedMcpServers = null, IReadOnlyList<AiManagedMcpServer>? McpServers = null, IReadOnlyList<string>? McpExtensions = null);
+/// <param name="Plugins">The installed third-party plugins.</param>
+public sealed record AiStatus(AiConfiguration Configuration, string SourceRevision, IReadOnlyList<string> ModifiedFiles, IReadOnlyList<string>? UnsupportedMcpServers = null, IReadOnlyList<AiManagedMcpServer>? McpServers = null, IReadOnlyList<string>? McpExtensions = null, IReadOnlyList<AiInstalledPlugin>? Plugins = null);

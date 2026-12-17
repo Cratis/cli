@@ -34,20 +34,38 @@ public static class AiCorpusSource
     /// <param name="repository">The Git repository to clone.</param>
     /// <param name="root">The folder to create the checkout folder in.</param>
     /// <returns>The checkout path.</returns>
-    internal static string Download(string repository, string root)
+    internal static string Download(string repository, string root) => Download(repository, root, null);
+
+    internal static string Download(string repository, string root, string? reference)
     {
         var destination = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        var subject = repository == Repository ? "the Cratis AI corpus" : $"'{repository}'";
         try
         {
             Directory.CreateDirectory(root);
-            using var process = Process.Start(new ProcessStartInfo("git", $"clone --depth 1 \"{repository}\" \"{destination}\"")
+            var start = new ProcessStartInfo("git")
             {
+                ArgumentList = { "-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet" },
+                Environment = { ["GIT_TERMINAL_PROMPT"] = "0" },
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
                 UseShellExecute = false,
-            }) ?? throw new InvalidOperationException("Could not start git to download the Cratis AI corpus.");
+            };
+            if (reference is not null)
+            {
+                start.ArgumentList.Add("--branch");
+                start.ArgumentList.Add(reference);
+            }
+            start.ArgumentList.Add("--");
+            start.ArgumentList.Add(repository);
+            start.ArgumentList.Add(destination);
+
+            using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start git to download {subject}.");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEnd();
             process.WaitForExit();
-            if (process.ExitCode != 0) throw new InvalidOperationException($"Could not download the Cratis AI corpus: {process.StandardError.ReadToEnd()}");
+            output.GetAwaiter().GetResult();
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Could not download {subject}: {error}");
             return destination;
         }
         catch

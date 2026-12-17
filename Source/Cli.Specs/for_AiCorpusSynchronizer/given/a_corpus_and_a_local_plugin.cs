@@ -17,6 +17,7 @@ public class a_corpus_and_a_local_plugin : a_corpus_with_profile_scoped_rules
 
     void Establish()
     {
+        Write(Path.Combine(_corpus, ".cratis", "ai", "manifest.json"), """{"harnesses":["claude","pi"],"profiles":["cratis/example"],"languages":[]}""");
         Write(Path.Combine(_corpus, ".cratis", "ai", "skills", "example", "SKILL.md"), CorpusSkill);
         Write(Path.Combine(_corpus, ".cratis", "ai", "profile-catalog.json"), """{"publicProfiles":[{"id":"cratis/example","availableTargets":["example"]}],"engineeringProfiles":[]}""");
         Write(Path.Combine(PluginRoot, "skills", "review", "SKILL.md"), "# Plugin review");

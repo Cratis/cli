@@ -74,7 +74,28 @@ Agents follow the selected profiles' `agents` lists in the corpus profile catalo
 
 Commit all of it, including the installed `.cratis/ai/` tree, so everyone on the team and every CI run gets identical guidance.
 
-The CLI owns only the `schemaVersion`, `harnesses`, `profiles`, `languages` and `mcpServers` sections of `.cratis/ai.json`. A corpus extension may own additional top-level sections, such as an update policy, and `install` and `update` keep them exactly as they are.
+The CLI reads `schemaVersion`, `harnesses`, `profiles`, `languages`, `mcpServers`, and `plugins` in `.cratis/ai.json`. Install and update keep the `plugins` section and any extension-owned sections, such as an update policy, unchanged.
+
+### Third-party plugins
+
+Add a `plugins` array to `.cratis/ai.json` to install third-party skills alongside Cratis skills:
+
+```json
+"plugins": [
+  { "name": "acme", "source": "https://github.com/acme/agent-skills.git", "ref": "v1.2.0", "path": "plugins/acme", "skills": ["review"] },
+  { "name": "team", "source": "./tools/ai-plugin" }
+]
+```
+
+- `name` identifies the plugin. Use a unique lowercase name with letters, digits, and hyphen-separated words.
+- `source` points to a Git repository (`https://`, `ssh://`, `file://`, or `user@host:path`) or a folder below the project root starting with `./`. Use `file://` for a local Git repository outside the project.
+- `ref` selects a Git branch or tag. Omit it for the default branch. `cratis ai update` fetches the selected ref again.
+- `path` selects a folder relative to the source root. Omit it when `skills/` is at the root.
+- `skills` selects skill names. Omit it to install every skill with a `SKILL.md`.
+
+The CLI copies plugin skills into `.cratis/ai/skills/` for the configured harnesses. Commit them with the rest of `.cratis/ai/`. Cratis skill names take precedence; if two plugins supply the same skill, the first plugin wins. The CLI warns about skipped links and unsupported forms such as agents, commands, hooks, prompts, and MCP configuration. It does not follow plugin links or run plugin content. If a plugin cannot be fetched or validated, synchronization stops before changing the project.
+
+`cratis ai status` lists installed plugins, their resolved revisions, and their installed skills. Older CLI versions remove unchanged plugin skills on update. The standalone `@cratis/pi` package does not install plugin skills.
 
 ### Choosing a selection
 

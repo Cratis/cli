@@ -17,5 +17,13 @@ public class and_a_local_plugin_ships_skills : given.a_corpus_and_a_local_plugin
     [Fact] void should_expose_it_to_claude() => File.Exists(Path.Combine(_project, ".claude", "skills", "review", "SKILL.md")).ShouldBeTrue();
     [Fact] void should_expose_it_to_pi() => File.Exists(Path.Combine(_project, ".pi", "skills", "review", "SKILL.md")).ShouldBeTrue();
     [Fact] void should_keep_the_plugins_section_as_written() => JsonNode.DeepEquals(JsonNode.Parse(File.ReadAllText(ConfigurationPath))!["plugins"], JsonNode.Parse(LocalPlugins)).ShouldBeTrue();
+    [Fact]
+    void should_record_the_plugin_in_the_manifest()
+    {
+        var plugin = Assert.Single(AiCorpusSynchronizer.Status(_project).Plugins ?? []);
+        plugin.Name.ShouldEqual("acme");
+        plugin.Skills.ShouldEqual(["review"]);
+    }
+
     [Fact] void should_report_no_conflicts() => _result.Conflicts.ShouldBeEmpty();
 }

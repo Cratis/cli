@@ -122,7 +122,7 @@ static class AiCorpusResolver
         }
     }
 
-    static bool IsVerificationAsset(string relative) =>
+    internal static bool IsVerificationAsset(string relative) =>
         relative.EndsWith("/verification.json", StringComparison.Ordinal) || relative.Contains("/evals/", StringComparison.Ordinal);
 
     static bool RuleMatchesConfiguration(string path, AiConfiguration configuration, HashSet<string> selectedProfiles)

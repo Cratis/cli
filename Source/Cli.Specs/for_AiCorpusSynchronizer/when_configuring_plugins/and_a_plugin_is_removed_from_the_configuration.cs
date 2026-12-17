@@ -13,5 +13,6 @@ public class and_a_plugin_is_removed_from_the_configuration : given.a_corpus_and
 
     void Because() => Update();
 
+    [Fact] void should_record_no_plugins() => (AiCorpusSynchronizer.Status(_project).Plugins ?? []).ShouldBeEmpty();
     [Fact] void should_remove_the_plugin_skill() => File.Exists(ManagedReview).ShouldBeFalse();
 }

@@ -19,11 +19,20 @@ internal enum AiOwnershipPathKind
 /// <param name="Profiles">The Cratis profiles to resolve.</param>
 /// <param name="Languages">The languages used by the repository.</param>
 /// <param name="McpServers">Optional project-owned server settings.</param>
-public sealed record AiConfiguration(IReadOnlyList<string> Harnesses, IReadOnlyList<string> Profiles, IReadOnlyList<string> Languages, IReadOnlyDictionary<string, AiMcpConfiguration>? McpServers = null)
+/// <param name="Plugins">Optional third-party skill sources.</param>
+public sealed record AiConfiguration(IReadOnlyList<string> Harnesses, IReadOnlyList<string> Profiles, IReadOnlyList<string> Languages, IReadOnlyDictionary<string, AiMcpConfiguration>? McpServers = null, IReadOnlyList<AiPluginReference>? Plugins = null)
 {
     /// <summary>Gets the current configuration schema version.</summary>
     public const string SchemaVersion = "1.0";
 }
+
+/// <summary>A third-party plugin recorded in the installation manifest.</summary>
+/// <param name="Name">The configured plugin name.</param>
+/// <param name="Source">The configured plugin source.</param>
+/// <param name="Ref">The optional Git branch or tag.</param>
+/// <param name="Revision">The resolved source revision.</param>
+/// <param name="Skills">The installed skill names.</param>
+public sealed record AiInstalledPlugin(string Name, string Source, string? Ref, string Revision, IReadOnlyList<string> Skills);
 
 /// <summary>A Cratis-owned file and the bytes installed for it.</summary>
 /// <param name="Source">The stable source identity.</param>
@@ -54,6 +63,10 @@ public sealed record AiInstallationManifest(
     IReadOnlyList<string>? McpExtensions = null)
 {
     internal const int ByteHashVersion = 2;
+
+    /// <summary>Gets the third-party plugins resolved during synchronization.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AiInstalledPlugin>? Plugins { get; init; }
 
     /// <summary>Gets the file hash version, or null for older manifests with decoded-text hashes.</summary>
     [JsonInclude]
