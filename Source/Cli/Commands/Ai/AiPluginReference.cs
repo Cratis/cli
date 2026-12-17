@@ -15,6 +15,18 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
 {
     internal bool IsLocal => Source.StartsWith("./", StringComparison.Ordinal);
 
+    [GeneratedRegex(@"\A[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex PluginName { get; }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9._/][A-Za-z0-9._/-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex GitRef { get; }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*:[^-]", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex ScpSource { get; }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex SshUser { get; }
+
     internal static IReadOnlyList<AiPluginReference>? Read(JsonElement document)
     {
         if (!document.TryGetProperty("plugins", out var plugins)) return null;
@@ -48,15 +60,6 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
         }
         if (plugin.Ref is not null && (plugin.IsLocal || !GitRef.IsMatch(plugin.Ref))) throw Invalid(plugin.Name, "ref");
     }
-
-    [GeneratedRegex(@"\A[a-z0-9]+(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex PluginName { get; }
-
-    [GeneratedRegex(@"\A[A-Za-z0-9._/][A-Za-z0-9._/-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex GitRef { get; }
-
-    [GeneratedRegex(@"\A[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*:[^-]", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex ScpSource { get; }
 
     static AiPluginReference ReadEntry(JsonElement entry)
     {
@@ -133,9 +136,6 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
         }
         return !authority[(userEnd + 1)..].StartsWith('-');
     }
-
-    [GeneratedRegex(@"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex SshUser { get; }
 
     static AiMcpConfigurationInvalid Invalid(string name, string setting) => new($"Plugin '{name}' has an invalid {setting} setting.");
 }

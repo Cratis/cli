@@ -39,6 +39,7 @@ internal static class AiPluginSource
     /// <param name="checkout">The plugin checkout folder.</param>
     /// <param name="plugin">The plugin reference.</param>
     /// <returns>The relative paths of link entries.</returns>
+    /// <exception cref="InvalidOperationException">Git could not list the checkout entries.</exception>
     internal static HashSet<string> CheckoutLinks(string checkout, AiPluginReference plugin)
     {
         HashSet<string> links = [with(StringComparer.OrdinalIgnoreCase)];
