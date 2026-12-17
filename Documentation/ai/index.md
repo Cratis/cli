@@ -24,6 +24,7 @@ cratis ai profiles list --all # every profile the corpus offers (plain "list" sh
 cratis ai migrations list # find guidance for upgrading across a Cratis major version
 cratis ai uninstall       # remove unchanged Cratis-managed content
 cratis ai test            # opt-in: run conformance fixtures against installed AI harnesses
+cratis ai usage           # local: cost, loops and handoffs from agent session logs
 ```
 
 Run `install` once per repository and use `update` for later guidance changes. If a Cratis template

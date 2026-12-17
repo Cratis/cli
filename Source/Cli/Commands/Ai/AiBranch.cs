@@ -22,4 +22,10 @@ public static class AiBranch
     /// </summary>
     [CliBranch("migrations", "Find, add, or remove temporary AI guidance for Cratis upgrades.")]
     public static class Migrations;
+
+    /// <summary>
+    /// Local analysis of agent session logs.
+    /// </summary>
+    [CliBranch("usage", "Analyze local agent session logs: cost, loops, handoffs and human interventions. Local only.")]
+    public static class Usage;
 }

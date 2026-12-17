@@ -19,6 +19,9 @@ internal sealed class CliInvocation(string[] arguments)
 
     internal bool IsCompletion { get; } = arguments.Length > 0 && string.Equals(arguments[0], "_complete", StringComparison.OrdinalIgnoreCase);
 
+    internal bool IsLocalAnalysis { get; } = arguments is [var area, var command, ..] &&
+        area.Equals("ai", StringComparison.OrdinalIgnoreCase) && command.Equals("usage", StringComparison.OrdinalIgnoreCase);
+
     internal bool IsRunVerification()
     {
         if (Arguments is not ["run", ..]) return false;
@@ -56,7 +59,7 @@ internal sealed class CliInvocation(string[] arguments)
 
     static bool HasInteractiveOutput() => !Console.IsOutputRedirected && !GlobalSettings.IsAiAgentEnvironment();
 
-    bool ChecksForUpdates() => !IsProtocol && !IsCompletion && !SkipsUpdateHint();
+    bool ChecksForUpdates() => !IsProtocol && !IsCompletion && !IsLocalAnalysis && !SkipsUpdateHint();
 
     bool SkipsUpdateHint() => Arguments.Length > 0 && IsUpdateCommand();
 
