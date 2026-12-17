@@ -11,11 +11,18 @@ public class and_the_member_declares_database_choices : given_discovered_templat
     ConceptTemplate? _concept;
 
     void Because() => _concept = ConceptTemplates.Build(
-        [Template("cratis", "Cratis.Templates.Web", null, "C#", databases: ["MongoDB", "PostgreSQL"])]).Single();
+        [
+            Template("cratis", "Cratis.Templates.Web", "Cratis.Web", "C#", databases: ["MongoDB", "PostgreSQL"]),
+            Template("cratis", "Cratis.Templates.TypeScript", "Cratis.Web", "TypeScript", databases: ["MongoDB"])
+        ]).Single();
 
     [Fact]
     void should_offer_the_declared_databases() =>
         _concept.DatabasesFor("csharp").ShouldContainOnly(["MongoDB", "PostgreSQL"]);
+
+    [Fact]
+    void should_offer_only_mongodb_for_the_typescript_member() =>
+        _concept.DatabasesFor("typescript").ShouldContainOnly(["MongoDB"]);
 
     [Fact]
     void should_have_its_single_database_choice_done() =>

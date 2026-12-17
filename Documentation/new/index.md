@@ -17,12 +17,13 @@ cratis new list
 cratis new --language csharp -n MyApp -o MyApp
 cratis new --language kotlin -n MyApp -o MyApp
 cratis new --language java -n MyApp -o MyApp
+cratis new --language typescript -n MyApp -o MyApp
 ```
 
 In the wizard, choose a project first. The default is `cratis`, the full-stack web application.
 The language and database questions offer only the choices that project supports; a question
 with a single choice is skipped. `cratis new list` shows the available templates without creating
-anything. The three language-specific commands create the `cratis` web application directly.
+anything. The language-specific commands create the `cratis` web application directly.
 
 After creation, read the summary before starting the application. It reports declined scripts,
 failed setup steps, and the result of synchronizing any Cratis AI configuration supplied by the
@@ -38,11 +39,16 @@ the selected project offers:
 | C# | `--language csharp` (`c#` is also accepted) |
 | Kotlin | `--language kotlin` |
 | Java | `--language java` |
+| TypeScript | `--language typescript` |
 
 `--language` is required when scaffolding directly. A language option selects a template
-variant; it does not establish equivalent framework or client capabilities across C#, Kotlin,
-and Java. Check the chosen template and its generated instructions for the application shape
-and toolchain. The [project catalogue](templates.md) lists the available project shapes and options.
+variant; it does not establish equivalent framework or client capabilities across languages.
+Check the chosen template and its generated instructions for the application shape and toolchain.
+The [project catalogue](templates.md) lists the available project shapes and options.
+
+The TypeScript project requires Node.js `^22.19.0` or `>=24` and a `Cratis.Templates` release
+whose catalog lists `Cratis.Templates.TypeScript`. If your installed set does not include it,
+run `cratis update` before scaffolding.
 
 ## How it reads
 
@@ -50,7 +56,7 @@ and toolchain. The [project catalogue](templates.md) lists the available project
   database. Non-interactive terminals get guidance instead of a hang; `--no-prompts` forces the
   non-interactive behavior everywhere.
 - `cratis new list` — list what's available, with each entry's supported languages and
-  databases. A project offered in more than one language (C#, Kotlin, and Java `cratis`)
+  databases. A project offered in more than one language (such as `cratis`)
   collapses into a single entry; the language question (or `--language`) picks the runtime.
 - `--language` — required when scaffolding directly. Selects the language variant from
   its template package: `csharp` (C#; `c#` is accepted), `kotlin`, or `java`. Omitting the

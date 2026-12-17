@@ -72,7 +72,7 @@ public class NewSettings : CommandSettings
     /// selects the template package and the matching language variant.
     /// </summary>
     [CommandOption("--language <LANGUAGE>")]
-    [Description("Language for the scaffolded application: csharp (C#), kotlin or java (case-insensitive; 'c#' is accepted). Required when instantiating — selects the template package and its language variant; defaults to 'cratis' when no template is named.")]
+    [Description("Language for the scaffolded application: csharp (C#), kotlin, java or typescript (case-insensitive; 'c#' is accepted). Required when instantiating — selects the template package and its language variant; defaults to 'cratis' when no template is named.")]
     public string? Language { get; set; }
 
     /// <summary>
@@ -161,9 +161,9 @@ public class NewSettings : CommandSettings
     {
         if (Language is null)
         {
-            return InstantiatesATemplate ? "--language is required when instantiating a template: csharp (or c#), kotlin or java." : null;
+            return InstantiatesATemplate ? "--language is required when instantiating a template: csharp (or c#), kotlin, java or typescript." : null;
         }
-        return Templates.LanguageSelection.IsSupported(Language) ? null : "--language must be one of: csharp (or c#), kotlin, java.";
+        return Templates.LanguageSelection.IsSupported(Language) ? null : "--language must be one of: csharp (or c#), kotlin, java, typescript.";
     }
 
     string? DatabaseProblem() =>

@@ -44,7 +44,7 @@ public class NewCommand : AsyncCommand<NewSettings>
         return Task.FromResult(ExitCodes.ValidationError);
     }
 
-    static async Task<IReadOnlyList<DiscoveredTemplate>> ResolveTemplates(TemplatingEngine engine, NewSettings settings, string languagePackageId)
+    static async Task<IReadOnlyList<DiscoveredTemplate>?> ResolveTemplates(TemplatingEngine engine, NewSettings settings, string languagePackageId)
     {
         if (settings.TemplatePath is not null)
         {
@@ -53,6 +53,13 @@ public class NewCommand : AsyncCommand<NewSettings>
 
         var packageId = settings.Package ?? languagePackageId;
         var selection = await NewTemplateSelection.Select(settings);
+        var problem = NewTemplateSelection.PackageProblem(settings, selection, languagePackageId)
+            ?? NewTemplateSelection.PackageProblem(settings, selection, settings.Package);
+        if (problem is not null)
+        {
+            ReportError(settings, "template language unavailable", problem);
+            return null;
+        }
         return await engine.Acquire(packageId, NewTemplateSelection.VersionFor(selection, packageId), Environment.CurrentDirectory);
     }
     static ScriptPolicy ParseScriptPolicy(NewSettings settings, bool interactive) => settings.AllowScripts switch
@@ -101,15 +108,21 @@ public class NewCommand : AsyncCommand<NewSettings>
     /// <param name="engine">The templating engine over the CLI's store.</param>
     /// <param name="settings">The command settings — package and version overrides apply.</param>
     /// <param name="selection">The installed template set and the version of each of its packages.</param>
-    /// <returns>The concept list the wizard and listing operate over.</returns>
-    static async Task<IReadOnlyList<ConceptTemplate>> AcquireConcepts(TemplatingEngine engine, NewSettings settings, TemplateSelection selection)
+    /// <returns>The concept list the wizard and listing operate over, or null if the requested package is unavailable.</returns>
+    static async Task<IReadOnlyList<ConceptTemplate>?> AcquireConcepts(TemplatingEngine engine, NewSettings settings, TemplateSelection selection)
     {
+        if (NewTemplateSelection.PackageProblem(settings, selection, settings.Package) is { } problem)
+        {
+            ReportError(settings, "template package unavailable", problem);
+            return null;
+        }
+
         var templates = new List<DiscoveredTemplate>();
         foreach (var packageId in settings.Package is not null ? [settings.Package] : selection.Packages)
         {
             templates.AddRange(await engine.Acquire(packageId, NewTemplateSelection.VersionFor(selection, packageId), Environment.CurrentDirectory));
         }
-        return ConceptTemplates.Build([.. templates]);
+        return ConceptTemplates.Build([.. templates.Where(template => NewTemplateSelection.IncludesTemplate(settings, selection, template))]);
     }
 
     static async Task<int> ListTemplates(NewSettings settings)
@@ -117,6 +130,10 @@ public class NewCommand : AsyncCommand<NewSettings>
         var engine = TemplateCatalogue.CreateEngine();
         var selection = await NewTemplateSelection.Select(settings);
         var concepts = await AcquireConcepts(engine, settings, selection);
+        if (concepts is null)
+        {
+            return CouldNotRun;
+        }
 
         if (settings.Format == "json")
         {
@@ -214,6 +231,10 @@ public class NewCommand : AsyncCommand<NewSettings>
     static async Task<DiscoveredTemplate?> FindTemplate(TemplatingEngine engine, NewSettings settings, LanguageSelectionResult language)
     {
         var templates = await ResolveTemplates(engine, settings, language.PackageId!);
+        if (templates is null)
+        {
+            return null;
+        }
         var templateName = settings.Template ?? language.DefaultTemplate;
 
         // Concept resolution: language derivatives share the concept's short name, so the member
@@ -352,6 +373,10 @@ public class NewCommand : AsyncCommand<NewSettings>
     {
         var engine = TemplateCatalogue.CreateEngine();
         var concepts = await AcquireConcepts(engine, settings, await NewTemplateSelection.Select(settings));
+        if (concepts is null)
+        {
+            return CouldNotRun;
+        }
         var interactive = IsInteractive(settings);
 
         var choice = NewWizard.Ask(concepts, interactive);

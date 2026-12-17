@@ -24,10 +24,7 @@ public static class LanguageSelection
     /// <summary>
     /// Gets the supported languages, in their canonical lower-case forms.
     /// </summary>
-    public static readonly string[] Supported =
-    [
-        "csharp", "kotlin", "java"
-    ];
+    public static readonly string[] Supported = [.. TemplateCatalogue.Languages.Select(entry => entry.Language)];
 
     /// <summary>
     /// Determines whether a language is supported, case-insensitively, accepting

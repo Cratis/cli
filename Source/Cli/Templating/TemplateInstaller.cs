@@ -94,12 +94,44 @@ public class TemplateInstaller(ITemplatePackageSource source, string templatesRo
         }
     }
 
+    internal async Task<TemplateSelection> ResolveRequested(string constraint)
+    {
+        var version = constraint;
+        string root;
+        try
+        {
+            if (constraint == "*")
+            {
+                version = TemplateVersions.Latest(source.AcquiredVersions(RootPackage).Where(candidate => !candidate.Split('+')[0].Contains('-')))
+                    ?? await source.GetLatestVersion(RootPackage);
+            }
+            root = source.FindAcquired(RootPackage, version) ?? await source.Acquire(RootPackage, version);
+        }
+        catch (TemplatePackageAcquisitionError error) when (error is not TemplateFeedRefusedError)
+        {
+            // Explicit legacy language requests can still use their own cached package without the root.
+            return new(constraint, TemplateSetCatalog.BuiltIn.Packages, TemplateSelectionOrigin.Requested);
+        }
+
+        var catalog = TemplateSetCatalog.ReadFrom(root);
+        if (CompatibilityProblem(version, catalog, cliVersion) is { } problem)
+        {
+            throw new TemplatePackageAcquisitionError(problem);
+        }
+        return new(version, catalog.Packages, TemplateSelectionOrigin.Requested);
+    }
+
+    static string? CompatibilityProblem(string version, TemplateSetCatalog catalog, string cliVersion) =>
+        TemplateVersions.IsSatisfiedBy(cliVersion, catalog.MinimumCliVersion)
+            ? null
+            : $"templates {version} need Cratis CLI {catalog.MinimumCliVersion} or later (this is {cliVersion}); run 'cratis update'.";
+
     async Task<(InstalledTemplates? Installed, string? Reason)> Install(string version, string forCliVersion)
     {
         var catalog = TemplateSetCatalog.ReadFrom(await source.Acquire(RootPackage, version));
-        if (!TemplateVersions.IsSatisfiedBy(forCliVersion, catalog.MinimumCliVersion))
+        if (CompatibilityProblem(version, catalog, forCliVersion) is { } problem)
         {
-            return (null, $"templates {version} need Cratis CLI {catalog.MinimumCliVersion} or later (this is {forCliVersion}); run 'cratis update'.");
+            return (null, problem);
         }
 
         foreach (var package in catalog.Packages.Where(package => package != RootPackage))

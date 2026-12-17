@@ -64,18 +64,19 @@ public static class TemplateCatalogue
 
     /// <summary>
     /// Gets the language table: each supported language's catalogued default template short name
-    /// and the package that carries it. All three packages offer cratis; Kotlin and Java ship from their own packages.
+    /// and the package that carries it. All four packages offer cratis.
     /// </summary>
     public static readonly IReadOnlyList<CataloguedLanguage> Languages =
     [
         new("csharp", "cratis", DefaultPackageId),
         new("kotlin", "cratis", "Cratis.Templates.Kotlin"),
-        new("java", "cratis", "Cratis.Templates.Java")
+        new("java", "cratis", "Cratis.Templates.Java"),
+        new("typescript", "cratis", "Cratis.Templates.TypeScript")
     ];
 
     /// <summary>
-    /// Gets the packages released in lockstep — the template families that share one version. A template
-    /// set whose package carries no catalog of its own is made up of these.
+    /// Gets the legacy lockstep packages used for template sets without their own catalog. This
+    /// fallback must also work for older sets; it is not the list of all supported language packages.
     /// </summary>
     public static readonly IReadOnlyList<string> PinnedPackages =
     [
