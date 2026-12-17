@@ -11,16 +11,18 @@ static class AiCorpusMarker
 {
     static readonly JsonSerializerOptions _serializerOptions = new() { WriteIndented = true };
 
-    internal static string Add(string source, string path, string content)
+    static readonly HashSet<string> _strictSchemaDestinations = [with(StringComparer.Ordinal), "harnesses/codex/hooks.json"];
+
+    internal static string Add(string source, string destination, string content)
     {
         var marker = $"cratis-ai-managed: {source}";
-        return Path.GetExtension(path).ToLowerInvariant() switch
+        return Path.GetExtension(destination).ToLowerInvariant() switch
         {
             ".md" or ".mdc" => AddMarkdownMarker(marker, content),
             ".html" or ".htm" => $"<!-- {marker} -->\n{content}",
             ".ts" or ".tsx" or ".js" or ".mjs" or ".cjs" or ".cs" => AddScriptMarker($"// {marker}", content),
             ".css" or ".scss" => $"/* {marker} */\n{content}",
-            ".json" => AddJsonMarker(source, content),
+            ".json" => AddJsonMarker(source, destination, content),
             _ => AddScriptMarker($"# {marker}", content)
         };
     }
@@ -32,8 +34,10 @@ static class AiCorpusMarker
         return frontmatterEnd < 0 ? $"<!-- {marker} -->\n{content}" : content.Insert(frontmatterEnd + 5, $"<!-- {marker} -->\n");
     }
 
-    static string AddJsonMarker(string source, string content)
+    static string AddJsonMarker(string source, string destination, string content)
     {
+        // Codex rejects unknown top-level keys; ownership is tracked by the manifest hash.
+        if (_strictSchemaDestinations.Contains(destination)) return content;
         if (JsonNode.Parse(content) is not JsonObject json) return content;
         json["$cratisAiManaged"] = source;
         return json.ToJsonString(_serializerOptions);

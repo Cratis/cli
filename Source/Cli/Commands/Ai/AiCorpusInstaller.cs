@@ -66,7 +66,7 @@ sealed class AiCorpusInstaller(
         return (files, InstallIntegrations());
     }
 
-    static string MarkedContent(AiCorpusAsset asset) => AiCorpusMarker.Add(asset.Source, asset.Path, File.ReadAllText(asset.Path));
+    static string MarkedContent(AiCorpusAsset asset) => AiCorpusMarker.Add(asset.Source, asset.Destination, File.ReadAllText(asset.Path));
 
     string ManagedPath(string destination) => ownership.FilePath(destination);
 
@@ -133,6 +133,7 @@ sealed class AiCorpusInstaller(
             if (IsUserOwned(plan))
             {
                 WarnWhenRepositorySkillWins(plan);
+                WarnWhenRepositoryCodexHooksWin(plan);
                 continue;
             }
             if (!ownership.Matches(plan)) Reconfigure(plan);
@@ -146,6 +147,12 @@ sealed class AiCorpusInstaller(
         var separator = plan.Path.LastIndexOf('/');
         if (separator < 0 || !AiHarnessIntegrations.IsSkillsPath(plan.Path[..separator]) || ownership.Matches(plan)) return;
         Warnings.Add($"Kept the repository's '{plan.Path}'; the managed skill '{plan.Path[(separator + 1)..]}' is not linked there.");
+    }
+
+    void WarnWhenRepositoryCodexHooksWin(AiManagedIntegration plan)
+    {
+        if (plan.Path != AiHarnessIntegrations.CodexHooksPath || ownership.Matches(plan)) return;
+        Warnings.Add("Kept the repository's '.codex/hooks.json'; the Cratis shell-command guards are NOT active in Codex. Merge the `PreToolUse` entry from `.cratis/ai/harnesses/codex/hooks.json` into it, or remove it and run `cratis ai update`.");
     }
 
     bool IsUserOwned(AiManagedIntegration plan)

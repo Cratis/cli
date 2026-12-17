@@ -6,6 +6,8 @@ namespace Cratis.Cli.Commands.Ai;
 /// <summary>Plans, creates, removes, and checks the harness links Cratis owns in a project.</summary>
 static class AiHarnessIntegrations
 {
+    internal const string CodexHooksPath = ".codex/hooks.json";
+
     /// <summary>
     /// Producer conditionals have emitted both layouts. Before 3.1.3, nested Claude
     /// instructions also used PreserveExisting=false. These are exact historical pairs,
@@ -122,6 +124,12 @@ static class AiHarnessIntegrations
     {
         planner.AddRootInstructions();
         planner.AddSkills(".agents/skills");
+
+        // Preserve repository hooks and check for the adapter separately so older corpora get no dangling link.
+        if (planner.IncludeAbsentTargets || planner.Files.Contains("harnesses/codex/hooks.json", StringComparer.Ordinal))
+        {
+            planner.Add(CodexHooksPath, "../.cratis/ai/harnesses/codex/hooks.json", false, preserveExisting: true);
+        }
     }
 
     static void PlanCopilot(Planner planner)
@@ -176,6 +184,8 @@ static class AiHarnessIntegrations
         internal Dictionary<string, AiManagedIntegration> Plans { get; } = [with(StringComparer.Ordinal)];
 
         internal IEnumerable<string> Files => files;
+
+        internal bool IncludeAbsentTargets => includeAbsentTargets;
 
         internal string RootInstructionsTarget { get; } = hasProjectInstructions ? AiProjectInstructions.RelativePath : ".cratis/ai/rules/general.md";
 
