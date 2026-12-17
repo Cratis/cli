@@ -7,6 +7,8 @@ public class and_a_plugin_fetch_fails_before_install : given.a_corpus_and_a_loca
 {
     const string Ignore = "user-owned\n";
     Exception? _exception;
+    string[] _paths;
+    string _configuration;
     string IgnorePath => Path.Combine(Cratis, ".gitignore");
 
     void Establish()
@@ -15,11 +17,16 @@ public class and_a_plugin_fetch_fails_before_install : given.a_corpus_and_a_loca
         Write(IgnorePath, Ignore);
         var missing = new Uri(Path.Combine(_corpus, "missing.git")).AbsoluteUri;
         WriteConfiguration($$"""[{"name":"acme","source":"{{missing}}"}]""");
+        _paths = Snapshot();
+        _configuration = File.ReadAllText(ConfigurationPath);
     }
 
     void Because() => _exception = Catch.Exception(() => Install());
 
     [Fact] void should_refuse_the_install() => _exception.ShouldNotBeNull();
-    [Fact] void should_leave_the_project_unchanged() => Directory.EnumerateFileSystemEntries(Cratis).Order(StringComparer.Ordinal).ShouldEqual([IgnorePath, ConfigurationPath]);
+    [Fact] void should_leave_the_project_unchanged() => Snapshot().ShouldEqual(_paths);
     [Fact] void should_not_edit_the_ignore_file() => File.ReadAllText(IgnorePath).ShouldEqual(Ignore);
+    [Fact] void should_not_edit_the_configuration() => File.ReadAllText(ConfigurationPath).ShouldEqual(_configuration);
+
+    string[] Snapshot() => [.. Directory.EnumerateFileSystemEntries(_project, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
 }

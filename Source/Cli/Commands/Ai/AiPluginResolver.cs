@@ -21,12 +21,7 @@ internal static class AiPluginResolver
         {
             var root = FindRoot(checkout.Path, plugin, warnings);
             var skills = root is null ? [] : FindSkills(root, plugin, warnings).ToArray();
-            var names = skills.Select(skill => skill.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (var name in plugin.Skills ?? [])
-            {
-                if (!names.Contains(name)) warnings.Add($"Plugin '{plugin.Name}' does not ship skill '{name}'.");
-            }
-            if (skills.Length == 0) warnings.Add($"Plugin '{plugin.Name}' ships no skills.");
+            ReportMissingSkills(plugin, skills, warnings);
 
             List<string> selected = [];
             foreach (var skill in skills)
@@ -53,10 +48,7 @@ internal static class AiPluginResolver
 
     static IEnumerable<DirectoryInfo> FindSkills(DirectoryInfo root, AiPluginReference plugin, List<string> warnings)
     {
-        var forms = _otherForms.Where(name => new DirectoryInfo(Path.Combine(root.FullName, name)) is { Exists: true } entry && !AiPluginSource.IsLink(entry)).ToList();
-        if (new FileInfo(Path.Combine(root.FullName, ".mcp.json")) is { Exists: true } mcp && !AiPluginSource.IsLink(mcp)) forms.Add(".mcp.json");
-        if (forms.Count != 0) warnings.Add($"Plugin '{plugin.Name}' also ships {string.Join(", ", forms)}; cratis ai installs only its skills.");
-
+        ReportOtherForms(root, plugin, warnings);
         var skills = new DirectoryInfo(Path.Combine(root.FullName, "skills"));
         if (!CanRead(skills, "skills", plugin, warnings) || !skills.Exists) yield break;
         foreach (var skill in skills.EnumerateDirectories().OrderBy(entry => entry.Name, StringComparer.Ordinal))
@@ -67,6 +59,20 @@ internal static class AiPluginResolver
             var definition = new FileInfo(Path.Combine(skill.FullName, "SKILL.md"));
             if (CanRead(definition, $"{directory}/SKILL.md", plugin, warnings) && definition.Exists) yield return skill;
         }
+    }
+
+    static void ReportOtherForms(DirectoryInfo root, AiPluginReference plugin, List<string> warnings)
+    {
+        var forms = _otherForms.Where(name => new DirectoryInfo(Path.Combine(root.FullName, name)) is { Exists: true } entry && !AiPluginSource.IsLink(entry)).ToList();
+        if (new FileInfo(Path.Combine(root.FullName, ".mcp.json")) is { Exists: true } mcp && !AiPluginSource.IsLink(mcp)) forms.Add(".mcp.json");
+        if (forms.Count != 0) warnings.Add($"Plugin '{plugin.Name}' also ships {string.Join(", ", forms)}; cratis ai installs only its skills.");
+    }
+
+    static void ReportMissingSkills(AiPluginReference plugin, DirectoryInfo[] skills, List<string> warnings)
+    {
+        var found = skills.Select(skill => skill.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var name in (plugin.Skills ?? []).Except(found, StringComparer.Ordinal)) warnings.Add($"Plugin '{plugin.Name}' does not ship skill '{name}'.");
+        if (skills.Length == 0) warnings.Add($"Plugin '{plugin.Name}' ships no skills.");
     }
 
     static bool SelectSkill(AiPluginReference plugin, string name, HashSet<string> reserved, HashSet<string> claimed, List<string> warnings)
@@ -86,12 +92,10 @@ internal static class AiPluginResolver
         foreach (var entry in directory.EnumerateFileSystemInfos().OrderBy(entry => entry.Name, StringComparer.Ordinal))
         {
             var destination = $"{relative}/{entry.Name}";
-            if (!CanRead(entry, destination, plugin, warnings)) continue;
-            if (entry is DirectoryInfo subdirectory)
-            {
-                if (!AiCorpusResolver.IsVerificationAsset($"{destination}/")) AddAssets(subdirectory, destination, plugin, warnings, assets);
-            }
-            else if (!AiCorpusResolver.IsVerificationAsset(destination))
+            if (entry is DirectoryInfo && AiCorpusResolver.IsVerificationAsset($"{destination}/")) continue;
+            if (!CanRead(entry, destination, plugin, warnings) || AiCorpusResolver.IsVerificationAsset(destination)) continue;
+            if (entry is DirectoryInfo subdirectory) AddAssets(subdirectory, destination, plugin, warnings, assets);
+            else
             {
                 AiOwnershipPlan.Canonical(destination);
                 assets.Add(new(entry.FullName, destination, $"plugins/{plugin.Name}/{destination}"));

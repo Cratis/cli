@@ -34,14 +34,19 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
         {
             if (!IsName(plugin.Name)) throw Invalid(plugin.Name, "name");
             if (!names.Add(plugin.Name)) throw Invalid(plugin.Name, "duplicate name");
-            if (string.IsNullOrEmpty(plugin.Source) || (plugin.IsLocal ? !IsRelative(plugin.Source[2..]) : !IsGitSource(plugin.Source)))
-            {
-                throw Invalid(plugin.Name, "source");
-            }
-            if (plugin.Ref is not null && (plugin.IsLocal || !GitRef().IsMatch(plugin.Ref))) throw Invalid(plugin.Name, "ref");
+            ValidateSource(plugin);
             if (plugin.Path is not null && !IsRelative(plugin.Path)) throw Invalid(plugin.Name, "path");
             if (plugin.Skills is not null && plugin.Skills.Any(skill => !IsName(skill))) throw Invalid(plugin.Name, "skills");
         }
+    }
+
+    static void ValidateSource(AiPluginReference plugin)
+    {
+        if (string.IsNullOrEmpty(plugin.Source) || (plugin.IsLocal ? !IsRelative(plugin.Source[2..]) : !IsGitSource(plugin.Source)))
+        {
+            throw Invalid(plugin.Name, "source");
+        }
+        if (plugin.Ref is not null && (plugin.IsLocal || !GitRef().IsMatch(plugin.Ref))) throw Invalid(plugin.Name, "ref");
     }
 
     [GeneratedRegex(@"\A[a-z0-9]+(-[a-z0-9]+)*\z", RegexOptions.CultureInvariant)]
@@ -96,8 +101,10 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
 
     static bool IsRelative(string path) =>
         !string.IsNullOrWhiteSpace(path) && !path.StartsWith('/') && !path.Contains('\\') && !path.Contains(':') &&
-        !path.Any(char.IsControl) && !path.Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .Any(segment => segment != "." && (segment.EndsWith('.') || segment.EndsWith(' ')));
+        !path.Any(char.IsControl) && !path.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(IsUnsafeSegment);
+
+    static bool IsUnsafeSegment(string segment) => segment == ".." ||
+        (OperatingSystem.IsWindows() && segment != "." && (segment.EndsWith('.') || segment.EndsWith(' ')));
 
     static bool IsGitSource(string source) =>
         !source.StartsWith('-') && !source.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)) &&
