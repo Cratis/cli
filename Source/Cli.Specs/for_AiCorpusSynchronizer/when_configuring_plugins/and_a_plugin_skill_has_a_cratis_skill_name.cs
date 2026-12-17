@@ -15,7 +15,7 @@ public class and_a_plugin_skill_has_a_cratis_skill_name : given.a_corpus_and_a_l
         var result = Install();
 
         File.ReadAllText(Managed("skills/example/SKILL.md")).ShouldContain(CorpusSkill);
-        Assert.Single(AiCorpusSynchronizer.Status(_project).Plugins!).Skills.ShouldEqual(["review"]);
+        Assert.Single(AiCorpusSynchronizer.Status(_project).Plugins!).Skills.ShouldEqual<string>("review");
         (result.Warnings ?? []).ShouldContain(warning => warning.Contains("acme") && warning.Contains(pluginSkill));
     }
 }

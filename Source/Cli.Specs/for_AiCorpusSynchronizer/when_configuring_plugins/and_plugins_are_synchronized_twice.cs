@@ -32,7 +32,7 @@ public class and_plugins_are_synchronized_twice : given.a_corpus_and_a_local_plu
     void should_keep_the_plugin_skill_installed()
     {
         File.Exists(ManagedReview).ShouldBeTrue();
-        Assert.Single(AiCorpusSynchronizer.Status(_project).Plugins!).Skills.ShouldEqual(["review"]);
+        Assert.Single(AiCorpusSynchronizer.Status(_project).Plugins!).Skills.ShouldEqual<string>("review");
     }
 
     AiInstallationManifest ReadManifest() => JsonSerializer.Deserialize<AiInstallationManifest>(File.ReadAllText(ManifestPath))!;

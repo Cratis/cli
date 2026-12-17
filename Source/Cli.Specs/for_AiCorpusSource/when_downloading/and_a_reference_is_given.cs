@@ -32,6 +32,7 @@ public class and_a_reference_is_given : given.a_temporary_root
         var objectId = hash.StandardOutput.ReadToEnd().Trim();
         hash.WaitForExit();
         hash.ExitCode.ShouldEqual(0);
+
         // Write a Git symlink entry without requiring the host to permit symlink creation.
         Git(working, "update-index", "--add", "--cacheinfo", $"120000,{objectId},skills/review/linked.md");
         Git(working, "commit", "--quiet", "-m", "tagged");
@@ -82,7 +83,7 @@ public class and_a_reference_is_given : given.a_temporary_root
     static void AssertPrivateCheckout(string path, string prefix)
     {
         Path.GetDirectoryName(path).ShouldEqual(Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
-        Path.GetFileName(path).ShouldStartWith(prefix);
+        Path.GetFileName(path).StartsWith(prefix, StringComparison.Ordinal).ShouldBeTrue();
         if (!OperatingSystem.IsWindows())
         {
             File.GetUnixFileMode(path).ShouldEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

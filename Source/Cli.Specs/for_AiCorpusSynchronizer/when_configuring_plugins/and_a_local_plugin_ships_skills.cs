@@ -22,7 +22,7 @@ public class and_a_local_plugin_ships_skills : given.a_corpus_and_a_local_plugin
     {
         var plugin = Assert.Single(AiCorpusSynchronizer.Status(_project).Plugins ?? []);
         plugin.Name.ShouldEqual("acme");
-        plugin.Skills.ShouldEqual(["review"]);
+        plugin.Skills.ShouldEqual<string>("review");
     }
 
     [Fact] void should_report_no_conflicts() => _result.Conflicts.ShouldBeEmpty();
