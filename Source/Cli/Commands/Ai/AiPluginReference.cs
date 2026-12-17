@@ -42,7 +42,7 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
 
     static void ValidateSource(AiPluginReference plugin)
     {
-        if (string.IsNullOrEmpty(plugin.Source) || (plugin.IsLocal ? !IsRelative(plugin.Source[2..]) : !IsGitSource(plugin.Source)))
+        if (string.IsNullOrEmpty(plugin.Source) || (plugin.IsLocal ? !IsRelative(plugin.Source[2..]) : !IsGitSource(plugin)))
         {
             throw Invalid(plugin.Name, "source");
         }
@@ -55,7 +55,7 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
     [GeneratedRegex(@"\A[A-Za-z0-9._/][A-Za-z0-9._/-]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex GitRef();
 
-    [GeneratedRegex(@"\A[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^-]", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*:[^-]", RegexOptions.CultureInvariant)]
     private static partial Regex ScpSource();
 
     static AiPluginReference ReadEntry(JsonElement entry)
@@ -106,10 +106,30 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
     static bool IsUnsafeSegment(string segment) => segment == ".." ||
         (OperatingSystem.IsWindows() && segment != "." && (segment.EndsWith('.') || segment.EndsWith(' ')));
 
-    static bool IsGitSource(string source) =>
-        !source.StartsWith('-') && !source.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)) &&
-        (source.StartsWith("https://", StringComparison.Ordinal) || source.StartsWith("ssh://", StringComparison.Ordinal) ||
-         source.StartsWith("file://", StringComparison.Ordinal) || ScpSource().IsMatch(source));
+    static bool IsGitSource(AiPluginReference plugin)
+    {
+        var source = plugin.Source;
+        if (source.StartsWith('-') || source.Contains('\\') || source.Any(character => char.IsWhiteSpace(character) || char.IsControl(character))) return false;
+        if (ScpSource().IsMatch(source) && !source.Contains("://", StringComparison.Ordinal)) return true;
+
+        var schemeEnd = source.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd < 0) return false;
+        var scheme = source[..schemeEnd];
+        if (scheme is not ("https" or "ssh" or "file")) return false;
+
+        var authority = source[(schemeEnd + 3)..].Split('/', '?', '#')[0];
+        var userEnd = authority.LastIndexOf('@');
+        if (userEnd >= 0 && (scheme != "ssh" || !SshUser().IsMatch(authority[..userEnd])))
+        {
+            throw new AiMcpConfigurationInvalid($"Plugin '{plugin.Name}' source URL must not contain credentials. Configure Git authentication separately.");
+        }
+        return !authority[(userEnd + 1)..].StartsWith('-') &&
+            Uri.TryCreate(source, UriKind.Absolute, out var uri) && !uri.Host.StartsWith('-') &&
+            (scheme == "file" || uri.Host.Length != 0);
+    }
+
+    [GeneratedRegex(@"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SshUser();
 
     static AiMcpConfigurationInvalid Invalid(string name, string setting) => new($"Plugin '{name}' has an invalid {setting} setting.");
 }

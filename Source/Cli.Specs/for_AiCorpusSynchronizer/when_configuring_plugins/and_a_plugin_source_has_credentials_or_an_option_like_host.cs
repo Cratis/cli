@@ -14,6 +14,7 @@ public class and_a_plugin_source_has_credentials_or_an_option_like_host : Specif
     {
         var error = Catch.Exception(() => AiPluginReference.Validate([new("acme", source)]));
 
-        error.ShouldBeOfExactType<AiMcpConfigurationInvalid>().Message.ShouldNotContain("sentinel");
+        error.ShouldBeOfExactType<AiMcpConfigurationInvalid>();
+        error!.Message.ShouldNotContain("sentinel");
     }
 }

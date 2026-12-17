@@ -66,7 +66,14 @@ sealed class AiCorpusInstaller(
         return (files, InstallIntegrations());
     }
 
-    static string MarkedContent(AiCorpusAsset asset) => AiCorpusMarker.Add(asset.Source, asset.Path, File.ReadAllText(asset.Path));
+    static string MarkedContent(AiCorpusAsset asset)
+    {
+        if (asset.Vendored && AiPluginSource.IsLink(new FileInfo(asset.Path)))
+        {
+            throw new AiMcpConfigurationInvalid($"Plugin file '{asset.Source}' became a link; links are not installed.");
+        }
+        return AiCorpusMarker.Add(asset.Source, asset.Path, File.ReadAllText(asset.Path));
+    }
 
     string ManagedPath(string destination) => ownership.FilePath(destination);
 

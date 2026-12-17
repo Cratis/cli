@@ -21,7 +21,7 @@ public static class AiCorpusSource
     /// <summary>Clones the current default branch into a temporary directory.</summary>
     /// <returns>The temporary checkout path. The caller owns it and should delete it, or use <see cref="Resolve(string?)"/>.</returns>
     /// <exception cref="InvalidOperationException">Thrown when Git cannot start or clone the corpus.</exception>
-    public static string Download() => Download(Repository, Path.Combine(Path.GetTempPath(), "cratis-ai"));
+    public static string Download() => Download(Repository, reference: null, plugin: false);
 
     /// <summary>Resolves the corpus, downloading through the given function when no local checkout was supplied.</summary>
     /// <param name="given">A local checkout, if any. It is never deleted.</param>
@@ -34,15 +34,23 @@ public static class AiCorpusSource
     /// <param name="repository">The Git repository to clone.</param>
     /// <param name="root">The folder to create the checkout folder in.</param>
     /// <returns>The checkout path.</returns>
-    internal static string Download(string repository, string root) => Download(repository, root, null);
-
-    internal static string Download(string repository, string root, string? reference)
+    internal static string Download(string repository, string root)
     {
-        var destination = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return Clone(repository, Path.Combine(root, Guid.NewGuid().ToString("N")), reference: null, plugin: false);
+    }
+
+    internal static string Download(string repository, string? reference, bool plugin)
+    {
+        var checkout = Directory.CreateTempSubdirectory(plugin ? "cratis-ai-plugin-" : "cratis-ai-corpus-");
+        return Clone(repository, checkout.FullName, reference, plugin);
+    }
+
+    static string Clone(string repository, string destination, string? reference, bool plugin)
+    {
         var subject = repository == Repository ? "the Cratis AI corpus" : $"'{repository}'";
         try
         {
-            Directory.CreateDirectory(root);
             var start = new ProcessStartInfo("git")
             {
                 ArgumentList = { "-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet" },
@@ -51,6 +59,11 @@ public static class AiCorpusSource
                 RedirectStandardOutput = true,
                 UseShellExecute = false,
             };
+            if (plugin)
+            {
+                start.ArgumentList.Add("-c");
+                start.ArgumentList.Add("core.symlinks=false");
+            }
             if (reference is not null)
             {
                 start.ArgumentList.Add("--branch");
