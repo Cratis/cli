@@ -20,7 +20,7 @@ read; you do not have to update a copy for each one.
 cratis ai install         # choose what this repository needs, and install it
 cratis ai update          # re-synchronize the choice already recorded
 cratis ai status          # what is configured, installed, available, and locally modified
-cratis ai profiles list   # every profile the corpus offers
+cratis ai profiles list --all # every profile the corpus offers (plain "list" shows the recommended ones)
 cratis ai migrations list # find guidance for upgrading across a Cratis major version
 cratis ai uninstall       # remove unchanged Cratis-managed content
 cratis ai test            # opt-in: run conformance fixtures against installed AI harnesses
