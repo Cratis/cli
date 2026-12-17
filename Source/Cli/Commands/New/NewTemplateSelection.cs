@@ -20,6 +20,17 @@ public static class NewTemplateSelection
     /// <exception cref="Templating.TemplatePackageAcquisitionError">Thrown when no set is installed or cached and downloading fails.</exception>
     public static Task<TemplateSelection> Select(NewSettings settings) => Select(settings, null);
 
+    /// <summary>
+    /// Gets the version to acquire a package at: the set's version for its own packages, the latest for any other.
+    /// </summary>
+    /// <param name="selection">The selected set.</param>
+    /// <param name="packageId">The package to acquire.</param>
+    /// <returns>The version constraint.</returns>
+    public static string VersionFor(TemplateSelection selection, string packageId) =>
+        selection.Origin == TemplateSelectionOrigin.Requested || IncludesPackage(selection, packageId)
+            ? selection.Version
+            : "*";
+
     internal static async Task<TemplateSelection> Select(NewSettings settings, TemplateInstaller? installer)
     {
         // A package outside the Cratis set needs nothing installed, even when a version is requested.
@@ -37,17 +48,6 @@ public static class NewTemplateSelection
         Report(settings, selection);
         return selection;
     }
-
-    /// <summary>
-    /// Gets the version to acquire a package at: the set's version for its own packages, the latest for any other.
-    /// </summary>
-    /// <param name="selection">The selected set.</param>
-    /// <param name="packageId">The package to acquire.</param>
-    /// <returns>The version constraint.</returns>
-    public static string VersionFor(TemplateSelection selection, string packageId) =>
-        selection.Origin == TemplateSelectionOrigin.Requested || IncludesPackage(selection, packageId)
-            ? selection.Version
-            : "*";
 
     internal static string? PackageProblem(NewSettings settings, TemplateSelection selection, string? packageId)
     {
@@ -67,7 +67,14 @@ public static class NewTemplateSelection
             + (settings.Version is not null ? " Then retry without --version or pin a release that includes the package." : string.Empty);
     }
 
-    // Legacy root packages can contain another language's template even when its package is not in the set.
+    /// <summary>
+    /// Decides whether a discovered template belongs to the selected set. Legacy root packages can contain another
+    /// language's template even when its package is not in the set.
+    /// </summary>
+    /// <param name="settings">The command settings.</param>
+    /// <param name="selection">The selected set.</param>
+    /// <param name="template">The discovered template.</param>
+    /// <returns>True when the template may be used.</returns>
     internal static bool IncludesTemplate(NewSettings settings, TemplateSelection selection, DiscoveredTemplate template) =>
         !UsesTemplateSet(settings)
         || !template.Manifest.Tags.TryGetValue("language", out var language)
