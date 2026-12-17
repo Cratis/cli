@@ -53,13 +53,14 @@ public class and_the_set_has_no_catalog : a_template_installer
     {
         var settings = new NewSettings();
         var selection = await NewTemplateSelection.Select(settings, _installer);
-        var bundledTemplate = new DiscoveredTemplate(new TemplateConfig
+        var manifest = new TemplateConfig
         {
             Identity = TypeScriptPackage,
             Name = "Cratis TypeScript",
             ShortName = "cratis",
             Tags = new Dictionary<string, string> { ["language"] = "TypeScript" }
-        }, "/templates/cratis");
+        };
+        var bundledTemplate = new DiscoveredTemplate(manifest, "/templates/cratis");
 
         NewTemplateSelection.IncludesTemplate(settings, selection, bundledTemplate).ShouldBeFalse();
     }
