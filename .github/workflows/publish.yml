@@ -133,7 +133,8 @@ jobs:
     needs: [release]
     env:
       # Shell steps read the version from the environment instead of expanding it into the script.
-      VERSION: ${{ needs.release.outputs.version }}
+      # Not named VERSION: MSBuild reads environment variables as properties.
+      CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
 
     permissions:
       contents: read
@@ -147,8 +148,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
-          node scripts/generate-version-release-notes.mjs --version "$VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
+          gh release view "v$CRATIS_RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
+          node scripts/generate-version-release-notes.mjs --version "$CRATIS_RELEASE_VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
 
       - name: Setup .NET
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -162,13 +163,13 @@ jobs:
         run: dotnet restore --property:Configuration=Release --source https://api.nuget.org/v3/index.json
 
       - name: Build
-        run: dotnet build --no-restore --configuration Release -p:Version="$VERSION"
+        run: dotnet build --no-restore --configuration Release -p:Version="$CRATIS_RELEASE_VERSION"
 
       - name: Create NuGet packages
-        run: dotnet pack Source/Cli/Cli.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$VERSION"
+        run: dotnet pack Source/Cli/Cli.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$CRATIS_RELEASE_VERSION"
 
       - name: Create Cratis.Environments package
-        run: dotnet pack Source/Environments/Cratis.Environments.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$VERSION"
+        run: dotnet pack Source/Environments/Cratis.Environments.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$CRATIS_RELEASE_VERSION"
 
       # Get a short-lived NuGet API key
       - name: NuGet login (OIDC → temp API key)
