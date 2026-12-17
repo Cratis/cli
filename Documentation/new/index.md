@@ -59,10 +59,10 @@ run `cratis update` before scaffolding.
   databases. A project offered in more than one language (such as `cratis`)
   collapses into a single entry; the language question (or `--language`) picks the runtime.
 - `--language` — required when scaffolding directly. Selects the language variant from
-  its template package: `csharp` (C#; `c#` is accepted), `kotlin`, or `java`. Omitting the
-  project name selects `cratis` in the requested language. Values are matched case-insensitively;
-  an unsupported value is an error, and if the package lacks that template, the error lists
-  projects available in that language instead of falling back to C#.
+  its template package: `csharp` (C#; `c#` is accepted), `kotlin`, `java`, or `typescript`.
+  Omitting the project name selects `cratis` in the requested language. Values are matched
+  case-insensitively; an unsupported value is an error, and if the package lacks that template,
+  the error lists projects available in that language instead of falling back to C#.
 - `cratis new <project> --language <name>` — scaffold a specific project for that language, e.g.
   `cratis new cratis-aspire --language csharp`.
 - `-n/--name` — the project name. Defaults to the project's own default, falling back to the

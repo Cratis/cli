@@ -28,13 +28,12 @@ public static class NewTemplateSelection
             return new(settings.Version ?? "*", [settings.Package!], TemplateSelectionOrigin.Requested);
         }
 
-        installer ??= TemplateInstaller.ForCurrentUser();
         if (settings.Version is not null)
         {
-            return await installer.ResolveRequested(settings.Version);
+            return await SelectRequested(settings, settings.Version, installer);
         }
 
-        var selection = await installer.EnsureInstalled();
+        var selection = await (installer ?? TemplateInstaller.ForCurrentUser()).EnsureInstalled();
         Report(settings, selection);
         return selection;
     }
@@ -74,6 +73,21 @@ public static class NewTemplateSelection
         || !template.Manifest.Tags.TryGetValue("language", out var language)
         || TemplateCatalogue.FindLanguage(language)?.PackageId is not { } packageId
         || IncludesPackage(selection, packageId);
+
+    static Task<TemplateSelection> SelectRequested(NewSettings settings, string version, TemplateInstaller? installer)
+    {
+        var packageId = settings.Package ?? RequestedLanguagePackage(settings.Language);
+        var builtInPackages = TemplateSetCatalog.BuiltIn.Packages;
+        if (packageId is null || builtInPackages.Contains(packageId, StringComparer.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(new TemplateSelection(version, builtInPackages, TemplateSelectionOrigin.Requested));
+        }
+
+        return (installer ?? TemplateInstaller.ForCurrentUser()).ResolveRequested(version);
+    }
+
+    static string? RequestedLanguagePackage(string? language) =>
+        language is null ? null : LanguageSelection.Resolve(language).PackageId;
 
     static bool UsesTemplateSet(NewSettings settings) =>
         settings.Package is null || TemplateCatalogue.Languages.Any(language =>

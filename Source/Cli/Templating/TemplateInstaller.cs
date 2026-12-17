@@ -109,7 +109,7 @@ public class TemplateInstaller(ITemplatePackageSource source, string templatesRo
         }
         catch (TemplatePackageAcquisitionError error) when (error is not TemplateFeedRefusedError)
         {
-            // Explicit legacy language requests can still use their own cached package without the root.
+            // Without an available root catalog, only the legacy packages can be assumed available.
             return new(constraint, TemplateSetCatalog.BuiltIn.Packages, TemplateSelectionOrigin.Requested);
         }
 
