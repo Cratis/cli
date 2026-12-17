@@ -28,14 +28,17 @@ static async Task<int> RunInteractiveCli(CliInvocation invocation)
     // The refreshes these checks leave running behind a cached answer are waited for below, and only these. Begin
     // also makes the set reachable for the command that runs below, which can start a check of its own.
     var refreshes = VersionRefreshes.Begin();
-    var updateCheckTask = protocol || completing ? Task.FromResult<string?>(null) : UpdateChecker.CheckForUpdate(currentVersion, refreshes);
+
+    // Local analyzers promise no network.
+    var offline = invocation.IsLocalAnalysis;
+    var updateCheckTask = protocol || completing || offline ? Task.FromResult<string?>(null) : UpdateChecker.CheckForUpdate(currentVersion, refreshes);
 
     // Only reports anything when a Stage image is already on this computer - most commands never touch Docker
     // at all, and a check that mentioned a multi-hundred-megabyte image nobody asked for would be noise, not a hint.
-    var stageImageCheckTask = protocol ? Task.FromResult<string?>(null) : StageImageUpdate.CheckForUpdate(false, refreshes);
+    var stageImageCheckTask = protocol || offline ? Task.FromResult<string?>(null) : StageImageUpdate.CheckForUpdate(false, refreshes);
 
     // The same for the packaged builder images: only the ones already on this computer are ever looked up.
-    var builderImageCheckTask = protocol || completing
+    var builderImageCheckTask = protocol || completing || offline
         ? Task.FromResult<IReadOnlyList<BuilderImageVersion>>([])
         : BuilderImageUpdate.CheckForUpdate(false, refreshes);
 
