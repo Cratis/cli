@@ -10,12 +10,12 @@ public class and_a_plugin_file_becomes_a_link_before_installation : given.a_corp
 
     void Because()
     {
-        var corpusSkill = Managed("skills/example/SKILL.md");
+        var corpusSkill = Path.Combine("skills", "example", "SKILL.md");
         var operations = new AiFileOperations(false)
         {
             ObserveDestination = (kind, path) =>
             {
-                if (kind != "write" || path != corpusSkill) return;
+                if (kind != "write" || !path.EndsWith(corpusSkill, StringComparison.Ordinal)) return;
                 var source = Path.Combine(PluginRoot, "skills", "review", "SKILL.md");
                 var link = Path.Combine(PluginRoot, "replacement.md");
                 try

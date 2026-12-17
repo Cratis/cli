@@ -109,23 +109,29 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
     static bool IsGitSource(AiPluginReference plugin)
     {
         var source = plugin.Source;
-        if (source.StartsWith('-') || source.Contains('\\') || source.Any(character => char.IsWhiteSpace(character) || char.IsControl(character))) return false;
-        if (ScpSource().IsMatch(source) && !source.Contains("://", StringComparison.Ordinal)) return true;
-
+        if (HasUnsafeGitCharacters(source)) return false;
         var schemeEnd = source.IndexOf("://", StringComparison.Ordinal);
-        if (schemeEnd < 0) return false;
+        if (schemeEnd < 0) return ScpSource().IsMatch(source);
         var scheme = source[..schemeEnd];
         if (scheme is not ("https" or "ssh" or "file")) return false;
 
         var authority = source[(schemeEnd + 3)..].Split('/', '?', '#')[0];
+        return HasAllowedAuthority(plugin.Name, scheme, authority) &&
+            Uri.TryCreate(source, UriKind.Absolute, out var uri) && !uri.Host.StartsWith('-') &&
+            (scheme == "file" || uri.Host.Length != 0);
+    }
+
+    static bool HasUnsafeGitCharacters(string source) => source.StartsWith('-') || source.Contains('\\') ||
+        source.Any(character => char.IsWhiteSpace(character) || char.IsControl(character));
+
+    static bool HasAllowedAuthority(string name, string scheme, string authority)
+    {
         var userEnd = authority.LastIndexOf('@');
         if (userEnd >= 0 && (scheme != "ssh" || !SshUser().IsMatch(authority[..userEnd])))
         {
-            throw new AiMcpConfigurationInvalid($"Plugin '{plugin.Name}' source URL must not contain credentials. Configure Git authentication separately.");
+            throw new AiMcpConfigurationInvalid($"Plugin '{name}' source URL must not contain credentials. Configure Git authentication separately.");
         }
-        return !authority[(userEnd + 1)..].StartsWith('-') &&
-            Uri.TryCreate(source, UriKind.Absolute, out var uri) && !uri.Host.StartsWith('-') &&
-            (scheme == "file" || uri.Host.Length != 0);
+        return !authority[(userEnd + 1)..].StartsWith('-');
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
