@@ -13,6 +13,8 @@ on:
 
 env:
   DOTNET_VERSION: "11.0.x"
+  # Shell steps read the version from the environment instead of expanding it into the script.
+  VERSION: ${{ inputs.version }}
 
 jobs:
   build-macos-arm64:
@@ -28,7 +30,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
           gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
           node scripts/generate-version-release-notes.mjs --version "$VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
@@ -42,12 +43,12 @@ jobs:
         run: dotnet restore Source/Cli/Cli.csproj -r osx-arm64 --source https://api.nuget.org/v3/index.json
 
       - name: Publish
-        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r osx-arm64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version=${{ inputs.version }} -o ./publish/osx-arm64
+        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r osx-arm64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version="$VERSION" -o ./publish/osx-arm64
 
       - name: Package
         run: |
           mv ./publish/osx-arm64/Cratis.Cli ./publish/osx-arm64/cratis
-          tar -czf cratis-${{ inputs.version }}-osx-arm64.tar.gz -C ./publish/osx-arm64 cratis
+          tar -czf "cratis-$VERSION-osx-arm64.tar.gz" -C ./publish/osx-arm64 cratis
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -69,7 +70,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
           gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
           node scripts/generate-version-release-notes.mjs --version "$VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
@@ -83,12 +83,12 @@ jobs:
         run: dotnet restore Source/Cli/Cli.csproj -r osx-x64 --source https://api.nuget.org/v3/index.json
 
       - name: Publish
-        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r osx-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version=${{ inputs.version }} -o ./publish/osx-x64
+        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r osx-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version="$VERSION" -o ./publish/osx-x64
 
       - name: Package
         run: |
           mv ./publish/osx-x64/Cratis.Cli ./publish/osx-x64/cratis
-          tar -czf cratis-${{ inputs.version }}-osx-x64.tar.gz -C ./publish/osx-x64 cratis
+          tar -czf "cratis-$VERSION-osx-x64.tar.gz" -C ./publish/osx-x64 cratis
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,7 +110,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
           gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
           node scripts/generate-version-release-notes.mjs --version "$VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
@@ -124,12 +123,12 @@ jobs:
         run: dotnet restore Source/Cli/Cli.csproj -r linux-x64 --source https://api.nuget.org/v3/index.json
 
       - name: Publish
-        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r linux-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version=${{ inputs.version }} -o ./publish/linux-x64
+        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r linux-x64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version="$VERSION" -o ./publish/linux-x64
 
       - name: Package
         run: |
           mv ./publish/linux-x64/Cratis.Cli ./publish/linux-x64/cratis
-          tar -czf cratis-${{ inputs.version }}-linux-x64.tar.gz -C ./publish/linux-x64 cratis
+          tar -czf "cratis-$VERSION-linux-x64.tar.gz" -C ./publish/linux-x64 cratis
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,7 +150,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
           gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
           node scripts/generate-version-release-notes.mjs --version "$VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
@@ -165,12 +163,12 @@ jobs:
         run: dotnet restore Source/Cli/Cli.csproj -r linux-arm64 --source https://api.nuget.org/v3/index.json
 
       - name: Publish
-        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r linux-arm64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version=${{ inputs.version }} -o ./publish/linux-arm64
+        run: dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r linux-arm64 -p:SelfContained=true -p:PublishSingleFile=true -p:Version="$VERSION" -o ./publish/linux-arm64
 
       - name: Package
         run: |
           mv ./publish/linux-arm64/Cratis.Cli ./publish/linux-arm64/cratis
-          tar -czf cratis-${{ inputs.version }}-linux-arm64.tar.gz -C ./publish/linux-arm64 cratis
+          tar -czf "cratis-$VERSION-linux-arm64.tar.gz" -C ./publish/linux-arm64 cratis
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -197,10 +195,10 @@ jobs:
       - name: Compute checksums
         id: checksums
         run: |
-          ARM64_SHA=$(sha256sum ./artifacts/cratis-osx-arm64/cratis-${{ inputs.version }}-osx-arm64.tar.gz | awk '{print $1}')
-          X64_SHA=$(sha256sum ./artifacts/cratis-osx-x64/cratis-${{ inputs.version }}-osx-x64.tar.gz | awk '{print $1}')
-          LINUX_X64_SHA=$(sha256sum ./artifacts/cratis-linux-x64/cratis-${{ inputs.version }}-linux-x64.tar.gz | awk '{print $1}')
-          LINUX_ARM64_SHA=$(sha256sum ./artifacts/cratis-linux-arm64/cratis-${{ inputs.version }}-linux-arm64.tar.gz | awk '{print $1}')
+          ARM64_SHA=$(sha256sum "./artifacts/cratis-osx-arm64/cratis-$VERSION-osx-arm64.tar.gz" | awk '{print $1}')
+          X64_SHA=$(sha256sum "./artifacts/cratis-osx-x64/cratis-$VERSION-osx-x64.tar.gz" | awk '{print $1}')
+          LINUX_X64_SHA=$(sha256sum "./artifacts/cratis-linux-x64/cratis-$VERSION-linux-x64.tar.gz" | awk '{print $1}')
+          LINUX_ARM64_SHA=$(sha256sum "./artifacts/cratis-linux-arm64/cratis-$VERSION-linux-arm64.tar.gz" | awk '{print $1}')
           {
             echo "arm64_sha=$ARM64_SHA"
             echo "x64_sha=$X64_SHA"
@@ -226,32 +224,37 @@ jobs:
           path: homebrew-cratis
 
       - name: Update Homebrew formula
+        env:
+          ARM64_SHA: ${{ steps.checksums.outputs.arm64_sha }}
+          X64_SHA: ${{ steps.checksums.outputs.x64_sha }}
+          LINUX_ARM64_SHA: ${{ steps.checksums.outputs.linux_arm64_sha }}
+          LINUX_X64_SHA: ${{ steps.checksums.outputs.linux_x64_sha }}
         run: |
           mkdir -p homebrew-cratis/Formula
           cat > homebrew-cratis/Formula/cratis.rb << EOF
           class Cratis < Formula
             desc "CLI for inspecting and diagnosing Chronicle event-sourcing stores"
             homepage "https://github.com/Cratis/cli"
-            version "${{ inputs.version }}"
+            version "$VERSION"
 
             on_macos do
               on_arm do
-                url "https://github.com/Cratis/cli/releases/download/v${{ inputs.version }}/cratis-${{ inputs.version }}-osx-arm64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.arm64_sha }}"
+                url "https://github.com/Cratis/cli/releases/download/v$VERSION/cratis-$VERSION-osx-arm64.tar.gz"
+                sha256 "$ARM64_SHA"
               end
               on_intel do
-                url "https://github.com/Cratis/cli/releases/download/v${{ inputs.version }}/cratis-${{ inputs.version }}-osx-x64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.x64_sha }}"
+                url "https://github.com/Cratis/cli/releases/download/v$VERSION/cratis-$VERSION-osx-x64.tar.gz"
+                sha256 "$X64_SHA"
               end
             end
             on_linux do
               on_arm do
-                url "https://github.com/Cratis/cli/releases/download/v${{ inputs.version }}/cratis-${{ inputs.version }}-linux-arm64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.linux_arm64_sha }}"
+                url "https://github.com/Cratis/cli/releases/download/v$VERSION/cratis-$VERSION-linux-arm64.tar.gz"
+                sha256 "$LINUX_ARM64_SHA"
               end
               on_intel do
-                url "https://github.com/Cratis/cli/releases/download/v${{ inputs.version }}/cratis-${{ inputs.version }}-linux-x64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.linux_x64_sha }}"
+                url "https://github.com/Cratis/cli/releases/download/v$VERSION/cratis-$VERSION-linux-x64.tar.gz"
+                sha256 "$LINUX_X64_SHA"
               end
             end
 
@@ -271,5 +274,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add Formula/cratis.rb
-          git commit -m "Update cratis to ${{ inputs.version }}"
+          git commit -m "Update cratis to $VERSION"
           git push
