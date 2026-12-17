@@ -28,27 +28,31 @@ internal static class AiSessionLogs
             .Order(StringComparer.Ordinal);
         foreach (var path in paths)
         {
+            AiSessionRecord? record;
             try
             {
-                var record = Read(path, readers, redaction, repeatThreshold);
-                if (record is null)
-                {
-                    unrecognizedFiles++;
-                    continue;
-                }
-                filesRead++;
-                if (sessions.TryAdd(record.Id, record)) continue;
-
-                duplicateFiles++;
-                var existing = sessions[record.Id];
-                if (record.Ended is { } ended && (existing.Ended is null || ended > existing.Ended))
-                {
-                    sessions[record.Id] = record;
-                }
+                record = Read(path, readers, redaction, repeatThreshold);
             }
-            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
             {
+                // Reader failures are local to this file. Do not report exception text from log processing.
                 unreadableFiles++;
+                continue;
+            }
+
+            if (record is null)
+            {
+                unrecognizedFiles++;
+                continue;
+            }
+            filesRead++;
+            if (sessions.TryAdd(record.Id, record)) continue;
+
+            duplicateFiles++;
+            var existing = sessions[record.Id];
+            if (record.Ended is { } ended && (existing.Ended is null || ended > existing.Ended))
+            {
+                sessions[record.Id] = record;
             }
         }
 

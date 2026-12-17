@@ -38,12 +38,17 @@ internal sealed record AiUsageReport(
         var compactions = sessions.Sum(record => record.Compactions);
         var interventions = roots.Where(record => record.UserMessages > 1).ToArray();
         return new(
-            new(sessions.Count, roots.Length, sessions.Count - roots.Length, sessions.Sum(record => record.OwnCost), sessions.Sum(record => record.NestedToolCost)),
+            new(
+                sessions.Count,
+                roots.Length,
+                sessions.Count - roots.Length,
+                AiUsageCost.Sum(sessions.Select(record => record.OwnCost)),
+                AiUsageCost.Sum(sessions.Select(record => record.NestedToolCost))),
             new(scan.FilesRead, scan.UnrecognizedFiles, scan.UnreadableFiles, scan.DuplicateFiles, scan.MalformedLines),
             [.. sessions.GroupBy(record => record.Lane, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal)
-                .Select(group => new AiUsageLane(group.Key, group.Count(), group.Sum(record => record.OwnCost)))],
+                .Select(group => new AiUsageLane(group.Key, group.Count(), AiUsageCost.Sum(group.Select(record => record.OwnCost))))],
             [.. sessions.SelectMany(record => record.CostByModel).GroupBy(cost => cost.Key, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal)
-                .Select(group => new AiUsageModel(group.Key, group.Sum(cost => cost.Value)))],
+                .Select(group => new AiUsageModel(group.Key, AiUsageCost.Sum(group.Select(cost => cost.Value))))],
             new(handoffCalls, compactions, compactions == 0 ? null : (decimal)handoffCalls / compactions),
             [.. sessions.SelectMany(session => session.RepeatedCalls.Select(call => new AiUsageLoop(session.Id, session.Lane, call.Tool, call.ArgumentsHash, call.Count, call.LongestRun)))
                 .OrderByDescending(loop => loop.Count).Take(20)],

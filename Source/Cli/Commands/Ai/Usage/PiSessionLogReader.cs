@@ -35,7 +35,7 @@ internal sealed partial class PiSessionLogReader : IAiSessionLogReader
             var header = document.RootElement;
             return Text(header, "type") == "session" && Text(header, "id") is not null;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or OverflowException)
         {
             return false;
         }
@@ -59,7 +59,7 @@ internal sealed partial class PiSessionLogReader : IAiSessionLogReader
                 using var entry = JsonDocument.Parse(line);
                 session.Observe(entry.RootElement);
             }
-            catch (JsonException)
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException or OverflowException)
             {
                 session.MalformedLines++;
             }
@@ -209,7 +209,7 @@ internal sealed partial class PiSessionLogReader : IAiSessionLogReader
         void ObserveAssistant(JsonElement message)
         {
             var model = redaction.Text(Text(message, "model") ?? "unknown");
-            _costs[model] = _costs.GetValueOrDefault(model) + (Cost(message) ?? 0m);
+            _costs[model] = AiUsageCost.Add(_costs.GetValueOrDefault(model), Cost(message) ?? 0m);
             var content = Property(message, "content");
             if (content.ValueKind != JsonValueKind.Array) return;
 
@@ -234,7 +234,7 @@ internal sealed partial class PiSessionLogReader : IAiSessionLogReader
 
         void ObserveToolResult(JsonElement message)
         {
-            _nestedToolCost += Cost(message) ?? 0m;
+            _nestedToolCost = AiUsageCost.Add(_nestedToolCost, Cost(message) ?? 0m);
             if (Property(message, "isError").ValueKind == JsonValueKind.True)
             {
                 var tool = GetTool(Text(message, "toolName"));
@@ -247,7 +247,7 @@ internal sealed partial class PiSessionLogReader : IAiSessionLogReader
 
         void ObserveSummary(JsonElement entry)
         {
-            if (Cost(entry) is { } cost) _costs[SummaryModel] = _costs.GetValueOrDefault(SummaryModel) + cost;
+            if (Cost(entry) is { } cost) _costs[SummaryModel] = AiUsageCost.Add(_costs.GetValueOrDefault(SummaryModel), cost);
         }
 
         AiToolUse GetTool(string? rawName)
