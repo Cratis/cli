@@ -133,7 +133,7 @@ sealed class AiCorpusInstaller(
             if (IsUserOwned(plan))
             {
                 WarnWhenRepositorySkillWins(plan);
-                WarnWhenRepositoryCodexHooksWin(plan);
+                WarnWhenRepositoryHooksWin(plan);
                 continue;
             }
             if (!ownership.Matches(plan)) Reconfigure(plan);
@@ -149,10 +149,15 @@ sealed class AiCorpusInstaller(
         Warnings.Add($"Kept the repository's '{plan.Path}'; the managed skill '{plan.Path[(separator + 1)..]}' is not linked there.");
     }
 
-    void WarnWhenRepositoryCodexHooksWin(AiManagedIntegration plan)
+    void WarnWhenRepositoryHooksWin(AiManagedIntegration plan)
     {
-        if (plan.Path != AiHarnessIntegrations.CodexHooksPath || ownership.Matches(plan)) return;
-        Warnings.Add("Kept the repository's '.codex/hooks.json'; the Cratis shell-command guards are NOT active in Codex. Merge the `PreToolUse` entry from `.cratis/ai/harnesses/codex/hooks.json` into it, or remove it and run `cratis ai update`.");
+        var warning = plan.Path switch
+        {
+            AiHarnessIntegrations.CodexHooksPath => "Kept the repository's '.codex/hooks.json'; the Cratis shell-command guards are NOT active in Codex. Merge the `PreToolUse` entry from `.cratis/ai/harnesses/codex/hooks.json` into it, or remove it and run `cratis ai update`.",
+            AiHarnessIntegrations.CopilotHooksPath => "Kept the repository's '.github/hooks/cratis-ai.json'; the Cratis shell-command guards are NOT active in GitHub Copilot. Remove or rename it and run `cratis ai update`.",
+            _ => null
+        };
+        if (warning is not null && !ownership.Matches(plan)) Warnings.Add(warning);
     }
 
     bool IsUserOwned(AiManagedIntegration plan)

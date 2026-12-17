@@ -61,6 +61,12 @@ it does not check patches or direct file writes, and there is no end-of-turn gat
 If Codex cannot launch the hook, it does not block the command. If your repository already owns `.codex/hooks.json`, the CLI keeps it and
 warns on each install or update that the Cratis shell-command guards are not active.
 
+When the corpus supplies a Copilot hook adapter, `cratis ai install` and `cratis ai update` link `.github/hooks/cratis-ai.json` to
+`.cratis/ai/harnesses/copilot/hooks.json`. Trust the repository folder in GitHub Copilot CLI to load the hook (`--trust-folder` in prompt
+mode). The hook checks shell commands only and is not enforced on Windows. It needs Node and Git; if either is missing, Copilot denies
+every tool call where the hook runs. If Copilot's 30-second hook timeout expires, it lets the command run. If your repository already
+owns `.github/hooks/cratis-ai.json`, the CLI keeps it and warns that the Cratis shell-command guards are not active.
+
 When the CLI splits project instructions into separate concerns, it generates an index at
 `.cratis/ai/rules/project.md`. The index directs agents to read `.cratis/ai/rules/general.md` first,
 then the project concerns. Project concerns still override conflicting shared guidance. Run

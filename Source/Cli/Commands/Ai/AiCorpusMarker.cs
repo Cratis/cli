@@ -11,7 +11,7 @@ static class AiCorpusMarker
 {
     static readonly JsonSerializerOptions _serializerOptions = new() { WriteIndented = true };
 
-    static readonly HashSet<string> _strictSchemaDestinations = [with(StringComparer.Ordinal), "harnesses/codex/hooks.json"];
+    static readonly HashSet<string> _strictSchemaDestinations = [with(StringComparer.Ordinal), "harnesses/codex/hooks.json", "harnesses/copilot/hooks.json"];
 
     internal static string Add(string source, string destination, string content)
     {
@@ -36,7 +36,7 @@ static class AiCorpusMarker
 
     static string AddJsonMarker(string source, string destination, string content)
     {
-        // Codex rejects unknown top-level keys; ownership is tracked by the manifest hash.
+        // Codex and Copilot hook files have strict native schemas; ownership is tracked by the manifest hash.
         if (_strictSchemaDestinations.Contains(destination)) return content;
         if (JsonNode.Parse(content) is not JsonObject json) return content;
         json["$cratisAiManaged"] = source;
