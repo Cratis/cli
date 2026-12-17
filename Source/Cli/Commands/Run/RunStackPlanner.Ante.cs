@@ -83,6 +83,7 @@ public static partial class RunStackPlanner
             new("Cratis__MongoDB__Server", $"mongodb://{MongoAlias}:27017"),
             new("Cratis__MongoDB__Database", "Ante"),
             new("Ante__Invitations__Exchange__Mode", "Attested"),
+            new("Ante__Invitations__Exchange__RequireRecipientEmailEvidence", "true"),
             new("Ante__Invitations__Exchange__Attestation__Issuer", AttestationIssuer),
             new("Ante__Invitations__Exchange__Attestation__Audience", AttestationAudience),
             new("Ante__Invitations__Exchange__Attestation__LobbyScope", LobbyScope),
