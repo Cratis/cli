@@ -55,6 +55,7 @@ public static partial class RunStackPlanner
             // cookie (which belongs to a host, not a port) is sent to both, and both addresses are loopback, which is the only form of plain HTTP the contract accepts.
             environment.Add(new($"{Contract}Onboarding", "true"));
             environment.Add(new("Cratis__AuthProxy__Invite__MatchingTenantInvitationDestination", "Lobby"));
+            environment.Add(new("Cratis__AuthProxy__Invite__RequireVerifiedEmail", "true"));
             environment.Add(new("Cratis__AuthProxy__Services__app__Hosts__0", $"localhost:{port}"));
             environment.Add(new("Cratis__AuthProxy__Services__lobby__Hosts__0", $"localhost:{input.Settings.LobbyPort.ToString(CultureInfo.InvariantCulture)}"));
             environment.Add(new("Cratis__AuthProxy__Services__lobby__Backend__BaseUrl", $"http://localhost:{AntePort}/"));

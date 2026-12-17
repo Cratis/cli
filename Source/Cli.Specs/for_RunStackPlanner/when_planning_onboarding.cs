@@ -44,6 +44,8 @@ public class when_planning_onboarding : given.an_authenticated_application
     [Fact] void should_not_give_ante_the_private_key() => _plan.Files.Any(_ => _.RelativePath.StartsWith("ante/", StringComparison.Ordinal) && _.Content.Contains("private-spec", StringComparison.Ordinal)).ShouldBeFalse();
     [Fact] void should_pin_the_assurance_of_each_provider() => _ante.Arguments.ShouldContain("Ante__Invitations__Exchange__Attestation__Providers__0__AcceptableAssurances__0=oauth");
     [Fact] void should_pin_the_issuer_of_the_openid_provider() => _ante.Arguments.ShouldContain("Ante__Invitations__Exchange__Attestation__Providers__1__Issuer=https://partner.example.com/");
+    [Fact] void should_require_email_evidence_from_invitation_recipients() => _ante.Arguments.ShouldContain("Ante__Invitations__Exchange__RequireRecipientEmailEvidence=true");
+    [Fact] void should_require_a_verified_email_to_accept_an_invitation() => _authProxy.Arguments.ShouldContain("Cratis__AuthProxy__Invite__RequireVerifiedEmail=true");
     [Fact] void should_tell_authproxy_about_onboarding() => _authProxy.Arguments.ShouldContain("Cratis__AuthProxy__Application__Onboarding=true");
     [Fact] void should_reach_ante_from_authproxy_on_loopback() => _plan.Files.Single(_ => _.RelativePath == "authproxy/secrets/onboarding.stageUrl").Content.ShouldEqual("http://localhost:5002/_invite/stage");
     [Fact] void should_send_people_to_the_lobby() => _plan.Files.Single(_ => _.RelativePath == "authproxy/secrets/onboarding.lobbyFrontendBaseUrl").Content.ShouldEqual("http://localhost:8081/");
