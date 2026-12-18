@@ -17,12 +17,18 @@ internal static class DirectHttp
     /// it makes sign-in impossible without protecting anyone; every other chain or name error still refuses the connection.
     /// </summary>
     /// <returns>The handler.</returns>
-    internal static HttpClientHandler CreateHandler() => new()
+    internal static HttpClientHandler CreateHandler()
     {
-        AllowAutoRedirect = false,
-        CheckCertificateRevocationList = true,
-        ServerCertificateCustomValidationCallback = (_, _, chain, errors) => IsAcceptable(chain, errors)
-    };
+        // The callback only relaxes the one case the platform cannot decide (unknown revocation status); everything else it refuses.
+#pragma warning disable MA0039 // Deliberately narrow: see IsAcceptable.
+        return new()
+        {
+            AllowAutoRedirect = false,
+            CheckCertificateRevocationList = true,
+            ServerCertificateCustomValidationCallback = (_, _, chain, errors) => IsAcceptable(chain, errors)
+        };
+#pragma warning restore MA0039
+    }
 
     /// <summary>
     /// Says whether a server certificate is acceptable: valid, or invalid only because its revocation status is unknown.
