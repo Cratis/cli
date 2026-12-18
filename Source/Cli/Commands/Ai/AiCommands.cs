@@ -212,6 +212,7 @@ public sealed class AiStatusCommand : AsyncCommand<AiSettings>
             mcpServers = (status.McpServers ?? []).Select(server => new { harness = server.Harness, path = server.Path, id = server.Id }),
             mcpExtensions = status.McpExtensions ?? [],
             unsupportedMcpServers = status.UnsupportedMcpServers ?? [],
+            plugins = status.Plugins ?? [],
         });
         AiMigrationProfiles.WriteHint(format, corpus.Path, project);
         return Task.FromResult(status.ModifiedFiles.Count == 0 ? ExitCodes.Success : ExitCodes.ValidationError);

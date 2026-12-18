@@ -85,7 +85,7 @@ jobs:
 
       - name: Release
         id: release
-        uses: cratis/release-action@v1
+        uses: cratis/release-action@e3b67fd54a054f1551ada8a9afb805884dae4781 # v1.6.4
         with:
           version: ${{ github.event.inputs.version }}
           release-notes: ${{ github.event.inputs.release-notes }}

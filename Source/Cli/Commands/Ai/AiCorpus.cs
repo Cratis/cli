@@ -21,19 +21,30 @@ public sealed class AiCorpus(string Path, bool Downloaded) : IDisposable
     {
         try
         {
-            if (!Directory.Exists(path)) return;
-
-            // Git writes its pack files read-only, which a recursive delete refuses on Windows.
-            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-            {
-                File.SetAttributes(file, FileAttributes.Normal);
-            }
-
-            Directory.Delete(path, true);
+            var directory = new DirectoryInfo(path);
+            if (directory.Exists || directory.LinkTarget is not null) DeleteEntry(directory);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // A leftover temp folder must not turn a finished run into a failure.
         }
+    }
+
+    static void DeleteEntry(FileSystemInfo entry)
+    {
+        var reparsePoint = entry.Attributes.HasFlag(FileAttributes.ReparsePoint) || entry.LinkTarget is not null;
+        if (entry is DirectoryInfo directory)
+        {
+            if (!reparsePoint)
+            {
+                foreach (var child in directory.EnumerateFileSystemInfos()) DeleteEntry(child);
+            }
+        }
+        else if (!reparsePoint)
+        {
+            // Git writes its pack files read-only, which prevents deletion on Windows.
+            entry.Attributes = FileAttributes.Normal;
+        }
+        entry.Delete();
     }
 }

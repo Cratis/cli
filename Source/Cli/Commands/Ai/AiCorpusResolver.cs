@@ -60,6 +60,9 @@ static class AiCorpusResolver
         return root == HarnessesRoot || (root == SkillsRoot && !IsVerificationAsset(destination));
     }
 
+    internal static bool IsVerificationAsset(string relative) =>
+        relative.EndsWith("/verification.json", StringComparison.Ordinal) || relative.Contains("/evals/", StringComparison.Ordinal);
+
     static IEnumerable<AiCorpusAsset> DescriptorAssets(string corpusPath, string catalogPath)
     {
         var descriptor = AiProjectPaths.Within(AiProjectPaths.PhysicalRoot(corpusPath), AiMcpDescriptor.RelativePath);
@@ -121,9 +124,6 @@ static class AiCorpusResolver
             yield return new(path, relative, relative);
         }
     }
-
-    static bool IsVerificationAsset(string relative) =>
-        relative.EndsWith("/verification.json", StringComparison.Ordinal) || relative.Contains("/evals/", StringComparison.Ordinal);
 
     static bool RuleMatchesConfiguration(string path, AiConfiguration configuration, HashSet<string> selectedProfiles)
     {
