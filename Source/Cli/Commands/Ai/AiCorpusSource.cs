@@ -21,7 +21,7 @@ public static class AiCorpusSource
     /// <summary>Clones the current default branch into a temporary directory.</summary>
     /// <returns>The temporary checkout path. The caller owns it and should delete it, or use <see cref="Resolve(string?)"/>.</returns>
     /// <exception cref="InvalidOperationException">Thrown when Git cannot start or clone the corpus.</exception>
-    public static string Download() => Download(Repository, Path.Combine(Path.GetTempPath(), "cratis-ai"));
+    public static string Download() => Download(Repository, reference: null, plugin: false);
 
     /// <summary>Resolves the corpus, downloading through the given function when no local checkout was supplied.</summary>
     /// <param name="given">A local checkout, if any. It is never deleted.</param>
@@ -36,18 +36,49 @@ public static class AiCorpusSource
     /// <returns>The checkout path.</returns>
     internal static string Download(string repository, string root)
     {
-        var destination = Path.Combine(root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return Clone(repository, Path.Combine(root, Guid.NewGuid().ToString("N")), reference: null, plugin: false);
+    }
+
+    internal static string Download(string repository, string? reference, bool plugin)
+    {
+        var checkout = Directory.CreateTempSubdirectory(plugin ? "cratis-ai-plugin-" : "cratis-ai-corpus-");
+        return Clone(repository, checkout.FullName, reference, plugin);
+    }
+
+    static string Clone(string repository, string destination, string? reference, bool plugin)
+    {
+        var subject = repository == Repository ? "the Cratis AI corpus" : $"'{repository}'";
         try
         {
-            Directory.CreateDirectory(root);
-            using var process = Process.Start(new ProcessStartInfo("git", $"clone --depth 1 \"{repository}\" \"{destination}\"")
+            var start = new ProcessStartInfo("git")
             {
+                ArgumentList = { "-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet" },
+                Environment = { ["GIT_TERMINAL_PROMPT"] = "0" },
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
                 UseShellExecute = false,
-            }) ?? throw new InvalidOperationException("Could not start git to download the Cratis AI corpus.");
+            };
+            if (plugin)
+            {
+                start.ArgumentList.Add("-c");
+                start.ArgumentList.Add("core.symlinks=false");
+            }
+            if (reference is not null)
+            {
+                start.ArgumentList.Add("--branch");
+                start.ArgumentList.Add(reference);
+            }
+            start.ArgumentList.Add("--");
+            start.ArgumentList.Add(repository);
+            start.ArgumentList.Add(destination);
+
+            using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start git to download {subject}.");
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEnd();
             process.WaitForExit();
-            if (process.ExitCode != 0) throw new InvalidOperationException($"Could not download the Cratis AI corpus: {process.StandardError.ReadToEnd()}");
+            output.GetAwaiter().GetResult();
+            if (process.ExitCode != 0) throw new InvalidOperationException($"Could not download {subject}: {error}");
             return destination;
         }
         catch
