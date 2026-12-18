@@ -10,6 +10,30 @@ public static class AiCorpusSource
 {
     const string Repository = "https://github.com/Cratis/AI.git";
 
+    // Variables that point Git at another repository, object store or configuration. Inherited from a
+    // caller (for example a Git hook or alias), they would override -C and redirect the download.
+    static readonly string[] _repositoryEnvironment =
+    [
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DEFAULT_HASH",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    ];
+
     /// <summary>
     /// Resolves the corpus to read: the given local checkout when there is one, otherwise a fresh download.
     /// </summary>
@@ -57,7 +81,7 @@ public static class AiCorpusSource
                 return destination;
             }
 
-            var arguments = new List<string> { "-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet" };
+            var arguments = new List<string> { "-c", "protocol.ext.allow=never", "-c", $"core.hooksPath={NoHooks(destination)}", "clone", "--depth", "1", "--quiet" };
             if (plugin)
             {
                 arguments.Add("-c");
@@ -85,11 +109,7 @@ public static class AiCorpusSource
 
     static void FetchCommit(string repository, string destination, string commit, bool plugin, string subject)
     {
-        var init = new List<string> { "init", "--quiet" };
-        if (commit.Length == 64) init.Add("--object-format=sha256");
-        init.Add("--");
-        init.Add(destination);
-        RunGitOrThrow(subject, init);
+        RunGitOrThrow(subject, ["init", "--quiet", $"--object-format={(commit.Length == 64 ? "sha256" : "sha1")}", "--", destination]);
 
         var (fetchExitCode, _, fetchError) = RunGit(
             subject,
@@ -99,7 +119,7 @@ public static class AiCorpusSource
             throw new InvalidOperationException($"Could not fetch commit {commit} from {subject}. The commit may not exist, or the host may not allow fetching a commit by hash; pin a branch or tag instead. {fetchError}");
         }
 
-        var checkout = new List<string> { "-C", destination };
+        var checkout = new List<string> { "-C", destination, "-c", $"core.hooksPath={NoHooks(destination)}" };
         if (plugin)
         {
             checkout.Add("-c");
@@ -114,6 +134,10 @@ public static class AiCorpusSource
             throw new InvalidOperationException($"Could not download {subject}: commit {commit} was requested, but the checkout is at {head}. Use the full hash of a commit, not of a tag or another object.");
         }
     }
+
+    // A folder that never exists: the fetched tree cannot contain .git, so no hook from the download
+    // (or from a relative core.hooksPath resolved inside it) can run.
+    static string NoHooks(string destination) => Path.Combine(Path.GetFullPath(destination), ".git", "no-hooks");
 
     static string RunGitOrThrow(string subject, IReadOnlyList<string> arguments)
     {
@@ -131,6 +155,7 @@ public static class AiCorpusSource
             RedirectStandardOutput = true,
             UseShellExecute = false,
         };
+        foreach (var variable in _repositoryEnvironment) start.Environment.Remove(variable);
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start git to download {subject}.");

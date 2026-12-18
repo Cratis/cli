@@ -5,10 +5,19 @@ namespace Cratis.Cli.for_AiCorpusSource.when_downloading;
 
 public class and_an_abbreviated_commit_is_given : given.a_repository_with_pinnable_commits
 {
-    Exception _result;
+    string _abbreviated;
+    AiCorpus _checkout;
 
-    void Because() => _result = Catch.Exception(() => AiPluginSource.Fetch(_root, new("spec", new Uri(_repository).AbsoluteUri, _commit[..12])));
+    // A branch named like the abbreviated hash points at the later commit, so only a ref lookup reaches it.
+    void Establish()
+    {
+        _abbreviated = _commit[..12];
+        Git(_repository, "branch", _abbreviated, "HEAD");
+    }
 
-    [Fact] void should_refuse_the_download() => _result.ShouldBeOfExactType<InvalidOperationException>();
-    [Fact] void should_not_resolve_it_as_a_commit() => _result.Message.ShouldNotContain("checkout is at");
+    void Because() => _checkout = AiPluginSource.Fetch(_root, new("spec", new Uri(_repository).AbsoluteUri, _abbreviated));
+
+    void Destroy() => _checkout.Dispose();
+
+    [Fact] void should_resolve_it_as_a_branch() => File.ReadAllText(Path.Combine(_checkout.Path, "corpus.txt")).ShouldEqual("current");
 }
