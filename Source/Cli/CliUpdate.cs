@@ -32,7 +32,17 @@ public enum CliUpdateStrategy
     /// <summary>
     /// Update manually using the installation mechanism used by the user.
     /// </summary>
-    Manual
+    Manual,
+
+    /// <summary>
+    /// Installed by WinGet; update with 'winget upgrade --id Cratis.Cli'.
+    /// </summary>
+    Winget,
+
+    /// <summary>
+    /// Installed by Chocolatey; update with 'choco upgrade cratis'.
+    /// </summary>
+    Chocolatey
 }
 
 /// <summary>
@@ -49,6 +59,8 @@ public static class CliUpdate
     const string PackageId = "Cratis.Cli";
     const string OfficialToolFeed = "https://api.nuget.org/v3/index.json";
     const string HomebrewFormula = "cratis/cratis/cratis";
+    const string WingetPackageId = "Cratis.Cli";
+    const string ChocolateyPackageId = "cratis";
     const UnixFileMode PrivateDirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
     static string ShimName => OperatingSystem.IsWindows() ? "cratis.exe" : "cratis";
@@ -66,7 +78,9 @@ public static class CliUpdate
             baseDirectory,
             IsNativeBuild,
             OperatingSystem.IsMacOS(),
-            OperatingSystem.IsLinux());
+            OperatingSystem.IsLinux(),
+            OperatingSystem.IsWindows(),
+            Environment.GetEnvironmentVariable("ChocolateyInstall"));
     }
 
     /// <summary>
@@ -86,10 +100,21 @@ public static class CliUpdate
     /// <param name="strategy">The detected strategy.</param>
     /// <returns>Manual guidance text, or null when auto-update is supported.</returns>
     public static string? GetManualUpdateInstructions(CliUpdateStrategy strategy) =>
+        GetManualUpdateInstructions(strategy, null);
+
+    /// <summary>
+    /// Gets manual update guidance for non-automatic update strategies.
+    /// </summary>
+    /// <param name="strategy">The detected strategy.</param>
+    /// <param name="targetVersion">The requested version, or null to update to the latest version.</param>
+    /// <returns>Manual guidance text, or null when auto-update is supported.</returns>
+    public static string? GetManualUpdateInstructions(CliUpdateStrategy strategy, string? targetVersion) =>
         strategy switch
         {
             CliUpdateStrategy.ManualLinux => "Manual update (Linux): install the official .NET global tool from https://www.nuget.org/packages/Cratis.Cli.",
             CliUpdateStrategy.Manual => "This installation method cannot be auto-updated by the CLI. Please upgrade using the same method you used to install it.",
+            CliUpdateStrategy.Winget => $"Installed with WinGet. Update with: winget upgrade --id {WingetPackageId} --exact --source winget{VersionArgument(targetVersion)}",
+            CliUpdateStrategy.Chocolatey => $"Installed with Chocolatey. Update from an elevated terminal with: choco upgrade {ChocolateyPackageId} -y{VersionArgument(targetVersion)}",
             _ => null
         };
 
@@ -117,6 +142,8 @@ public static class CliUpdate
         {
             CliUpdateStrategy.ManualLinux => $"{baseMessage} — manual update required (see 'cratis update' for installation guidance)",
             CliUpdateStrategy.Manual => $"{baseMessage} — manual update required (use your original installation method)",
+            CliUpdateStrategy.Winget => $"{baseMessage} — run 'winget upgrade --id {WingetPackageId} --exact'",
+            CliUpdateStrategy.Chocolatey => $"{baseMessage} — run 'choco upgrade {ChocolateyPackageId} -y' from an elevated terminal",
             _ => $"{baseMessage} — run 'cratis update'"
         };
     }
@@ -277,7 +304,9 @@ public static class CliUpdate
         string? baseDirectory,
         bool isNativeBuild,
         bool isMacOS,
-        bool isLinux)
+        bool isLinux,
+        bool isWindows = false,
+        string? chocolateyInstall = null)
     {
         if (IsDotNetToolPath(processPath) || IsDotNetToolPath(baseDirectory))
         {
@@ -292,6 +321,18 @@ public static class CliUpdate
         if (isMacOS && IsHomebrewPath(processPath))
         {
             return CliUpdateStrategy.Homebrew;
+        }
+
+        if (isWindows)
+        {
+            var winget = IsWingetPath(processPath);
+            var choco = IsChocolateyPath(processPath, chocolateyInstall);
+            return (winget, choco) switch
+            {
+                (true, false) => CliUpdateStrategy.Winget,
+                (false, true) => CliUpdateStrategy.Chocolatey,
+                _ => CliUpdateStrategy.Manual
+            };
         }
 
         if (isLinux)
@@ -613,6 +654,30 @@ public static class CliUpdate
         !string.IsNullOrWhiteSpace(path) &&
         (path.Contains("/Cellar/cratis/", StringComparison.OrdinalIgnoreCase) ||
          path.Contains("/Homebrew/Cellar/cratis/", StringComparison.OrdinalIgnoreCase));
+
+    static bool IsWingetPath(string? path) =>
+        path?.Replace('/', '\\').Contains($@"\WinGet\Packages\{WingetPackageId}_", StringComparison.OrdinalIgnoreCase) == true;
+
+    static bool IsChocolateyPath(string? path, string? chocolateyInstall)
+    {
+        if (path is null)
+        {
+            return false;
+        }
+
+        var normalizedPath = path.Replace('/', '\\');
+        var packageDirectory = $@"\lib\{ChocolateyPackageId}\";
+        if (string.IsNullOrEmpty(chocolateyInstall))
+        {
+            return normalizedPath.Contains($@"\chocolatey{packageDirectory}", StringComparison.OrdinalIgnoreCase);
+        }
+
+        var installRoot = chocolateyInstall.Replace('/', '\\').TrimEnd('\\');
+        return normalizedPath.StartsWith(installRoot + packageDirectory, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static string VersionArgument(string? version) =>
+        version is null ? string.Empty : $" --version {NuGetVersion.Parse(version).ToNormalizedString()}";
 
     static string? GetEffectiveProcessPath()
     {
