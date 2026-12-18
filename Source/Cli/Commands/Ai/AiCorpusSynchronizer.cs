@@ -52,13 +52,7 @@ public static class AiCorpusSynchronizer
     /// <returns>The source revision identity.</returns>
     public static string Revision(string corpusPath)
     {
-        using var process = Process.Start(new ProcessStartInfo("git")
-        {
-            ArgumentList = { "-C", corpusPath, "rev-parse", "HEAD" },
-            RedirectStandardError = true,
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-        });
+        using var process = Process.Start(AiCorpusSource.Git(["-C", corpusPath, "rev-parse", "HEAD"]));
         if (process is not null)
         {
             var revision = process.StandardOutput.ReadToEnd().Trim();

@@ -10,16 +10,15 @@ public static class AiCorpusSource
 {
     const string Repository = "https://github.com/Cratis/AI.git";
 
-    // Variables that point Git at another repository, object store or configuration. Inherited from a
-    // caller (for example a Git hook or alias), they would override -C and redirect the download.
+    // Variables that point Git at another repository or object store. Inherited from a caller (for example a
+    // Git hook or alias), they would override -C and redirect the download or the checkout inspection.
+    // Configuration passed through GIT_CONFIG_COUNT or GIT_CONFIG_PARAMETERS is kept: it can carry credentials
+    // such as http.extraHeader, and the -c options given here take precedence over it.
     static readonly string[] _repositoryEnvironment =
     [
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         "GIT_CEILING_DIRECTORIES",
         "GIT_COMMON_DIR",
-        "GIT_CONFIG",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
         "GIT_DEFAULT_HASH",
         "GIT_DIR",
         "GIT_GRAFT_FILE",
@@ -146,7 +145,13 @@ public static class AiCorpusSource
         return output;
     }
 
-    static (int ExitCode, string Output, string Error) RunGit(string subject, IReadOnlyList<string> arguments)
+    /// <summary>
+    /// Describes a Git process that works only on the repository named by its arguments: variables that would point
+    /// it at the caller's repository are removed and Git never prompts.
+    /// </summary>
+    /// <param name="arguments">The Git arguments.</param>
+    /// <returns>The start information, with standard output and error redirected.</returns>
+    internal static ProcessStartInfo Git(IEnumerable<string> arguments)
     {
         var start = new ProcessStartInfo("git")
         {
@@ -157,7 +162,12 @@ public static class AiCorpusSource
         };
         foreach (var variable in _repositoryEnvironment) start.Environment.Remove(variable);
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        return start;
+    }
 
+    static (int ExitCode, string Output, string Error) RunGit(string subject, IReadOnlyList<string> arguments)
+    {
+        var start = Git(arguments);
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start git to download {subject}.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEnd();
