@@ -7,4 +7,7 @@ namespace Cratis.Cli.Commands.Ai;
 /// <param name="Path">The absolute path of the corpus file.</param>
 /// <param name="Destination">The path relative to the managed root.</param>
 /// <param name="Source">The corpus-relative source recorded in the managed marker.</param>
-sealed record AiCorpusAsset(string Path, string Destination, string Source);
+sealed record AiCorpusAsset(string Path, string Destination, string Source)
+{
+    internal bool Vendored { get; init; }
+}
