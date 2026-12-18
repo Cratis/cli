@@ -12,7 +12,7 @@ public class a_session_scan : Specification
     private protected const string Head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private protected const string Merge = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    private protected IAiUsageGitHub _gitHub;
+    private protected IAiUsageGitHub? _gitHub;
     private protected AiUsageJoinResult _result;
     private protected readonly DateTimeOffset _created = new(2026, 10, 19, 9, 0, 0, TimeSpan.Zero);
 
@@ -30,8 +30,24 @@ public class a_session_scan : Specification
         string[] pullRequests,
         string? parentId = null,
         decimal nestedCost = 0m) =>
-        new(id, parentId, "pi", "l235", "~/private-location", null, null, new Dictionary<string, decimal> { ["synthetic-model"] = cost },
-            nestedCost, [], [], 0, 0, 0, issues, pullRequests, 0);
+        new(
+            id,
+            parentId,
+            "pi",
+            "l235",
+            "~/private-location",
+            null,
+            null,
+            new Dictionary<string, decimal> { ["synthetic-model"] = cost },
+            nestedCost,
+            [],
+            [],
+            0,
+            0,
+            0,
+            issues,
+            pullRequests,
+            0);
 
     private protected void GivenMergedPullRequest(string pullRequest, params AiGitHubWorkflowRun[] runs)
     {

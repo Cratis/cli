@@ -23,7 +23,7 @@ public class when_invoking_offline : Specification
 
     async Task Because()
     {
-        using var stdout = new StringWriter(CultureInfo.InvariantCulture);
+        await using var stdout = new StringWriter(CultureInfo.InvariantCulture);
         var previous = Console.Out;
         var csv = Path.Combine(_root, "join.csv");
         string[] args = ["ai", "usage", "join", "--offline", "--path", _root, "--since", "2026-10-19", "--output", "json", "--csv", csv];

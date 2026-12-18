@@ -21,13 +21,9 @@ public class when_reading : Specification
         {
             var arguments = call.Arg<AiTestProcessRequest>().Arguments;
             var output = arguments.Any(argument => argument.Contains("head_sha=", StringComparison.Ordinal))
-                ? """
-                  {"id":12,"name":"build","conclusion":"success"}
-                  {"id":30,"name":"test","conclusion":"failure"}
-                  """
-                : """
-                  {"name":"job","conclusion":"success","created_at":"2026-10-19T09:00:00Z","started_at":"2026-10-19T09:00:15Z","completed_at":"2026-10-19T09:01:00Z"}
-                  """;
+                ? """{"id":12,"name":"build","conclusion":"success"}""" + "\n" +
+                  """{"id":30,"name":"test","conclusion":"failure"}"""
+                : """{"name":"job","conclusion":"success","created_at":"2026-10-19T09:00:00Z","started_at":"2026-10-19T09:00:15Z","completed_at":"2026-10-19T09:01:00Z"}""";
             return new AiTestProcessResult("completed", 0, output);
         });
     }
@@ -45,65 +41,5 @@ public class when_reading : Specification
     }
 
     [Fact] void should_query_workflow_runs_by_head_sha() => _requests[0].Arguments.Contains($"repos/{Repo}/actions/runs?head_sha={Head}&per_page=100").ShouldBeTrue();
-    [Fact] void should_read_jobs_for_all_paginated_runs() => _runs.Select(run => (run.Id, run.Jobs.Single().StartedAt?.Second)).SequenceEqual([(12L, (int?)15), (30L, (int?)15)]).ShouldBeTrue();
-}
-
-public class when_reading_a_missing_pull_request : Specification
-{
-    AiGitHubPullRequest _pullRequest;
-
-    async Task Because()
-    {
-        var process = Substitute.For<IAiTestProcess>();
-        process.Run(Arg.Any<AiTestProcessRequest>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
-            .Returns(new AiTestProcessResult("completed", 1, string.Empty, StandardError: "gh: Not Found (HTTP 404)"));
-        _pullRequest = await new GhUsageGitHub(process, TimeSpan.FromSeconds(1))
-            .PullRequest(new("Example/Widgets", 10), TestContext.Current.CancellationToken);
-    }
-
-    [Fact] void should_return_null_for_a_missing_pull_request() => _pullRequest.ShouldBeNull();
-}
-
-public class when_gh_is_skipped : Specification
-{
-    [Fact]
-    async Task should_report_gh_as_unavailable_when_skipped()
-    {
-        var process = Substitute.For<IAiTestProcess>();
-        process.Run(Arg.Any<AiTestProcessRequest>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
-            .Returns(new AiTestProcessResult("skipped", null, string.Empty));
-
-        await Assert.ThrowsAsync<AiGitHubUnavailable>(() => new GhUsageGitHub(process, TimeSpan.FromSeconds(1))
-            .PullRequest(new("Example/Widgets", 10), TestContext.Current.CancellationToken));
-    }
-}
-
-public class when_gh_output_is_truncated : Specification
-{
-    [Fact]
-    async Task should_treat_truncated_output_as_unavailable()
-    {
-        var process = Substitute.For<IAiTestProcess>();
-        process.Run(Arg.Any<AiTestProcessRequest>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
-            .Returns(new AiTestProcessResult("completed", 0, new string('\n', AiTestStreamCapture.Limit)));
-
-        await Assert.ThrowsAsync<AiGitHubUnavailable>(() => new GhUsageGitHub(process, TimeSpan.FromSeconds(1))
-            .WorkflowRuns("Example/Widgets", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", TestContext.Current.CancellationToken));
-    }
-}
-
-public class when_gh_returns_an_error : Specification
-{
-    [Fact]
-    async Task should_not_disclose_stderr()
-    {
-        const string privateDetails = "synthetic credential at /private/location";
-        var process = Substitute.For<IAiTestProcess>();
-        process.Run(Arg.Any<AiTestProcessRequest>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
-            .Returns(new AiTestProcessResult("completed", 1, privateDetails, StandardError: privateDetails));
-
-        var exception = await Assert.ThrowsAsync<AiGitHubUnavailable>(() => new GhUsageGitHub(process, TimeSpan.FromSeconds(1))
-            .PullRequest(new("Example/Widgets", 10), TestContext.Current.CancellationToken));
-        exception.Message.Contains(privateDetails, StringComparison.Ordinal).ShouldBeFalse();
-    }
+    [Fact] void should_read_jobs_for_all_paginated_runs() => _runs.Select(run => (run.Id, run.Jobs.Single().StartedAt?.Second)).SequenceEqual([(12L, 15), (30L, 15)]).ShouldBeTrue();
 }

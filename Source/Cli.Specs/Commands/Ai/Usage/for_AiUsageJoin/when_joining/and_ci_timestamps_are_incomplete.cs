@@ -7,9 +7,16 @@ namespace Cratis.Cli.Commands.Ai.Usage.for_AiUsageJoin.when_joining;
 
 public class and_ci_timestamps_are_incomplete : a_session_scan
 {
-    void Establish() => GivenMergedPullRequest(PullRequest, new AiGitHubWorkflowRun(10, "CI", null,
-        [new("build", null, _created, _created.AddSeconds(20), null),
-         new("test", "success", _created, _created.AddSeconds(10), _created.AddSeconds(50))]));
+    void Establish() => GivenMergedPullRequest(
+        PullRequest,
+        new AiGitHubWorkflowRun(
+            10,
+            "CI",
+            null,
+            [
+                new("build", null, _created, _created.AddSeconds(20), null),
+                new("test", "success", _created, _created.AddSeconds(10), _created.AddSeconds(50))
+            ]));
 
     Task Because() => Join(Session("root", 0.4m, [Issue], [PullRequest]));
 
