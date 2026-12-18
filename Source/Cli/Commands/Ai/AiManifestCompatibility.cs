@@ -48,13 +48,19 @@ internal static class AiManifestCompatibility
             : manifest with { Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
     }
 
-    /// <summary>Marks a manifest that records plugins so older CLIs refuse it, and leaves others unmarked.</summary>
+    /// <summary>
+    /// Marks a manifest that records plugins or owns plugin files so older CLIs refuse it, and leaves others unmarked.
+    /// Plugin files count on their own: a recovered journal from a CLI without journal plugin metadata adopts them
+    /// while the manifest still records no plugins.
+    /// </summary>
     /// <param name="manifest">The manifest to write.</param>
     /// <returns>The manifest to serialize.</returns>
     internal static AiInstallationManifest ForWriting(AiInstallationManifest manifest) =>
-        manifest.Plugins is { Count: > 0 }
+        manifest.Plugins is { Count: > 0 } || manifest.Files.Any(IsPluginFile)
             ? manifest with { SchemaVersion = PluginSchemaVersion, Files = [new AiManagedFile(GuardSource, GuardMessage, string.Empty), .. manifest.Files.Where(file => !IsGuard(file))] }
             : manifest with { SchemaVersion = null, Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
+
+    static bool IsPluginFile(AiManagedFile file) => file is not null && !IsGuard(file) && file.Source?.StartsWith(AiPluginResolver.SourcePrefix, StringComparison.Ordinal) == true;
 
     static bool IsGuard(AiManagedFile file) => file is not null && file.Source == GuardSource && string.IsNullOrEmpty(file.Hash);
 }
