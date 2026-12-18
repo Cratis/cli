@@ -39,7 +39,7 @@ internal static class AiManifestCompatibility
             var major = version.Split('.')[0];
             if (!int.TryParse(major, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number > SupportedSchemaMajor)
             {
-                throw new AiMcpConfigurationInvalid($"This AI installation was written by a newer Cratis CLI (manifest schema {version}; this CLI reads up to {SupportedSchemaMajor}.x). Run 'cratis update', then retry. Nothing was changed.");
+                throw new AiMcpConfigurationInvalid($"This AI installation was written by a newer Cratis CLI (manifest schema {version}; this CLI reads up to {SupportedSchemaMajor}.x). Run 'cratis update', then retry.");
             }
         }
 

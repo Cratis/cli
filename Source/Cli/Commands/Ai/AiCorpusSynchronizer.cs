@@ -224,7 +224,7 @@ public static class AiCorpusSynchronizer
         installer.Warnings.AddRange(warnings);
         operations.ReportModeWarning = installer.Warnings.Add;
         if (recovery.Recovered > 0) installer.Actions.Add($"Recovered {recovery.Recovered} completed changes from an interrupted synchronization");
-        journal.Begin([.. installer.PlannedOperations(), .. AiSyncJournal.Instructions(projectPath, projectInstructionsMigration), .. AiSyncJournal.Mcp(mcp.Installed)]);
+        journal.Begin([.. installer.PlannedOperations(), .. AiSyncJournal.Instructions(projectPath, projectInstructionsMigration), .. AiSyncJournal.Mcp(mcp.Installed)], plugins.Installed.Length == 0 ? null : plugins.Installed);
         AiProjectInstructions.Migrate(new DirectoryInfo(projectPath), projectInstructionsMigration, installer.Actions, operations);
 
         var (installed, installedIntegrations) = installer.Apply();
