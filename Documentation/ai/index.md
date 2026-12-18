@@ -102,7 +102,7 @@ Add a `plugins` array to `.cratis/ai.json` to install third-party skills alongsi
 
 - `name` identifies the plugin. Use a unique lowercase name with letters, digits, and hyphen-separated words.
 - `source` points to a Git repository (`https://`, `ssh://`, `file://`, or `user@host:path`) or a folder below the project root starting with `./`. Use `file://` for a local Git repository outside the project. Configure authentication through Git; do not put credentials in plugin URLs.
-- `ref` selects a Git branch or tag. Omit it for the default branch. `cratis ai update` fetches the selected ref again.
+- `ref` selects a Git branch, a tag, or a full commit hash (40 hexadecimal characters, or 64 for a SHA-256 repository). Omit it for the default branch. Every `cratis ai install` and `cratis ai update` fetches a branch or tag again, so a moved tag brings in different skills. Pin a commit to keep them fixed. A shortened hash is read as a branch or tag name. Pinning a commit needs a Git host that allows fetching a commit by hash, as GitHub does.
 - `path` selects a folder relative to the source root. Omit it when `skills/` is at the root.
 - `skills` selects skill names. Omit it to install every skill with a `SKILL.md`.
 

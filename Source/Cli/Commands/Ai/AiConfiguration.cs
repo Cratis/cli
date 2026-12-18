@@ -29,7 +29,7 @@ public sealed record AiConfiguration(IReadOnlyList<string> Harnesses, IReadOnlyL
 /// <summary>A third-party plugin recorded in the installation manifest.</summary>
 /// <param name="Name">The configured plugin name.</param>
 /// <param name="Source">The configured plugin source.</param>
-/// <param name="Ref">The optional Git branch or tag.</param>
+/// <param name="Ref">The optional Git branch, tag, or full commit hash.</param>
 /// <param name="Revision">The resolved source revision.</param>
 /// <param name="Skills">The installed skill names.</param>
 public sealed record AiInstalledPlugin(string Name, string Source, string? Ref, string Revision, IReadOnlyList<string> Skills);

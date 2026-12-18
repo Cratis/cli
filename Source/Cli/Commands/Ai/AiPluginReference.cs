@@ -8,7 +8,7 @@ namespace Cratis.Cli.Commands.Ai;
 /// <summary>A project-owned selection of skills from a third-party plugin.</summary>
 /// <param name="Name">The unique plugin name.</param>
 /// <param name="Source">A project-relative folder or an allowed Git repository URL.</param>
-/// <param name="Ref">An optional Git branch or tag.</param>
+/// <param name="Ref">An optional Git branch, tag, or full commit hash.</param>
 /// <param name="Path">An optional subfolder under the plugin checkout.</param>
 /// <param name="Skills">Optional names of skills to install. Null selects all skills.</param>
 public sealed partial record AiPluginReference(string Name, string Source, string? Ref = null, string? Path = null, IReadOnlyList<string>? Skills = null)
@@ -21,11 +21,19 @@ public sealed partial record AiPluginReference(string Name, string Source, strin
     [GeneratedRegex(@"\A[A-Za-z0-9._/][A-Za-z0-9._/-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex GitRef { get; }
 
+    [GeneratedRegex(@"\A(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex CommitHash { get; }
+
     [GeneratedRegex(@"\A[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9.-]*:[^-]", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ScpSource { get; }
 
     [GeneratedRegex(@"\A[A-Za-z0-9._][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex SshUser { get; }
+
+    /// <summary>Gets whether a reference is a full commit hash (40 hexadecimal characters, or 64 for a SHA-256 repository).</summary>
+    /// <param name="reference">The configured reference.</param>
+    /// <returns>True when the reference is a full commit hash.</returns>
+    internal static bool IsCommitHash(string reference) => CommitHash.IsMatch(reference);
 
     internal static IReadOnlyList<AiPluginReference>? Read(JsonElement document)
     {

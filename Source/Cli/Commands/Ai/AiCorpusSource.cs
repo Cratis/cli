@@ -51,34 +51,29 @@ public static class AiCorpusSource
         var subject = repository == Repository ? "the Cratis AI corpus" : $"'{repository}'";
         try
         {
-            var start = new ProcessStartInfo("git")
+            if (reference is not null && AiPluginReference.IsCommitHash(reference))
             {
-                ArgumentList = { "-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet" },
-                Environment = { ["GIT_TERMINAL_PROMPT"] = "0" },
-                RedirectStandardError = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-            };
+                FetchCommit(repository, destination, reference, plugin, subject);
+                return destination;
+            }
+
+            var arguments = new List<string> { "-c", "protocol.ext.allow=never", "clone", "--depth", "1", "--quiet" };
             if (plugin)
             {
-                start.ArgumentList.Add("-c");
-                start.ArgumentList.Add("core.symlinks=false");
+                arguments.Add("-c");
+                arguments.Add("core.symlinks=false");
             }
             if (reference is not null)
             {
-                start.ArgumentList.Add("--branch");
-                start.ArgumentList.Add(reference);
+                arguments.Add("--branch");
+                arguments.Add(reference);
             }
-            start.ArgumentList.Add("--");
-            start.ArgumentList.Add(repository);
-            start.ArgumentList.Add(destination);
+            arguments.Add("--");
+            arguments.Add(repository);
+            arguments.Add(destination);
 
-            using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start git to download {subject}.");
-            var output = process.StandardOutput.ReadToEndAsync();
-            var error = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            output.GetAwaiter().GetResult();
-            if (process.ExitCode != 0) throw new InvalidOperationException($"Could not download {subject}: {error}");
+            var (exitCode, _, error) = RunGit(subject, arguments);
+            if (exitCode != 0) throw new InvalidOperationException($"Could not download {subject}: {error}");
             return destination;
         }
         catch
@@ -86,5 +81,62 @@ public static class AiCorpusSource
             AiCorpus.DeleteFolder(destination);
             throw;
         }
+    }
+
+    static void FetchCommit(string repository, string destination, string commit, bool plugin, string subject)
+    {
+        var init = new List<string> { "init", "--quiet" };
+        if (commit.Length == 64) init.Add("--object-format=sha256");
+        init.Add("--");
+        init.Add(destination);
+        RunGitOrThrow(subject, init);
+
+        var (fetchExitCode, _, fetchError) = RunGit(
+            subject,
+            ["-C", destination, "-c", "protocol.ext.allow=never", "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", repository, commit]);
+        if (fetchExitCode != 0)
+        {
+            throw new InvalidOperationException($"Could not fetch commit {commit} from {subject}. The commit may not exist, or the host may not allow fetching a commit by hash; pin a branch or tag instead. {fetchError}");
+        }
+
+        var checkout = new List<string> { "-C", destination };
+        if (plugin)
+        {
+            checkout.Add("-c");
+            checkout.Add("core.symlinks=false");
+        }
+        checkout.AddRange(["checkout", "--quiet", "--detach", "FETCH_HEAD"]);
+        RunGitOrThrow(subject, checkout);
+
+        var head = RunGitOrThrow(subject, ["-C", destination, "rev-parse", "--verify", "HEAD"]).Trim();
+        if (!string.Equals(head, commit, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Could not download {subject}: commit {commit} was requested, but the checkout is at {head}. Use the full hash of a commit, not of a tag or another object.");
+        }
+    }
+
+    static string RunGitOrThrow(string subject, IReadOnlyList<string> arguments)
+    {
+        var (exitCode, output, error) = RunGit(subject, arguments);
+        if (exitCode != 0) throw new InvalidOperationException($"Could not download {subject}: {error}");
+        return output;
+    }
+
+    static (int ExitCode, string Output, string Error) RunGit(string subject, IReadOnlyList<string> arguments)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            Environment = { ["GIT_TERMINAL_PROMPT"] = "0" },
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+
+        using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start git to download {subject}.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        return (process.ExitCode, output.GetAwaiter().GetResult(), error);
     }
 }
