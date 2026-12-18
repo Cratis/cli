@@ -14,7 +14,7 @@ public class and_a_plugin_synchronization_is_interrupted : given.a_corpus_and_a_
     void Because()
     {
         given.a_synchronization_interrupted_after_the_first_asset.Interrupt(_project, _corpus, Selection, Path.Combine("skills", "review", "references", "guide.md"));
-        _version = JsonDocument.Parse(File.ReadAllText(Journal)).RootElement.GetProperty("Version").GetInt32();
+        _version = JsonElement.Parse(File.ReadAllText(Journal)).GetProperty("Version").GetInt32();
     }
 
     [Fact] void should_write_a_journal_version_older_clis_refuse() => _version.ShouldEqual(2);

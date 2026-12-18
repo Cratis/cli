@@ -60,7 +60,7 @@ internal static class AiManifestCompatibility
             ? manifest with { SchemaVersion = PluginSchemaVersion, Files = [new AiManagedFile(GuardSource, GuardMessage, string.Empty), .. manifest.Files.Where(file => !IsGuard(file))] }
             : manifest with { SchemaVersion = null, Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
 
-    static bool IsPluginFile(AiManagedFile file) => file is not null && !IsGuard(file) && file.Source?.StartsWith(AiPluginResolver.SourcePrefix, StringComparison.Ordinal) == true;
+    static bool IsPluginFile(AiManagedFile file) => file?.Source?.StartsWith(AiPluginResolver.SourcePrefix, StringComparison.Ordinal) == true && !IsGuard(file);
 
-    static bool IsGuard(AiManagedFile file) => file is not null && file.Source == GuardSource && string.IsNullOrEmpty(file.Hash);
+    static bool IsGuard(AiManagedFile file) => file?.Source == GuardSource && string.IsNullOrEmpty(file.Hash);
 }

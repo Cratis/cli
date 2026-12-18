@@ -129,6 +129,7 @@ sealed class AiSyncJournal : IDisposable
         var servers = (recorded.McpServers ?? []).ToList();
         recovered += RecoverMcp(servers);
         RecoverInstructions(probe, conflicts);
+
         // Plugin skills adopted here are written to the manifest before the run continues, so the manifest must record the plugins to be guarded.
         var plugins = recorded.Plugins is { Count: > 0 } ? recorded.Plugins : _plugins ?? recorded.Plugins;
         return new(recorded with { Files = files, Integrations = integrations, McpServers = servers, Plugins = plugins }, conflicts, recovered);
