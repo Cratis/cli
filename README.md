@@ -501,14 +501,15 @@ For the documented command groups and their workflows, return to the [canonical 
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | Homebrew | Available | Available | Not available |
-| Native binary | `osx-arm64`, `osx-x64` | `linux-arm64`, `linux-x64` | Not available |
+| Native binary | `osx-arm64`, `osx-x64` | `linux-arm64`, `linux-x64` | `win-arm64`, `win-x64` |
 | .NET global tool | Package available | Package available | Package available |
 | Completion script | bash, zsh, fish | bash, zsh, fish | PowerShell |
 
 > [!NOTE]
-> **There is no native Windows binary.** Current native release assets cover macOS and Linux on
-> arm64 and x64. On Windows, install the .NET global tool. The repository's current CI exercises
-> Ubuntu and macOS; verify Windows behavior for the exact version and workflow you adopt.
+> **Windows native binaries ship as release assets only.** Each release attaches
+> `cratis-<version>-win-x64.zip` and `cratis-<version>-win-arm64.zip`, each with `cratis.exe` at the root;
+> unpack one into a directory on your `PATH`. There is no Windows package manager channel yet, so the
+> .NET global tool remains the recommended way to install and update on Windows.
 
 ## Development
 
