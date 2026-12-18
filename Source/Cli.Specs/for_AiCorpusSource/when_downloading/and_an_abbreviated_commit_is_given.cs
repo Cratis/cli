@@ -8,9 +8,9 @@ public class and_an_abbreviated_commit_is_given : given.a_repository_with_pinnab
     string _abbreviated;
     AiCorpus _checkout;
 
-    // A branch named like the abbreviated hash points at the later commit, so only a ref lookup reaches it.
     void Establish()
     {
+        // A branch named like the abbreviated hash points at the later commit, so only a ref lookup reaches it.
         _abbreviated = _commit[..12];
         Git(_repository, "branch", _abbreviated, "HEAD");
     }

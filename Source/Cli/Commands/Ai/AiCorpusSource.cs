@@ -10,10 +10,12 @@ public static class AiCorpusSource
 {
     const string Repository = "https://github.com/Cratis/AI.git";
 
-    // Variables that point Git at another repository or object store. Inherited from a caller (for example a
-    // Git hook or alias), they would override -C and redirect the download or the checkout inspection.
-    // Configuration passed through GIT_CONFIG_COUNT or GIT_CONFIG_PARAMETERS is kept: it can carry credentials
-    // such as http.extraHeader, and the -c options given here take precedence over it.
+    /// <summary>
+    /// Variables that point Git at another repository or object store. Inherited from a caller (for example a
+    /// Git hook or alias), they would override -C and redirect the download or the checkout inspection.
+    /// Configuration passed through GIT_CONFIG_COUNT or GIT_CONFIG_PARAMETERS is kept: it can carry credentials
+    /// such as http.extraHeader, and the -c options given here take precedence over it.
+    /// </summary>
     static readonly string[] _repositoryEnvironment =
     [
         "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -67,6 +69,26 @@ public static class AiCorpusSource
     {
         var checkout = Directory.CreateTempSubdirectory(plugin ? "cratis-ai-plugin-" : "cratis-ai-corpus-");
         return Clone(repository, checkout.FullName, reference, plugin);
+    }
+
+    /// <summary>
+    /// Describes a Git process that works only on the repository named by its arguments: variables that would point
+    /// it at the caller's repository are removed and Git never prompts.
+    /// </summary>
+    /// <param name="arguments">The Git arguments.</param>
+    /// <returns>The start information, with standard output and error redirected.</returns>
+    internal static ProcessStartInfo Git(IEnumerable<string> arguments)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            Environment = { ["GIT_TERMINAL_PROMPT"] = "0" },
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+        foreach (var variable in _repositoryEnvironment) start.Environment.Remove(variable);
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        return start;
     }
 
     static string Clone(string repository, string destination, string? reference, bool plugin)
@@ -134,8 +156,12 @@ public static class AiCorpusSource
         }
     }
 
-    // A folder that never exists: the fetched tree cannot contain .git, so no hook from the download
-    // (or from a relative core.hooksPath resolved inside it) can run.
+    /// <summary>
+    /// Gets a hooks folder that never exists: the fetched tree cannot contain .git, so no hook from the download
+    /// (or from a relative core.hooksPath resolved inside it) can run.
+    /// </summary>
+    /// <param name="destination">The checkout folder.</param>
+    /// <returns>The absolute hooks path to configure.</returns>
     static string NoHooks(string destination) => Path.Combine(Path.GetFullPath(destination), ".git", "no-hooks");
 
     static string RunGitOrThrow(string subject, IReadOnlyList<string> arguments)
@@ -143,26 +169,6 @@ public static class AiCorpusSource
         var (exitCode, output, error) = RunGit(subject, arguments);
         if (exitCode != 0) throw new InvalidOperationException($"Could not download {subject}: {error}");
         return output;
-    }
-
-    /// <summary>
-    /// Describes a Git process that works only on the repository named by its arguments: variables that would point
-    /// it at the caller's repository are removed and Git never prompts.
-    /// </summary>
-    /// <param name="arguments">The Git arguments.</param>
-    /// <returns>The start information, with standard output and error redirected.</returns>
-    internal static ProcessStartInfo Git(IEnumerable<string> arguments)
-    {
-        var start = new ProcessStartInfo("git")
-        {
-            Environment = { ["GIT_TERMINAL_PROMPT"] = "0" },
-            RedirectStandardError = true,
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-        };
-        foreach (var variable in _repositoryEnvironment) start.Environment.Remove(variable);
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
-        return start;
     }
 
     static (int ExitCode, string Output, string Error) RunGit(string subject, IReadOnlyList<string> arguments)
