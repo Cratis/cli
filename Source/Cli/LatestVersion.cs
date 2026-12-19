@@ -23,9 +23,9 @@ public static class LatestVersion
     /// <param name="strategy">The detected update strategy.</param>
     /// <returns>The <see cref="LatestVersionSource"/> to read from.</returns>
     /// <remarks>
-    /// Only the dotnet tool installs from NuGet. Every native installation - Homebrew, the Linux tarball, or a
-    /// binary put somewhere by hand - is built from a GitHub release, so that is the version those have to be
-    /// told about. The Homebrew formula is written by the same workflow after the release exists, which means
+    /// Only the dotnet tool installs from NuGet. Native installations, including Homebrew, WinGet, Chocolatey
+    /// and manual installs, use GitHub release assets, so they are compared against the GitHub release.
+    /// The Homebrew formula is written by the same workflow after the release exists, which means
     /// the release can never be behind the tap.
     /// </remarks>
     public static LatestVersionSource SourceFor(CliUpdateStrategy strategy) =>

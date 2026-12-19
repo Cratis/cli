@@ -1,0 +1,134 @@
+# Copyright (c) Cratis. All rights reserved.
+# Licensed under the MIT license. See LICENSE file in the project root for full license information.
+name: Windows packaging
+
+# Proves on a real Windows runner that the native Windows archive installs through the generated Chocolatey package
+# and that `cratis update` recognizes who owns the running executable (Chocolatey, WinGet or nobody).
+# Windows runners are expensive: this runs only when the files it proves change, and it is not a required check.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/windows-packages.mjs'
+      - 'scripts/windows-packages.test.mjs'
+      - 'Source/Cli/CliUpdate.cs'
+      - 'Source/Cli/Commands/Version/SelfUpdateCommand.cs'
+      - 'Source/Cli/Cli.csproj'
+      - 'global.json'
+      - '.github/workflows/publish-native.yml'
+      - '.github/workflows/windows-packaging.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  SMOKE_VERSION: "0.0.1"
+
+jobs:
+  windows-packaging:
+    name: Windows packaging smoke
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Verify the package generator
+        run: node --test scripts/windows-packages.test.mjs
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish the native Windows x64 binary
+        run: |
+          dotnet restore Source/Cli/Cli.csproj -r win-x64 --source https://api.nuget.org/v3/index.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish Source/Cli/Cli.csproj --no-restore -c Release -r win-x64 -p:SelfContained=true -p:PublishSingleFile=true "-p:Version=$env:SMOKE_VERSION" -o ./publish/win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Same archive layout and package generator as the release (publish-native.yml), with a local file URL.
+      - name: Package
+        run: |
+          $archives = Join-Path $env:RUNNER_TEMP 'archives'
+          New-Item -ItemType Directory -Force -Path $archives | Out-Null
+          Move-Item ./publish/win-x64/Cratis.Cli.exe ./publish/win-x64/cratis.exe
+          $zip = Join-Path $archives "cratis-$env:SMOKE_VERSION-win-x64.zip"
+          Compress-Archive -Path ./publish/win-x64/cratis.exe -DestinationPath $zip
+          $sha = (Get-FileHash -Algorithm SHA256 $zip).Hash
+          $baseUrl = 'file:///' + ($archives -replace '\\', '/')
+          $packages = Join-Path $env:RUNNER_TEMP 'windows-packages'
+          # The smoke builds x64 only; its checksum stands in for arm64, which is not installed here.
+          node scripts/windows-packages.mjs --version $env:SMOKE_VERSION --x64-sha256 $sha --arm64-sha256 $sha --base-url $baseUrl --output $packages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco pack (Join-Path $packages 'chocolatey/cratis.nuspec') --outputdirectory (Join-Path $packages 'chocolatey')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The WinGet schema only accepts https installer URLs, so validation uses release-shaped manifests with
+      # placeholder checksums instead of the local-file ones above.
+      - name: Validate WinGet manifests
+        run: |
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            $validation = Join-Path $env:RUNNER_TEMP 'winget-validation'
+            node scripts/windows-packages.mjs --version $env:SMOKE_VERSION --x64-sha256 ('a' * 64) --arm64-sha256 ('b' * 64) --base-url "https://github.com/Cratis/cli/releases/download/v$env:SMOKE_VERSION" --output $validation
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            winget validate --manifest (Join-Path $validation 'winget')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            Write-Host '::notice::winget is not installed on this runner; the manifests were not validated.'
+          }
+
+      - name: Install with Chocolatey and detect it
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'windows-packages/chocolatey'
+          choco install cratis --source $source --version $env:SMOKE_VERSION -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cratis = Join-Path $env:ChocolateyInstall 'bin/cratis.exe'
+
+          $version = & $cratis --version | Out-String
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($version -notmatch [regex]::Escape($env:SMOKE_VERSION)) { throw "Expected version $env:SMOKE_VERSION, got: $version" }
+
+          # --version skips the latest-version lookup, so the smoke needs no network for detection.
+          $update = & $cratis update --version $env:SMOKE_VERSION --output json --no-templates | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "cratis update failed ($LASTEXITCODE): $update" }
+          $strategy = ($update | ConvertFrom-Json).strategy
+          if ($strategy -ne 'Chocolatey') { throw "Expected strategy Chocolatey, got '$strategy': $update" }
+          Write-Host "Chocolatey install detected as $strategy."
+
+          choco uninstall cratis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # A WinGet portable install unpacks the archive into Packages\<PackageIdentifier>_<SourceId>; the same layout
+      # under the runner's temp directory proves detection without a published package. An unrelated directory
+      # must stay a manual install.
+      - name: Detect a WinGet layout and a plain directory
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "archives/cratis-$env:SMOKE_VERSION-win-x64.zip"
+          $cases = @(
+            @{ Directory = Join-Path $env:RUNNER_TEMP 'WinGet/Packages/Cratis.Cli_Microsoft.Winget.Source_8wekyb3d8bbwe'; Expected = 'Winget' },
+            @{ Directory = Join-Path $env:RUNNER_TEMP 'plain/cratis'; Expected = 'Manual' }
+          )
+          foreach ($case in $cases) {
+            Expand-Archive -Path $zip -DestinationPath $case.Directory -Force
+            $update = & (Join-Path $case.Directory 'cratis.exe') update --version $env:SMOKE_VERSION --output json --no-templates | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "cratis update failed ($LASTEXITCODE) in $($case.Directory): $update" }
+            $strategy = ($update | ConvertFrom-Json).strategy
+            if ($strategy -ne $case.Expected) { throw "Expected strategy $($case.Expected) in $($case.Directory), got '$strategy': $update" }
+            Write-Host "$($case.Directory) detected as $strategy."
+          }
