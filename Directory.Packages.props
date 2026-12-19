@@ -4,7 +4,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CratisArcScreenplayVersion>25.4.0</CratisArcScreenplayVersion>
     <CratisCritterStackScreenplayVersion>0.30.0</CratisCritterStackScreenplayVersion>
-    <CratisScreenplayGenerationVersion>0.38.0</CratisScreenplayGenerationVersion>
+    <CratisScreenplayGenerationVersion>0.38.1</CratisScreenplayGenerationVersion>
     <CratisPrologueVersion>3.3.0</CratisPrologueVersion>
     <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">7.11.1</ScreenplayVersion>
     <!-- The Stage packages the renderer uses and the Stage container 'cratis run' starts are the same release. -->
