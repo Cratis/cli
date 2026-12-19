@@ -85,10 +85,10 @@ public class when_packing_a_sentinel_package : Specification
         [
             "Cratis.Arc.Screenplay/25.4.0",
             "Cratis.CritterStack.Screenplay/0.30.0",
-            "Cratis.Screenplay.Generation.Contracts/0.38.0",
-            "Cratis.Screenplay.Generation.DotNet.Vogen/0.38.0",
-            "Cratis.Screenplay.Generation.DotNet/0.38.0",
-            "Cratis.Screenplay.Generation/0.38.0"
+            "Cratis.Screenplay.Generation.Contracts/0.38.1",
+            "Cratis.Screenplay.Generation.DotNet.Vogen/0.38.1",
+            "Cratis.Screenplay.Generation.DotNet/0.38.1",
+            "Cratis.Screenplay.Generation/0.38.1"
         ]);
     }
 
