@@ -43,16 +43,9 @@ The native-binary path can still refresh templates, an existing Stage image and 
 | Installation | Update behavior |
 | --- | --- |
 | Homebrew on macOS | Upgrades to the latest formula; `--version` is not supported. |
-| Homebrew on Linux | Prints manual Linux update instructions; run the Homebrew commands below directly. |
 | .NET global tool | Updates to the latest version, or a version selected with `--version`. |
-| Native binary | Prints guidance for installing the official .NET global tool. |
-
-For a Homebrew installation on Linux, `cratis update` does not upgrade the executable. Update the package directly with:
-
-```bash title="Update Homebrew on Linux"
-brew update
-brew upgrade cratis
-```
+| Native binary on Linux | Prints guidance for installing the official .NET global tool. |
+| Other native binary | Prints guidance to upgrade with the method you used to install it. |
 
 For a .NET global tool installation, request a specific version with:
 

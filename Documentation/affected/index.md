@@ -45,7 +45,7 @@ through others, on an affected project. These cases are handled explicitly:
 
 ### What forces a full run
 
-Changes to `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, `global.json`,
+Changes to `Directory.Build.props`, `Directory.Build.targets`, `Directory.Build.rsp`, `Directory.Packages.props`, `global.json`,
 `NuGet.config`, `.editorconfig`, `.globalconfig`, `.cratis/affected.json`, and any file outside every project
 directory force a full run. Name a path in `mappedPaths` when another job already handles it, for example
 documentation.
