@@ -13,6 +13,7 @@ you something concrete to trace through the observer that should have processed 
 
 | Scenario | When you need it |
 | --- | --- |
+| [Find a missing projection](./find-a-missing-projection.md) | A read model you expect is missing or empty and you do not know whether the definition, observer or data is the problem. |
 | [Find and fix a stuck observer](./fix-a-stuck-observer.md) | A projection, reducer, or reactor has stopped advancing — a read model looks stale or a side effect never fired. |
 | [Replay a projection](./replay-a-projection.md) | You changed how a read model is built and need to rebuild it from history. |
 | [Verify events were appended](./verify-events-were-appended.md) | You want to confirm a command actually wrote the events you expected — debugging or auditing. |

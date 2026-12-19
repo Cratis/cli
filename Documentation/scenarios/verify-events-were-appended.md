@@ -31,7 +31,15 @@ cratis chronicle events tail --event-source-id "account-42"
 ## 2. Read the events
 
 A moving tail tells you that something was appended, but not whether it was the event you expected.
-List the events for the event source you acted on:
+List the events for the event source you acted on. Note the tail from step 1 and start close to it,
+because `events get` has no limit option and retrieves everything from `--from` onward (`--to` only
+trims the output). See [Bound the retrieval](../chronicle/events.md#bound-the-retrieval):
+
+```bash
+cratis chronicle events get --from 41980 --event-source-id "account-42"
+```
+
+Use a sequence number a little below the tail you read. Without `--from`, the command starts at `0`:
 
 ```bash
 cratis chronicle events get --event-source-id "account-42"
@@ -56,7 +64,9 @@ To inspect more than one event source, read a sequence range and export it:
 cratis chronicle events get --from 0 --to 500 --output json > audit.json
 ```
 
-The export covers sequence numbers `0` through `500`; it does not include later events. Use
+The export covers sequence numbers `0` through `500`; it does not include later events. The CLI still
+retrieves every event from `0` to the tail before it drops those above `500`, so raise `--from` when
+the range you need is far from the start of a large log. Use
 `--output plain` when scanning rows in the terminal. Keep JSON when you need to inspect event content.
 
 ## Done when
