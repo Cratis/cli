@@ -179,7 +179,7 @@ public static class AiCorpusSynchronizer
         if (journal.Pending)
         {
             // The recovered ownership is made durable before the journal that proves it is removed.
-            if (recovery.Recovered > 0) WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), recorded, operations);
+            if (recovery.Recovered > 0) WriteManifest(projectPath, recorded, operations);
             journal.Complete();
         }
         corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
@@ -218,7 +218,7 @@ public static class AiCorpusSynchronizer
         installer.Warnings.AddRange(warnings);
         operations.ReportModeWarning = installer.Warnings.Add;
         if (recovery.Recovered > 0) installer.Actions.Add($"Recovered {recovery.Recovered} completed changes from an interrupted synchronization");
-        journal.Begin([.. installer.PlannedOperations(), .. AiSyncJournal.Instructions(projectPath, projectInstructionsMigration), .. AiSyncJournal.Mcp(mcp.Installed)]);
+        journal.Begin([.. installer.PlannedOperations(), .. AiSyncJournal.Instructions(projectPath, projectInstructionsMigration), .. AiSyncJournal.Mcp(mcp.Installed)], plugins.Installed.Length == 0 ? null : plugins.Installed);
         AiProjectInstructions.Migrate(new DirectoryInfo(projectPath), projectInstructionsMigration, installer.Actions, operations);
 
         var (installed, installedIntegrations) = installer.Apply();
@@ -236,7 +236,7 @@ public static class AiCorpusSynchronizer
             FileHashVersion = AiInstallationManifest.ByteHashVersion,
             Plugins = plugins.Installed.Length == 0 ? null : plugins.Installed
         };
-        WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), manifest, operations);
+        WriteManifest(projectPath, manifest, operations);
         journal.Complete();
         return new(installer.Actions, [], mcp.Unsupported, installer.Warnings);
     }
@@ -310,7 +310,7 @@ public static class AiCorpusSynchronizer
         if (!File.Exists(path)) return new("unknown", [], []);
         try
         {
-            return JsonSerializer.Deserialize<AiInstallationManifest>(File.ReadAllText(path)) ?? throw AiOwnershipPlan.Invalid("manifest", ManifestPath);
+            return AiManifestCompatibility.Read(File.ReadAllText(path)) ?? throw AiOwnershipPlan.Invalid("manifest", ManifestPath);
         }
         catch (JsonException)
         {
@@ -337,6 +337,9 @@ public static class AiCorpusSynchronizer
         operations.CreateDirectoryFor(path);
         operations.WriteAllTextAtomically(path, document.ToJsonString(_serializerOptions));
     }
+
+    static void WriteManifest(string projectPath, AiInstallationManifest manifest, AiFileOperations operations) =>
+        WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), AiManifestCompatibility.ForWriting(manifest), operations);
 
     static void WriteJson(string path, object value, AiFileOperations operations)
     {

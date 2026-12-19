@@ -68,6 +68,10 @@ public sealed record AiInstallationManifest(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AiInstalledPlugin>? Plugins { get; init; }
 
+    /// <summary>Gets the lowest manifest schema a reader must understand; null means 1.0.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SchemaVersion { get; init; }
+
     /// <summary>Gets the file hash version, or null for older manifests with decoded-text hashes.</summary>
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
