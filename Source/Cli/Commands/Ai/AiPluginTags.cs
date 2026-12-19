@@ -68,7 +68,7 @@ internal static class AiPluginTags
 internal sealed record AiMovedTag(string Name, string Ref, string PreviousRevision, string CurrentRevision)
 {
     /// <summary>Gets the conflict explaining why synchronization stopped.</summary>
-    internal string Refusal => $"Plugin '{Name}' tag '{Ref}' now points to {CurrentRevision} instead of the installed {PreviousRevision}. Run `cratis ai update --accept-moved-tags` to take the new content, or pin `ref` to a commit.";
+    internal string Refusal => $"Plugin '{Name}' tag '{Ref}' now points to {CurrentRevision} instead of the installed {PreviousRevision}. Run the command again with `--accept-moved-tags` to take the new content, or pin `ref` to a commit.";
 
     /// <summary>Gets the warning for accepting the moved tag.</summary>
     internal string Accepted => $"Plugin '{Name}' tag '{Ref}' moved from {PreviousRevision} to {CurrentRevision}; installed the new content.";
