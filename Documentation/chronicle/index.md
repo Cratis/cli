@@ -51,14 +51,14 @@ Choose the group for the evidence you need: `events` for recorded history, `obse
 | `event-types` | List and inspect registered event type definitions. |
 | `events` | Query events from an event sequence or retrieve the tail sequence number. |
 | [`streams`](streams.md) | List closed stream scopes and repair an exact manual closure. |
-| `observers` | List, inspect, replay, retry, and clear quarantine for observers. |
+| `observers` | List, inspect, replay, fast forward, retry, remove, and clear quarantine for observers. |
 | `subscriptions` | Manage cross-event-store subscriptions for event forwarding. |
 | `failed-partitions` | List and inspect partitions where an observer has failed. |
 | `projections` | List and inspect projection definitions. |
 | `read-models` | List, query, and inspect read model instances and snapshots. |
 | `recommendations` | List, perform, and ignore server-generated recommendations. |
 | `identities` | List principals that have interacted with the event store. |
-| `jobs` | List, inspect, resume, and stop long-running server-side jobs. |
+| `jobs` | List, inspect, resume, stop, and delete long-running server-side jobs. |
 | `constraints` | Rebuild unique and closing constraint indexes from an event sequence. See [Constraints](constraints.md). |
 | `auth` | Check authentication status. |
 | `applications` | Manage OAuth client applications authorized to connect to Chronicle. |
