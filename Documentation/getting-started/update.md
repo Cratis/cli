@@ -47,6 +47,13 @@ The native-binary path can still refresh templates, an existing Stage image and 
 | Native binary on Linux | Prints guidance for installing the official .NET global tool. |
 | Other native binary | Prints guidance to upgrade with the method you used to install it. |
 
+A Homebrew installation on Linux counts as a native binary on Linux, so `cratis update` does not upgrade it. Update the package directly with:
+
+```bash title="Update Homebrew on Linux"
+brew update
+brew upgrade cratis
+```
+
 For a .NET global tool installation, request a specific version with:
 
 ```bash title="Install a specific version"
