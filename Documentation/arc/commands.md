@@ -15,7 +15,7 @@ cratis arc commands list [--url <URL>] [-o <FORMAT>]
 
 | Option | Description |
 |---|---|
-| `--url <URL>` | Base URL of the Arc application (default: `http://localhost:5000`). |
+| `--url <URL>` | Base URL of the Arc application. Overrides the `ARC_URL` environment variable and launch settings; with none configured, falls back to `http://localhost:5000`. |
 | `-o, --output <FORMAT>` | Output format: `table`, `plain`, `json`, `json-compact`. |
 
 ## Output
