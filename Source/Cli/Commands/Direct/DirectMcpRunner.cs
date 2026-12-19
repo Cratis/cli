@@ -15,7 +15,7 @@ internal sealed class DirectMcpRunner : IDirectMcpRunner
         var provider = DirectLoginFlow.TokenProviderFor(credential, authorization, issuerEndpoints: config?.IssuerEndpoints);
 
         // No timeout: tool calls may stream for as long as the client waits, and the client cancels them itself.
-        using var mcp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true }) { Timeout = Timeout.InfiniteTimeSpan };
+        using var mcp = new HttpClient(DirectHttp.CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
         await log.WriteLineAsync($"Direct MCP: forwarding to {target.Resource}{(target.Tenant is null ? string.Empty : $" for tenant '{target.Tenant}'")}.");
         using var bridge = new DirectMcpBridge(mcp, provider, target, credential.Issuer is null ? target.Origin : new Uri(credential.Issuer), log);
         await bridge.Run(input, output, cancellationToken);

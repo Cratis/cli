@@ -29,7 +29,8 @@ namespace Cratis.Cli.Commands.Direct;
 /// <param name="log">Protocol-safe diagnostics.</param>
 /// <param name="refused">Safe sign-in guidance.</param>
 /// <param name="maxMessageLength">Optional message bound.</param>
-internal sealed class DirectMcpBridge(HttpClient http, Uri resource, Func<string?, CancellationToken, Task<string>> access, TextWriter log, string refused, int? maxMessageLength = null) : IDisposable
+/// <param name="organization">The organization every request works in, sent as the X-Organization header; without it Direct uses the person's default organization.</param>
+internal sealed class DirectMcpBridge(HttpClient http, Uri resource, Func<string?, CancellationToken, Task<string>> access, TextWriter log, string refused, int? maxMessageLength = null, string? organization = null) : IDisposable
 {
     /// <summary>JSON-RPC error code when Direct refuses the stored login.</summary>
     internal const int AuthenticationRequired = -32001;
@@ -70,7 +71,7 @@ internal sealed class DirectMcpBridge(HttpClient http, Uri resource, Func<string
     string? _sessionId;
 
     internal DirectMcpBridge(HttpClient http, IDirectTokenProvider tokens, DirectTarget target, Uri issuer, TextWriter log, int? maxMessageLength = null)
-        : this(http, target.Resource, (rejected, ct) => rejected is null ? tokens.GetAccessToken(target, issuer, ct) : tokens.RefreshAccessToken(target, issuer, rejected, ct), log, LoginRequired, maxMessageLength)
+        : this(http, target.Resource, (rejected, ct) => rejected is null ? tokens.GetAccessToken(target, issuer, ct) : tokens.RefreshAccessToken(target, issuer, rejected, ct), log, LoginRequired, maxMessageLength, target.Tenant?.ToLowerInvariant())
     {
     }
 
@@ -254,6 +255,11 @@ internal sealed class DirectMcpBridge(HttpClient http, Uri resource, Func<string
         request.Headers.Accept.Add(_json);
         request.Headers.Accept.Add(_eventStream);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (organization is not null)
+        {
+            request.Headers.TryAddWithoutValidation("X-Organization", organization);
+        }
+
         if (!initializing && Volatile.Read(ref _protocolVersion) is { } version)
         {
             request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", version);

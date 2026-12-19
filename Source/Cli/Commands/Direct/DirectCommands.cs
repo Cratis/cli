@@ -96,7 +96,7 @@ internal static class DirectLoginFlow
 {
     static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    internal static HttpClient CreateHttp() => new(new HttpClientHandler { AllowAutoRedirect = false, CheckCertificateRevocationList = true }) { Timeout = TimeSpan.FromSeconds(15) };
+    internal static HttpClient CreateHttp() => new(DirectHttp.CreateHandler()) { Timeout = TimeSpan.FromSeconds(15) };
 
     internal static async Task<int> Execute(DirectSettings settings, string? tenant, CancellationToken cancellationToken, bool report = true)
     {

@@ -4,11 +4,11 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CratisArcScreenplayVersion>25.4.0</CratisArcScreenplayVersion>
     <CratisCritterStackScreenplayVersion>0.30.0</CratisCritterStackScreenplayVersion>
-    <CratisScreenplayGenerationVersion>0.38.0</CratisScreenplayGenerationVersion>
+    <CratisScreenplayGenerationVersion>0.38.1</CratisScreenplayGenerationVersion>
     <CratisPrologueVersion>3.3.0</CratisPrologueVersion>
-    <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">7.11.1</ScreenplayVersion>
+    <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">7.36.0</ScreenplayVersion>
     <!-- The Stage packages the renderer uses and the Stage container 'cratis run' starts are the same release. -->
-    <StageVersion Condition="'$(StageVersion)' == ''">6.33.4</StageVersion>
+    <StageVersion Condition="'$(StageVersion)' == ''">6.71.0</StageVersion>
     <CratisStageAxonVersion Condition="'$(CratisStageAxonVersion)' == ''">0.13.0</CratisStageAxonVersion>
   </PropertyGroup>
   <ItemGroup>
@@ -55,10 +55,10 @@
     <PackageVersion Include="System.Text.Json" Version="11.0.1" />
     <PackageVersion Include="NuGet.Versioning" Version="8.0.0" />
     <!-- Source Generator -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <!-- Source reading — loading a solution or project into a Roslyn compilation for Screenplay generation. -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.12.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.13.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.13.0" />
     <!-- Shipped with the CLI for the workspace API; Roslyn's out-of-process BuildHost selects the installed SDK that evaluates each project. -->
     <PackageVersion Include="Microsoft.Build.Framework" Version="18.12.2" />
     <PackageVersion Include="Microsoft.NET.StringTools" Version="18.12.2" />
@@ -71,8 +71,8 @@
     <PackageVersion Include="StyleCop.Analyzers" Version="1.2.0-beta.556" NoWarn="NU5104" />
     <PackageVersion Include="Roslynator.Analyzers" Version="5.0.1" />
     <PackageVersion Include="Meziantou.Analyzer" Version="3.0.344" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.Common" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.Common" Version="5.13.0" />
     <!-- Transitive dependency overrides to address known vulnerabilities -->
     <PackageVersion Include="Snappier" Version="1.3.3" />
     <!-- Integration Testing -->
