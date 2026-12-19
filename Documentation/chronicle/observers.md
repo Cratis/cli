@@ -324,6 +324,68 @@ Clear quarantine for an observer:
 cratis chronicle observers clear-quarantine my-observer-id
 ```
 
+## fast-forward
+
+Fast forwards an observer to the tail of its event sequence. Every event the observer has not yet handled is skipped without being observed, and its failed partitions are discarded. State the observer has already built is kept, so read models miss the effect of the skipped events; use [`replay`](#replay) to rebuild them. Requires Chronicle 19.56.0 or later.
+
+```bash
+cratis chronicle observers fast-forward <OBSERVER_ID>
+```
+
+The command prompts for confirmation before proceeding. It reports when the observer was fast forwarded, when the server accepted the request and applies it in the background, or when the observer was already at the end of the sequence. It exits non-zero when the observer is replaying or could not be fast forwarded.
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `OBSERVER_ID` | The observer to fast forward. |
+
+### Options
+
+| Flag | Description |
+|---|---|
+| `-e, --event-store <NAME>` | Event store. Defaults to the active context's event store, then `default`. |
+| `-n, --namespace <NAME>` | Namespace. Defaults to the active context's namespace, then `Default`. |
+| `--sequence <NAME>` | Event sequence. Defaults to `event-log`. |
+| `-y, --yes` | Skip confirmation prompt. |
+
+### Examples
+
+```bash
+cratis chronicle observers fast-forward my-observer-id
+```
+
+## remove
+
+Removes an observer and everything the event store keeps for it: its definition, state, handled counts and failed partitions in every namespace of the event store and, for a projection, its projection definition. Read model data is not touched. Use it for an observer whose declaring code is gone. This cannot be undone; the observer returns only if code registers it again, and it then starts from the beginning of the event sequence.
+
+```bash
+cratis chronicle observers remove <OBSERVER_ID>
+```
+
+The command prompts for confirmation before proceeding. The server refuses the removal, and the command exits non-zero, while the observer is running or still has a subscribed client, or when the observer is not registered.
+
+### Arguments
+
+| Argument | Description |
+|---|---|
+| `OBSERVER_ID` | The observer to remove. |
+
+### Options
+
+| Flag | Description |
+|---|---|
+| `-e, --event-store <NAME>` | Event store. Defaults to the active context's event store, then `default`. |
+| `-n, --namespace <NAME>` | Namespace. Defaults to the active context's namespace, then `Default`. |
+| `--sequence <NAME>` | Event sequence. Defaults to `event-log`. |
+| `-y, --yes` | Skip confirmation prompt. |
+
+### Examples
+
+```bash
+cratis chronicle observers remove my-observer-id
+```
+
 ## Troubleshooting Workflow
 
 Use this sequence when an observer appears stuck, behind, or failing:
