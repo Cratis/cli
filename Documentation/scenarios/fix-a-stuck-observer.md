@@ -12,6 +12,8 @@ partition stops progress for the affected key while other partitions can continu
 Use the Cratis CLI to read the failure before changing state. Confirm the server, event store and
 namespace in your [context](../context/index.md), then follow the steps below. If you have not checked
 whether the expected event was written, [verify the events first](./verify-events-were-appended.md).
+If the read model or projection is missing rather than stale, [find a missing projection](./find-a-missing-projection.md)
+instead.
 
 ## 1. Spot the stuck observer
 

@@ -5,6 +5,8 @@ description: List and inspect the projection definitions that declaratively buil
 
 A projection is a declarative read-model builder driven by events. It defines how event data maps onto a read model: which fields to set, how to handle collections, when to create or delete instances, and which event types to subscribe to. Chronicle evaluates projections as events arrive and keeps the resulting read models up to date.
 
+To trace a projection that is missing or builds no data, follow [Find a missing projection](../scenarios/find-a-missing-projection.md).
+
 ## list
 
 Lists all projection definitions registered in the specified event store and namespace.

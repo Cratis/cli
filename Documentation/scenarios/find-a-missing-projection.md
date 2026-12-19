@@ -64,10 +64,29 @@ cratis chronicle observers show my-observer-id -e myapp -n Default -o json
 
 Use the `observerIdentifier` from step 3. A definition can exist while its observer is not running in
 this namespace. If there is no matching observer, recheck the namespace and the application's
-registration. If the observer is failed or quarantined, follow
-[Fix a stuck observer](./fix-a-stuck-observer.md).
+registration.
 
-## 5. Read a small amount of data
+## 5. Check the events and the failures
+
+Check that the events the projection maps from were written. Start near the tail, as
+[Verify events were appended](./verify-events-were-appended.md) shows, instead of reading the whole log.
+
+Then check whether the observer failed on one of them:
+
+```bash
+cratis chronicle failed-partitions list --observer my-observer-id -e myapp -n Default --output plain
+```
+
+For a partition in the list, read the failure:
+
+```bash
+cratis chronicle failed-partitions show my-observer-id user-42 --detailed -e myapp -n Default
+```
+
+An empty list means no partition of this observer is failed. It does not show that the events were
+processed; compare the observer's `lastHandledEventSequenceNumber` from step 4 with the event log tail.
+
+## 6. Read a small amount of data
 
 For a queryable read model, look up one key you know from the model's mapping:
 
@@ -85,8 +104,16 @@ The page response has `totalCount`, `page`, `pageSize` and `instances`. An empty
 model has no instances. For `get`, a not-found result means no instance exists for that key. Neither
 means the query failed. Stop after one lookup.
 
-If the result is empty or stale, [verify the events were appended](./verify-events-were-appended.md),
-then check the observer's progress and failures.
+## If recovery is needed
+
+Everything above only reads. Recovery changes state, needs agreement with the owner of the system, and
+the commands ask for confirmation first:
+
+- A failed or quarantined partition: [Fix a stuck observer](./fix-a-stuck-observer.md) (`retry-partition`,
+  `clear-partition-quarantine`, `replay-partition`).
+- A projection whose mapping changed: [Replay a projection](./replay-a-projection.md) (`replay`).
+
+A missing definition or a client-owned read model is not fixed by any of these. It needs the application.
 
 ## Done when
 
