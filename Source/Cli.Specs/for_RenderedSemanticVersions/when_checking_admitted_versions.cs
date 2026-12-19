@@ -8,6 +8,12 @@ namespace Cratis.Cli.for_RenderedSemanticVersions;
 public class when_checking_admitted_versions : Specification
 {
     ScreenplayDiagnostic? _newer;
+    ScreenplayDiagnostic? _v35;
+    ScreenplayDiagnostic? _v51;
+    ScreenplayDiagnostic? _v55;
+    ScreenplayDiagnostic? _v61;
+    ScreenplayDiagnostic? _v79;
+    ScreenplayDiagnostic? _v85;
     ScreenplayDiagnostic? _v10;
     ScreenplayDiagnostic? _v11;
     ScreenplayDiagnostic? _v12;
@@ -40,7 +46,13 @@ public class when_checking_admitted_versions : Specification
 
     void Because()
     {
-        _newer = RenderedSemanticVersions.Check(new SemanticVersion(35, 0));
+        _newer = RenderedSemanticVersions.Check(new SemanticVersion(86, 0));
+        _v35 = RenderedSemanticVersions.Check(SemanticVersion.V35);
+        _v51 = RenderedSemanticVersions.Check(new SemanticVersion(51, 0));
+        _v55 = RenderedSemanticVersions.Check(SemanticVersion.V55);
+        _v61 = RenderedSemanticVersions.Check(SemanticVersion.V61);
+        _v79 = RenderedSemanticVersions.Check(SemanticVersion.V79);
+        _v85 = RenderedSemanticVersions.Check(SemanticVersion.V85);
         _v10 = RenderedSemanticVersions.Check(SemanticVersion.V10);
         _v11 = RenderedSemanticVersions.Check(SemanticVersion.V11);
         _v12 = RenderedSemanticVersions.Check(SemanticVersion.V12);
@@ -98,11 +110,17 @@ public class when_checking_admitted_versions : Specification
     [Fact] void should_admit_audited_v38() => _v38.ShouldBeNull();
     [Fact] void should_admit_audited_v49() => _v49.ShouldBeNull();
     [Fact] void should_refuse_the_unaudited_v50() => _v50.Code.ShouldEqual("CLI-RENDER-004");
-    [Fact] void should_refuse_the_unaudited_v35() => _newer.Code.ShouldEqual("CLI-RENDER-004");
+    [Fact] void should_admit_audited_v35() => _v35.ShouldBeNull();
+    [Fact] void should_refuse_the_unaudited_v51() => _v51.Code.ShouldEqual("CLI-RENDER-004");
+    [Fact] void should_admit_audited_v55() => _v55.ShouldBeNull();
+    [Fact] void should_admit_audited_v61() => _v61.ShouldBeNull();
+    [Fact] void should_admit_audited_v79() => _v79.ShouldBeNull();
+    [Fact] void should_admit_the_newest_audited_v85() => _v85.ShouldBeNull();
+    [Fact] void should_refuse_the_unaudited_v86() => _newer.Code.ShouldEqual("CLI-RENDER-004");
     [Fact] void should_refuse_the_unaudited_v39() => _v39.Code.ShouldEqual("CLI-RENDER-004");
     [Fact] void should_refuse_the_unaudited_v42() => _v42.Code.ShouldEqual("CLI-RENDER-004");
     [Fact] void should_admit_audited_v43() => _v43.ShouldBeNull();
-    [Fact] void should_name_the_refused_version() => _newer.Message.ShouldContain("ESM v35.0");
+    [Fact] void should_name_the_refused_version() => _newer.Message.ShouldContain("ESM v86.0");
     [Fact] void should_block_rendering_newer_versions() => _newer.Severity.ShouldEqual(ScreenplayDiagnosticSeverity.Error);
     [Fact] void should_describe_the_explicit_version_gate() => _newer.Message.ShouldContain("Model versions outside that set require explicit renderer admission");
 }

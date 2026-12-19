@@ -40,8 +40,11 @@ namespace Cratis.Cli.Commands.Render;
 /// Stage 4.214.0 builds on Screenplay 5.1.0 and refuses ESM v36 state machines and workflows with STAGE-ESM-016.
 /// Stage 4.216.1, on the same Screenplay 5.1.0, refuses a production that names no event source, on neither the
 /// production nor its command, with STAGE-ESM-053 instead of STAGE-ESM-006.
-/// Stage 6.13.0 audits v33, v34, v36 through v38, v40, v41, v43 through v49, v53, v54 and v56 through v60.
-/// The renderer still diagnoses unsupported constructs within those versions.
+/// Stage 6.71.0, built on Screenplay 7.36.0, audits v33 through v38, v40, v41, v43 through v49 and v53 through v85,
+/// the newest version Screenplay 7.36.0 writes. v39, v42 and v50 through v52 stay outside Stage's audit and are refused.
+/// The renderer still diagnoses unsupported constructs within those versions, for example v84 screen-dialog
+/// navigation (STAGE-ESM-094), v82 update-only projection handlers (STAGE-ESM-093) and v81 caller identity details
+/// read by a command (STAGE-ESM-016).
 /// </remarks>
 public static class RenderedSemanticVersions
 {
@@ -50,38 +53,18 @@ public static class RenderedSemanticVersions
     /// </summary>
     public const string NotAdmittedCode = "CLI-RENDER-004";
 
+    static readonly (SemanticVersion From, SemanticVersion To)[] _admittedRanges =
+    [
+        (SemanticVersion.V1, SemanticVersion.V38),
+        (SemanticVersion.V40, SemanticVersion.V41),
+        (SemanticVersion.V43, SemanticVersion.V49),
+        (SemanticVersion.V53, SemanticVersion.V85)
+    ];
+
     /// <summary>
     /// Gets the newest model version <c language="shell">cratis render</c> admits.
     /// </summary>
-    public static SemanticVersion Newest { get; } = SemanticVersion.V60;
-
-    /// <summary>
-    /// Gets the explicitly admitted audited versions above the contiguous v1 through v32 range.
-    /// </summary>
-    static SemanticVersion[] AuditedAboveContiguous { get; } =
-    [
-        SemanticVersion.V33,
-        SemanticVersion.V34,
-        SemanticVersion.V36,
-        SemanticVersion.V37,
-        SemanticVersion.V38,
-        SemanticVersion.V40,
-        SemanticVersion.V41,
-        SemanticVersion.V43,
-        SemanticVersion.V44,
-        SemanticVersion.V45,
-        SemanticVersion.V46,
-        SemanticVersion.V47,
-        SemanticVersion.V48,
-        SemanticVersion.V49,
-        SemanticVersion.V53,
-        SemanticVersion.V54,
-        SemanticVersion.V56,
-        SemanticVersion.V57,
-        SemanticVersion.V58,
-        SemanticVersion.V59,
-        SemanticVersion.V60
-    ];
+    public static SemanticVersion Newest { get; } = SemanticVersion.V85;
 
     /// <summary>
     /// Reports a model version <c language="shell">cratis render</c> does not admit.
@@ -93,9 +76,11 @@ public static class RenderedSemanticVersions
         : new(
             ScreenplayDiagnosticSeverity.Error,
             NotAdmittedCode,
-            $"The model compiles to ESM v{version}, but 'cratis render' admits ESM v1 through v{SemanticVersion.V32} and v{string.Join(", v", AuditedAboveContiguous.AsEnumerable())}. Model versions outside that set require explicit renderer admission, so nothing was planned or published.",
+            $"The model compiles to ESM v{version}, but 'cratis render' admits ESM {string.Join(", ", _admittedRanges.Select(Describe))}. Model versions outside that set require explicit renderer admission, so nothing was planned or published.",
             null);
 
     static bool IsAdmitted(SemanticVersion version) =>
-        SemanticVersion.V32.IsAtLeast(version) || AuditedAboveContiguous.Any(audited => audited.IsAtLeast(version) && version.IsAtLeast(audited));
+        _admittedRanges.Any(range => version.IsAtLeast(range.From) && range.To.IsAtLeast(version));
+
+    static string Describe((SemanticVersion From, SemanticVersion To) range) => $"v{range.From} through v{range.To}";
 }
