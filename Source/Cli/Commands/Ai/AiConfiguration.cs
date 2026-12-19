@@ -88,4 +88,5 @@ internal sealed record AiOwnershipSelection(AiInstallationManifest Previous, AiC
 /// <param name="Force">Whether edited managed files may be replaced.</param>
 /// <param name="Operations">The destination operations for this invocation.</param>
 /// <param name="WriteOnlyProfiles">Whether synchronization changes only the profile selection in the configuration file.</param>
-internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations, bool WriteOnlyProfiles = false);
+/// <param name="AcceptMovedTags">Whether to accept new commits for moved plugin tags.</param>
+internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations, bool WriteOnlyProfiles = false, bool AcceptMovedTags = false);

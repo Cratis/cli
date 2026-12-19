@@ -76,6 +76,12 @@ public static class AiCorpusSynchronizer
             var warnings = new List<string>();
             if (checkouts.Count > 0) corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
             var selection = AiPluginResolver.Resolve(corpusPath, checkouts, warnings);
+            if (checkouts.Any(checkout => AiPluginTags.MayMove(checkout.Plugin)))
+            {
+                var moved = AiPluginTags.Moved(ReadManifest(projectPath).Plugins, checkouts, selection.Installed);
+                if (moved.Count > 0 && !execution.AcceptMovedTags) return new([], [.. moved.Select(tag => tag.Refusal)], Warnings: warnings);
+                warnings.AddRange(moved.Select(tag => tag.Accepted));
+            }
             return Synchronize(projectPath, corpusPath, configuration, execution, selection, warnings);
         }
         finally
@@ -170,7 +176,7 @@ public static class AiCorpusSynchronizer
 
     static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution, AiPluginSelection plugins, List<string> warnings)
     {
-        var (force, operations, writeOnlyProfiles) = execution;
+        var (force, operations, writeOnlyProfiles, _) = execution;
         var dryRun = operations.DryRun;
         using var journal = AiSyncJournal.Open(projectPath, operations);
         var recovery = journal.Recover(ReadManifest(projectPath));
