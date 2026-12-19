@@ -70,7 +70,7 @@ public class a_bridge : Specification
         _log.Dispose();
     }
 
-    internal sealed record Received(HttpMethod Method, Uri Uri, string? Authorization, string Accept, string? ContentType, string? ProtocolVersion, string? SessionId, string Body);
+    internal sealed record Received(HttpMethod Method, Uri Uri, string? Authorization, string Accept, string? ContentType, string? ProtocolVersion, string? SessionId, string Body, string? Organization = null);
 
     internal sealed class Direct : HttpMessageHandler
     {
@@ -96,7 +96,8 @@ public class a_bridge : Specification
                 request.Content?.Headers.ContentType?.MediaType,
                 request.Headers.TryGetValues("MCP-Protocol-Version", out var versions) ? versions.Single() : null,
                 request.Headers.TryGetValues("Mcp-Session-Id", out var sessions) ? sessions.Single() : null,
-                request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken));
+                request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken),
+                request.Headers.TryGetValues("X-Organization", out var organizations) ? organizations.Single() : null);
             lock (Requests)
             {
                 Requests.Add(received);
