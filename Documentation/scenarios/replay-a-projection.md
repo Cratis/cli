@@ -11,7 +11,9 @@ Cratis CLI to start the replay, then watch the observer's progress before relyin
 
 Confirm the target server, event store and namespace in your [context](../context/index.md) before
 starting. If only one partition has failed, [retry that partition](./fix-a-stuck-observer.md) after
-fixing the cause; a full replay is not needed just to resume processing.
+fixing the cause; a full replay is not needed just to resume processing. If you are not sure the
+projection is registered or which observer builds it, [find a missing projection](./find-a-missing-projection.md)
+first.
 
 :::caution
 Replay discards the observer's accumulated read-model state and rebuilds it from sequence zero. The

@@ -52,6 +52,20 @@ Every command also carries a boolean `requiresConfirmation` field. When it is `t
 
 `requiresConfirmation` is independent of `effect`: some `local` commands, such as `context delete` and `llm clear`, also ask first, and the interactive `chronicle workbench` confirms its actions in its own dialogs rather than through `--yes`.
 
+## Inspect with bounded output
+
+When an agent investigates, keep each request small and name a stopping point before starting.
+
+- Prefer one `diagnose` sweep, one exact identifier or key, one small read-model page (`read-models instances <READ_MODEL> --page 0 --page-size 5`), or an event read that starts near the tail.
+- `events get` has no limit or paging option. `--to` only trims what is printed; the CLI still retrieves everything from `--from` onward. Read `events tail` first and set `--from` close to it. See [Bound the retrieval](../chronicle/events.md#bound-the-retrieval).
+- `projections list` and `read-models list` return definitions for the whole event store; `--namespace` does not narrow them. Use `-o plain` for large listings.
+- Do not read the whole log, page through everything, expand across all event stores, or poll with `--watch` loops as a fallback when a lookup comes back empty.
+- An empty result and a failed query are different. Check the exit code and, for `diagnose`, `checksComplete`, before concluding that nothing is there.
+
+## Recovery needs approval
+
+Classify commands by `effect`, then ask the person responsible before running anything that is not `read-only`. Commands such as `observers retry-partition`, `clear-partition-quarantine`, `replay-partition` and `replay` change Chronicle state, and a retry runs the handler again, including side effects outside Chronicle. `requiresConfirmation` and `--yes` are not approval. Do not pass `--yes` to get past a prompt. Approval covers one named action on one target. If a command is refused, report it instead of trying a broader recovery command. See [Fix a stuck observer](../scenarios/fix-a-stuck-observer.md).
+
 ## Stability
 
 The default and `--full` print the same complete catalog. Scripts that need every command can pin `--full` explicitly.
