@@ -88,7 +88,7 @@ internal sealed class DirectBrowser
             ["code_challenge"] = challenge.Challenge,
             ["code_challenge_method"] = "S256",
             ["state"] = challenge.State,
-            ["scope"] = "direct:read direct:content.write direct:work offline_access",
+            ["scope"] = "direct:mcp:read direct:mcp:content.write direct:mcp:work direct:mcp:story.read direct:mcp:decisions.read direct:mcp:decisions.propose offline_access",
             ["resource"] = target.Resource.AbsoluteUri
         };
         if (target.Tenant is not null)
