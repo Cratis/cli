@@ -56,7 +56,7 @@ Every command also carries a boolean `requiresConfirmation` field. When it is `t
 
 When an agent investigates, keep each request small and name a stopping point before starting.
 
-- Prefer one `diagnose` sweep, one exact identifier or key, one small read-model page (`read-models instances --page 0 --page-size 5`), or an event read that starts near the tail.
+- Prefer one `diagnose` sweep, one exact identifier or key, one small read-model page (`read-models instances <READ_MODEL> --page 0 --page-size 5`), or an event read that starts near the tail.
 - `events get` has no limit or paging option. `--to` only trims what is printed; the CLI still retrieves everything from `--from` onward. Read `events tail` first and set `--from` close to it. See [Bound the retrieval](../chronicle/events.md#bound-the-retrieval).
 - `projections list` and `read-models list` return definitions for the whole event store; `--namespace` does not narrow them. Use `-o plain` for large listings.
 - Do not read the whole log, page through everything, expand across all event stores, or poll with `--watch` loops as a fallback when a lookup comes back empty.
