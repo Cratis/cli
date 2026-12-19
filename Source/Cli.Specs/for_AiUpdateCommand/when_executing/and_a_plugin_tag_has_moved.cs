@@ -18,6 +18,6 @@ public class and_a_plugin_tag_has_moved : for_AiCorpusSynchronizer.given.a_corpu
     async Task Because() => _exitCode = await RunUpdate();
 
     [Fact] void should_fail_validation() => _exitCode.ShouldEqual(ExitCodes.ValidationError);
-    [Fact] void should_leave_the_project_unchanged() => Snapshot().ShouldEqual(_before);
+    [Fact] void should_leave_the_project_unchanged() => Snapshot().ShouldEqual<(string Path, string Kind, string Content)>(_before);
     [Fact] void should_keep_the_installed_revision() => RecordedRevision.ShouldEqual(_firstCommit);
 }

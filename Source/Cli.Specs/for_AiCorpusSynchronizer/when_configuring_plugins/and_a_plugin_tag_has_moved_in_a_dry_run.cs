@@ -16,6 +16,6 @@ public class and_a_plugin_tag_has_moved_in_a_dry_run : given.a_corpus_and_a_tagg
 
     void Because() => _result = AiCorpusSynchronizer.Synchronize(_project, _corpus, AiCorpusSynchronizer.ReadConfiguration(_project), dryRun: true);
 
-    [Fact] void should_report_the_moved_tag() => _result.Conflicts.ShouldEqual(new[] { Refusal });
-    [Fact] void should_leave_the_project_unchanged() => Snapshot().ShouldEqual(_before);
+    [Fact] void should_report_the_moved_tag() => _result.Conflicts.ShouldEqual<string>(Refusal);
+    [Fact] void should_leave_the_project_unchanged() => Snapshot().ShouldEqual<(string Path, string Kind, string Content)>(_before);
 }

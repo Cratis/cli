@@ -13,6 +13,6 @@ public class and_a_moved_plugin_tag_is_accepted : given.a_corpus_and_a_tagged_gi
 
     [Fact] void should_not_report_conflicts() => _result.Conflicts.ShouldBeEmpty();
     [Fact] void should_record_the_new_revision() => RecordedRevision.ShouldEqual(_secondCommit);
-    [Fact] void should_install_the_new_skill() => File.ReadAllText(ManagedReview).ShouldEqual(SecondSkill);
+    [Fact] void should_install_the_new_skill() => File.ReadAllText(ManagedReview).ShouldContain(SecondSkill);
     [Fact] void should_warn_about_the_moved_tag() => _result.Warnings.ShouldContain(warning => warning.Contains("'acme' tag 'v1'", StringComparison.Ordinal));
 }

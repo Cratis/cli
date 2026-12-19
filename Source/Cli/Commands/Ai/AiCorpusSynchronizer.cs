@@ -76,7 +76,7 @@ public static class AiCorpusSynchronizer
             var warnings = new List<string>();
             if (checkouts.Count > 0) corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
             var selection = AiPluginResolver.Resolve(corpusPath, checkouts, warnings);
-            if (checkouts.Any(checkout => AiPluginTags.MayMove(checkout.Plugin)))
+            if (checkouts.Exists(checkout => AiPluginTags.MayMove(checkout.Plugin)))
             {
                 var moved = AiPluginTags.Moved(ReadManifest(projectPath).Plugins, checkouts, selection.Installed);
                 if (moved.Count > 0 && !execution.AcceptMovedTags) return new([], [.. moved.Select(tag => tag.Refusal)], Warnings: warnings);

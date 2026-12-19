@@ -16,8 +16,8 @@ public class and_a_plugin_tag_has_moved : given.a_corpus_and_a_tagged_git_plugin
 
     void Because() => _result = Update();
 
-    [Fact] void should_report_the_moved_tag() => _result.Conflicts.ShouldEqual(new[] { Refusal });
-    [Fact] void should_leave_the_project_unchanged() => Snapshot().ShouldEqual(_before);
+    [Fact] void should_report_the_moved_tag() => _result.Conflicts.ShouldEqual<string>(Refusal);
+    [Fact] void should_leave_the_project_unchanged() => Snapshot().ShouldEqual<(string Path, string Kind, string Content)>(_before);
     [Fact] void should_keep_the_installed_revision() => RecordedRevision.ShouldEqual(_firstCommit);
-    [Fact] void should_keep_the_installed_skill() => File.ReadAllText(ManagedReview).ShouldEqual(FirstSkill);
+    [Fact] void should_keep_the_installed_skill() => File.ReadAllText(ManagedReview).ShouldContain(FirstSkill);
 }

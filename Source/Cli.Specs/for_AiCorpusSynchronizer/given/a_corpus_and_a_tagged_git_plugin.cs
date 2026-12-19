@@ -17,7 +17,7 @@ public class a_corpus_and_a_tagged_git_plugin : a_corpus_and_a_local_plugin
 
     protected virtual string Ref => "v1";
     protected string RecordedRevision => JsonSerializer.Deserialize<AiInstallationManifest>(File.ReadAllText(ManifestPath))!.Plugins![0].Revision;
-    protected string Refusal => $"Plugin 'acme' tag 'v1' now points to {_secondCommit} instead of the installed {_firstCommit}. Run `cratis ai update --accept-moved-tags` to take the new content, or pin `ref` to a commit.";
+    protected string Refusal => $"Plugin 'acme' tag 'v1' now points to {_secondCommit} instead of the installed {_firstCommit}. Run the command again with `--accept-moved-tags` to take the new content, or pin `ref` to a commit.";
     string SkillPath => Path.Combine(_working, "skills", "review", "SKILL.md");
 
     void Establish()
