@@ -69,8 +69,8 @@ cratis context create <NAME> --server <CONNECTION_STRING>
 | Option | Short | Description |
 |---|---|---|
 | `--server` | | Chronicle server connection string |
-| `--event-store` | `-e` | Default event store for this context (default: `default`) |
-| `--namespace` | `-n` | Default namespace for this context (default: `Default`) |
+| `--event-store` | `-e` | Default event store for this context. Left unset when omitted; commands then use `default` |
+| `--namespace` | `-n` | Default namespace for this context. Left unset when omitted; commands then use `Default` |
 
 **Example — local development server:**
 
