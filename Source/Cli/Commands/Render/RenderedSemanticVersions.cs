@@ -42,6 +42,7 @@ namespace Cratis.Cli.Commands.Render;
 /// production nor its command, with STAGE-ESM-053 instead of STAGE-ESM-006.
 /// Stage 6.71.0, built on Screenplay 7.36.0, audits v33 through v38, v40, v41, v43 through v49 and v53 through v85,
 /// the newest version Screenplay 7.36.0 writes. v39, v42 and v50 through v52 stay outside Stage's audit and are refused.
+/// Above v32 only those exact versions are admitted; a minor version such as v37.1 is refused until audited.
 /// The renderer still diagnoses unsupported constructs within those versions, for example v84 screen-dialog
 /// navigation (STAGE-ESM-094), v82 update-only projection handlers (STAGE-ESM-093) and v81 caller identity details
 /// read by a command (STAGE-ESM-016).
@@ -80,7 +81,8 @@ public static class RenderedSemanticVersions
             null);
 
     static bool IsAdmitted(SemanticVersion version) =>
-        _admittedRanges.Any(range => version.IsAtLeast(range.From) && range.To.IsAtLeast(version));
+        SemanticVersion.V32.IsAtLeast(version) ||
+        (version.Minor == 0 && _admittedRanges.Any(range => version.IsAtLeast(range.From) && range.To.IsAtLeast(version)));
 
     static string Describe((SemanticVersion From, SemanticVersion To) range) => $"v{range.From} through v{range.To}";
 }

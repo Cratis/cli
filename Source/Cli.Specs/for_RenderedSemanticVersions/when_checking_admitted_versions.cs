@@ -9,6 +9,9 @@ public class when_checking_admitted_versions : Specification
 {
     ScreenplayDiagnostic? _newer;
     ScreenplayDiagnostic? _v35;
+    ScreenplayDiagnostic? _v32_1;
+    ScreenplayDiagnostic? _v37_1;
+    ScreenplayDiagnostic? _v52;
     ScreenplayDiagnostic? _v51;
     ScreenplayDiagnostic? _v55;
     ScreenplayDiagnostic? _v61;
@@ -48,6 +51,9 @@ public class when_checking_admitted_versions : Specification
     {
         _newer = RenderedSemanticVersions.Check(new SemanticVersion(86, 0));
         _v35 = RenderedSemanticVersions.Check(SemanticVersion.V35);
+        _v32_1 = RenderedSemanticVersions.Check(new SemanticVersion(32, 1));
+        _v37_1 = RenderedSemanticVersions.Check(new SemanticVersion(37, 1));
+        _v52 = RenderedSemanticVersions.Check(new SemanticVersion(52, 0));
         _v51 = RenderedSemanticVersions.Check(new SemanticVersion(51, 0));
         _v55 = RenderedSemanticVersions.Check(SemanticVersion.V55);
         _v61 = RenderedSemanticVersions.Check(SemanticVersion.V61);
@@ -111,6 +117,9 @@ public class when_checking_admitted_versions : Specification
     [Fact] void should_admit_audited_v49() => _v49.ShouldBeNull();
     [Fact] void should_refuse_the_unaudited_v50() => _v50.Code.ShouldEqual("CLI-RENDER-004");
     [Fact] void should_admit_audited_v35() => _v35.ShouldBeNull();
+    [Fact] void should_refuse_the_unaudited_minor_v32_1() => _v32_1.Code.ShouldEqual("CLI-RENDER-004");
+    [Fact] void should_refuse_the_unaudited_minor_v37_1() => _v37_1.Code.ShouldEqual("CLI-RENDER-004");
+    [Fact] void should_refuse_the_unaudited_v52() => _v52.Code.ShouldEqual("CLI-RENDER-004");
     [Fact] void should_refuse_the_unaudited_v51() => _v51.Code.ShouldEqual("CLI-RENDER-004");
     [Fact] void should_admit_audited_v55() => _v55.ShouldBeNull();
     [Fact] void should_admit_audited_v61() => _v61.ShouldBeNull();
