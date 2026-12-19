@@ -1,3 +1,5 @@
+First, read the shared rules at `.cratis/ai/rules/general.md` from the repository root.
+
 # Cratis CLI — project context
 
 The `cratis` command-line interface: scaffolds and operates Cratis
