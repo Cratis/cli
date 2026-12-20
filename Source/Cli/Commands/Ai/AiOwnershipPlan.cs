@@ -77,7 +77,8 @@ sealed class AiOwnershipPlan
         var root = Path.Combine(corpus, AiCorpusSynchronizer.ManagedRoot);
         foreach (var asset in assets)
         {
-            var relative = Path.GetRelativePath(root, asset.Path).Replace(Path.DirectorySeparatorChar, '/');
+            if (asset.Path is not { } path) throw Invalid("source destination", asset.Destination);
+            var relative = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
             Canonical(relative);
             if (!string.Equals(relative, asset.Destination, StringComparison.Ordinal)) throw Invalid("source destination", asset.Destination);
         }

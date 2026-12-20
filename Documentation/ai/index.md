@@ -44,6 +44,7 @@ Installs the corpus into the current repository and records your selection in `.
 └── ai/
     ├── rules/               always-on and path-scoped rules
     ├── skills/              on-demand skills
+    ├── THIRD-PARTY-NOTICES.md  installed skill credits, when present
     ├── agents/              subagent definitions
     ├── prompts/             slash commands and prompts
     ├── hooks/               enforcement scripts
@@ -154,8 +155,10 @@ skipped. Use the filter when the repository only needs guidance for particular l
 The same selection applies inside a skill. A reference file named for a language, such as
 `references/kotlin.md` or `references/kotlin-coroutines.md`, is installed only when that language is
 selected. Selecting `react` also installs the TypeScript references. References with any other name
-are always installed, and narrowing the selection on `update` removes the references that no longer
-apply.
+are installed except for `references/provenance.md`. Install and update collect skill licenses and
+provenance credits in `.cratis/ai/THIRD-PARTY-NOTICES.md` instead of copying those files into each
+skill folder. A skill that only repeats the corpus license has no notice. Update removes the old copies
+it manages and drops notices for skills no longer installed.
 
 ### Interactive and non-interactive
 

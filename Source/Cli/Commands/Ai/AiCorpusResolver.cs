@@ -13,6 +13,7 @@ static class AiCorpusResolver
     const string HarnessesRoot = "harnesses";
     const string CatalogDestination = "profile-catalog.json";
     static readonly string _descriptorDestination = AiMcpDescriptor.RelativePath[(AiCorpusSynchronizer.ManagedRoot.Length + 1)..];
+    static readonly string[] _managedRootFiles = [CatalogDestination, _descriptorDestination, AiThirdPartyNotices.Destination];
     static readonly string[] _categories = ["agents", "prompts", "hooks"];
 
     internal static IEnumerable<AiCorpusAsset> Resolve(string corpusPath, AiConfiguration configuration, List<string>? warnings = null)
@@ -52,7 +53,7 @@ static class AiCorpusResolver
     internal static bool CanInstallDestination(string destination)
     {
         var separator = destination.IndexOf('/');
-        if (separator < 0) return destination == CatalogDestination || destination == _descriptorDestination;
+        if (separator < 0) return _managedRootFiles.Contains(destination, StringComparer.Ordinal);
 
         var root = destination[..separator];
         if (root == RulesRoot || _categories.Contains(root, StringComparer.Ordinal)) return true;
@@ -72,7 +73,7 @@ static class AiCorpusResolver
     }
 
     static IEnumerable<AiCorpusAsset> RuleAssets(string corpusRoot, AiConfiguration configuration, HashSet<string> selected) =>
-        AssetsUnder(corpusRoot, RulesRoot).Where(rule => RuleMatchesConfiguration(rule.Path, configuration, selected));
+        AssetsUnder(corpusRoot, RulesRoot).Where(rule => RuleMatchesConfiguration(rule.Path!, configuration, selected));
 
     static string AgentStem(string source)
     {

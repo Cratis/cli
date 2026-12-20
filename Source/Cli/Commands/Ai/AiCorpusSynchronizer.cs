@@ -188,7 +188,7 @@ public static class AiCorpusSynchronizer
         configuration = AiMigrationProfiles.DropRetired(corpusPath, configuration, warnings);
         var corpusAssets = AiCorpusResolver.Resolve(corpusPath, configuration, warnings).ToArray();
         AiOwnershipPlan.ValidateSources(corpusPath, corpusAssets);
-        AiCorpusAsset[] assets = [.. corpusAssets, .. plugins.Assets];
+        var assets = AiThirdPartyNotices.Consolidate(new DirectoryInfo(corpusPath), corpusAssets.Concat(plugins.Assets));
         var ownership = AiOwnershipPlan.Create(new DirectoryInfo(projectPath), new(recorded, assets, configuration.Harnesses), operations, warnings);
         var previous = ownership.Previous;
         operations.Observe("configuration", projectPath);

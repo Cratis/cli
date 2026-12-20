@@ -84,14 +84,16 @@ public sealed record AiFileOperations(bool DryRun)
     /// <param name="content">The managed content to write.</param>
     /// <param name="source">The corpus file whose execute bits are available from the checkout.</param>
     /// <returns><see langword="false"/> when the file needed an execute bit the file system refused to add.</returns>
-    public bool WriteCorpusFile(string path, string content, string source)
+    public bool WriteCorpusFile(string path, string content, string source) => WriteManagedFile(path, content, source);
+
+    internal bool WriteManagedFile(string path, string content, string? source)
     {
         Guard(path, "write");
         if (DryRun) return true;
         ReplaceTextAtomically(path, content, beforeReplace: null, preserveConfigurationProtection: false);
         if (OperatingSystem.IsWindows()) return true;
 
-        var mode = AiCorpusFileModes.Change(path, content, source);
+        var mode = AiCorpusFileModes.ChangeManagedFile(path, content, source);
         if (mode is null) return true;
 
         var adds = AiCorpusFileModes.Adds(path, mode.Value);

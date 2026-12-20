@@ -45,7 +45,7 @@ sealed class AiCorpusInstaller(
 
     internal List<string> UnchangeableModes() => [.. desired.Values
         .Select(asset => (asset.Destination, Path: ManagedPath(asset.Destination), Content: MarkedContent(asset), Source: asset.Path))
-        .Where(file => AiCorpusFileModes.Change(file.Path, file.Content, file.Source) is { } mode && AiCorpusFileModes.Adds(file.Path, mode) && !AiCorpusFileModes.CanChange(file.Path))
+        .Where(file => AiCorpusFileModes.ChangeManagedFile(file.Path, file.Content, file.Source) is { } mode && AiCorpusFileModes.Adds(file.Path, mode) && !AiCorpusFileModes.CanChange(file.Path))
         .Select(file => $"{file.Destination} (it must become executable, but its file mode cannot be changed here; another user may own it, or the file system may refuse mode changes)")];
 
     /// <summary>Describes every file and link change before any is made, with the content each path holds now and afterward.</summary>
@@ -66,14 +66,7 @@ sealed class AiCorpusInstaller(
         return (files, InstallIntegrations());
     }
 
-    static string MarkedContent(AiCorpusAsset asset)
-    {
-        if (asset.Vendored && AiPluginSource.IsLink(new FileInfo(asset.Path)))
-        {
-            throw new AiMcpConfigurationInvalid($"Plugin file '{asset.Source}' became a link; links are not installed.");
-        }
-        return AiCorpusMarker.Add(asset.Source, asset.Destination, File.ReadAllText(asset.Path));
-    }
+    static string MarkedContent(AiCorpusAsset asset) => AiCorpusMarker.Add(asset.Source, asset.Destination, asset.ReadContent());
 
     string ManagedPath(string destination) => ownership.FilePath(destination);
 
@@ -89,7 +82,7 @@ sealed class AiCorpusInstaller(
             var hash = AiCorpusSynchronizer.Hash(content);
             var existed = File.Exists(destination);
             operations.CreateDirectoryFor(destination);
-            var executable = operations.WriteCorpusFile(destination, content, asset.Path);
+            var executable = operations.WriteManagedFile(destination, content, asset.Path);
             installed.Add(new(asset.Source, asset.Destination, hash));
             Actions.Add($"{AssetAction(asset.Destination, existed)} {asset.Destination}");
             if (!executable) Warnings.Add($"Could not make {asset.Destination} executable: the file system did not apply the mode change. Run it through its interpreter, or move the project to a file system that keeps file modes.");

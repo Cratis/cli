@@ -22,11 +22,13 @@ public static class AiCorpusFileModes
     /// <param name="content">The managed content written to it.</param>
     /// <param name="source">The corpus file it comes from.</param>
     /// <returns>The mode to apply, or <see langword="null"/> when the file is missing, already correct, or on Windows.</returns>
-    public static UnixFileMode? Change(string path, string content, string source)
+    public static UnixFileMode? Change(string path, string content, string source) => ChangeManagedFile(path, content, source);
+
+    internal static UnixFileMode? ChangeManagedFile(string path, string content, string? source)
     {
         if (OperatingSystem.IsWindows() || !File.Exists(path)) return null;
 
-        var executable = (File.GetUnixFileMode(source) & ExecuteBits) != UnixFileMode.None || content.StartsWith("#!", StringComparison.Ordinal);
+        var executable = source is not null && ((File.GetUnixFileMode(source) & ExecuteBits) != UnixFileMode.None || content.StartsWith("#!", StringComparison.Ordinal));
         var current = File.GetUnixFileMode(path);
         var target = executable ? current | ReadableExecuteBits(current) : current & ~ExecuteBits;
         return target == current ? null : target;
