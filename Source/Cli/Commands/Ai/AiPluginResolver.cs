@@ -34,7 +34,10 @@ internal static class AiPluginResolver
                 AddAssets(skill, $"skills/{skill.Name}", plugin, warnings, assets, checkoutLinks);
                 selected.Add(skill.Name);
             }
-            installed.Add(new(plugin.Name, plugin.Source, plugin.Ref, AiCorpusSynchronizer.Revision(checkout.Path), [.. selected.Order(StringComparer.Ordinal)]));
+            installed.Add(new(plugin.Name, plugin.Source, plugin.Ref, AiCorpusSynchronizer.Revision(checkout.Path), [.. selected.Order(StringComparer.Ordinal)])
+            {
+                RefKind = AiPluginTags.ResolveKind(plugin, checkout.Path)
+            });
         }
         return new([.. assets], [.. installed]);
     }

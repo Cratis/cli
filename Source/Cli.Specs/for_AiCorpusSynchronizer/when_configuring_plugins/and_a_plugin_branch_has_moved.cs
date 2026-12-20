@@ -14,4 +14,5 @@ public class and_a_plugin_branch_has_moved : given.a_corpus_and_a_tagged_git_plu
 
     [Fact] void should_not_report_conflicts() => _result.Conflicts.ShouldBeEmpty();
     [Fact] void should_record_the_new_revision() => RecordedRevision.ShouldEqual(_secondCommit);
+    [Fact] void should_keep_recording_the_ref_as_a_branch() => RecordedPlugin.RefKind.ShouldEqual("branch");
 }
