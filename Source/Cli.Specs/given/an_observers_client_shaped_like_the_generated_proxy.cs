@@ -57,6 +57,8 @@ public sealed class an_observers_client_shaped_like_the_generated_proxy(IObserve
 
     Task<IEnumerable<ObserverInformation>> IObservers.GetObservers(AllObserversRequest request, CallContext context) => Inner.GetObservers(request, context);
 
+    Task<WaitForObserverCompletionResponse> IObservers.WaitForCaughtUp(WaitForObserversCaughtUpRequest request, CallContext context) => Inner.WaitForCaughtUp(request, context);
+
     IObservable<IEnumerable<ObserverInformation>> IObservers.ObserveObservers(AllObserversRequest request, CallContext context) => Inner.ObserveObservers(request, context);
 
     Task<WaitForObserverCompletionResponse> IObservers.WaitForCompletion(WaitForObserverCompletionRequest request, CallContext context) => Inner.WaitForCompletion(request, context);
