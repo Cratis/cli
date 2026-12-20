@@ -106,6 +106,24 @@ sealed class AiSyncJournal : IDisposable
         yield return Instruction(project, destination, AiCorpusSynchronizer.Hash(migration.Index));
     }
 
+    /// <summary>Ignores an acquired lock in Git once the synchronization may write to the project.</summary>
+    internal void EnsureLockIgnored()
+    {
+        if (_lock is null || !IsInGitWorkTree(_project)) return;
+
+        // Like the lock, this is local journal infrastructure, not a corpus asset to be uninstalled.
+        var path = AiProjectPaths.Within(_project, IgnorePath);
+        var content = File.Exists(path) ? File.ReadAllBytes(path) : [];
+        ReadOnlySpan<byte> lines = content;
+        if (lines.StartsWith(Encoding.UTF8.Preamble)) lines = lines[Encoding.UTF8.Preamble.Length..];
+
+        var entry = Encoding.UTF8.GetBytes(LockFileName);
+        if (ContainsIgnoreRule(lines, entry)) return;
+
+        var separator = lines.IsEmpty || lines[^1] == (byte)'\n' ? ""u8 : "\n"u8;
+        _files.WriteAllBytesAtomically(path, [.. content, .. separator, .. entry, (byte)'\n'], () => AiProjectPaths.Within(_project, IgnorePath));
+    }
+
     /// <summary>
     /// Folds the completed operations of an interrupted run into the recorded ownership. An operation is complete only
     /// when the path holds exactly what the journal expected; content that merely equals the corpus is never adopted.
@@ -146,6 +164,7 @@ sealed class AiSyncJournal : IDisposable
         {
             Lock();
             if (File.Exists(AiProjectPaths.Within(_project, RelativePath))) throw Refused("appeared while this synchronization was being planned");
+            EnsureLockIgnored();
         }
         _operations = [.. operations];
         _plugins = plugins is { Count: > 0 } ? plugins : null;
@@ -212,6 +231,15 @@ sealed class AiSyncJournal : IDisposable
         {
             var marker = Path.Combine(directory.FullName, ".git");
             if (Directory.Exists(marker) || File.Exists(marker)) return true;
+        }
+        return false;
+    }
+
+    static bool ContainsIgnoreRule(ReadOnlySpan<byte> lines, ReadOnlySpan<byte> entry)
+    {
+        foreach (var range in lines.Split((byte)'\n'))
+        {
+            if (lines[range].TrimEnd((byte)'\r').SequenceEqual(entry)) return true;
         }
         return false;
     }
@@ -357,6 +385,7 @@ sealed class AiSyncJournal : IDisposable
 
     void Lock()
     {
+        _files.BeforeJournalLock?.Invoke();
         var path = AiProjectPaths.Within(_project, LockPath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
@@ -369,27 +398,6 @@ sealed class AiSyncJournal : IDisposable
         {
             throw new AiMcpConfigurationInvalid($"Another 'cratis ai' synchronization holds {LockPath}. Wait for it to finish, then run again.");
         }
-        EnsureLockIgnored();
-    }
-
-    void EnsureLockIgnored()
-    {
-        if (!IsInGitWorkTree(_project)) return;
-
-        // Like the lock, this is local journal infrastructure, not a corpus asset to be uninstalled.
-        var path = AiProjectPaths.Within(_project, IgnorePath);
-        var content = File.Exists(path) ? File.ReadAllBytes(path) : [];
-        ReadOnlySpan<byte> lines = content;
-        if (lines.StartsWith(Encoding.UTF8.Preamble)) lines = lines[Encoding.UTF8.Preamble.Length..];
-
-        var entry = Encoding.UTF8.GetBytes(LockFileName);
-        foreach (var range in lines.Split((byte)'\n'))
-        {
-            if (lines[range].TrimEnd((byte)'\r').SequenceEqual(entry)) return;
-        }
-
-        var separator = lines.IsEmpty || lines[^1] == (byte)'\n' ? ""u8 : "\n"u8;
-        _files.WriteAllBytesAtomically(path, [.. content, .. separator, .. entry, (byte)'\n'], () => AiProjectPaths.Within(_project, IgnorePath));
     }
 
     void Read()

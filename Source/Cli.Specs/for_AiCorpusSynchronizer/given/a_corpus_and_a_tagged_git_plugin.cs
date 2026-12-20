@@ -16,7 +16,8 @@ public class a_corpus_and_a_tagged_git_plugin : a_corpus_and_a_local_plugin
     string _repository;
 
     protected virtual string Ref => "v1";
-    protected string RecordedRevision => JsonSerializer.Deserialize<AiInstallationManifest>(File.ReadAllText(ManifestPath))!.Plugins![0].Revision;
+    protected AiInstalledPlugin RecordedPlugin => JsonSerializer.Deserialize<AiInstallationManifest>(File.ReadAllText(ManifestPath))!.Plugins![0];
+    protected string RecordedRevision => RecordedPlugin.Revision;
     protected string Refusal => $"Plugin 'acme' tag 'v1' now points to {_secondCommit} instead of the installed {_firstCommit}. Run the command again with `--accept-moved-tags` to take the new content, or pin `ref` to a commit.";
     string SkillPath => Path.Combine(_working, "skills", "review", "SKILL.md");
 
@@ -34,8 +35,10 @@ public class a_corpus_and_a_tagged_git_plugin : a_corpus_and_a_local_plugin
         Git(_working, "clone", "--quiet", "--bare", ".", _repository);
         var source = new Uri(_repository).AbsoluteUri;
         WriteConfiguration($$"""[{"name":"acme","source":"{{source}}","ref":"{{Ref}}"}]""");
-        Install().Conflicts.ShouldBeEmpty();
+        InstallInitialPlugin();
     }
+
+    protected virtual void InstallInitialPlugin() => Install().Conflicts.ShouldBeEmpty();
 
     protected void MoveTag()
     {
@@ -43,6 +46,15 @@ public class a_corpus_and_a_tagged_git_plugin : a_corpus_and_a_local_plugin
         Git(_working, "tag", "-f", "-a", "-m", "v1", "v1");
         Git(_working, "push", "--force", "--quiet", _repository, "refs/tags/v1");
     }
+
+    protected void ReplaceTagWithBranch()
+    {
+        CommitSecondSkill();
+        Git(_working, "branch", Ref);
+        Git(_working, "push", "--quiet", _repository, $":refs/tags/{Ref}", $"refs/heads/{Ref}");
+    }
+
+    protected void InitializeProjectRepository() => Git(_project, "init", "--quiet");
 
     protected void AdvanceBranch()
     {
