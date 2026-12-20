@@ -76,12 +76,6 @@ public static class AiCorpusSynchronizer
             var warnings = new List<string>();
             if (checkouts.Count > 0) corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
             var selection = AiPluginResolver.Resolve(corpusPath, checkouts, warnings);
-            if (checkouts.Exists(checkout => AiPluginTags.MayMove(checkout.Plugin)))
-            {
-                var moved = AiPluginTags.Moved(ReadManifest(projectPath).Plugins, checkouts, selection.Installed);
-                if (moved.Count > 0 && !execution.AcceptMovedTags) return new([], [.. moved.Select(tag => tag.Refusal)], Warnings: warnings);
-                warnings.AddRange(moved.Select(tag => tag.Accepted));
-            }
             return Synchronize(projectPath, corpusPath, configuration, execution, selection, warnings);
         }
         finally
@@ -176,18 +170,19 @@ public static class AiCorpusSynchronizer
 
     static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution, AiPluginSelection plugins, List<string> warnings)
     {
-        var (force, operations, writeOnlyProfiles, _) = execution;
+        var (force, operations, writeOnlyProfiles, acceptMovedTags) = execution;
         var dryRun = operations.DryRun;
         using var journal = AiSyncJournal.Open(projectPath, operations);
         var recovery = journal.Recover(ReadManifest(projectPath));
         if (recovery.Conflicts.Count > 0) return new([], DistinctOrdered(recovery.Conflicts));
         var recorded = recovery.Manifest;
-        if (journal.Pending)
-        {
-            // The recovered ownership is made durable before the journal that proves it is removed.
-            if (recovery.Recovered > 0) WriteManifest(projectPath, recorded, operations);
-            journal.Complete();
-        }
+        CompleteRecovery(projectPath, operations, journal, recovery);
+
+        var moved = AiPluginTags.Moved(recorded.Plugins, plugins.Installed);
+        if (moved.Count > 0 && !acceptMovedTags) return new([], [.. moved.Select(tag => tag.Refusal)], Warnings: warnings);
+        warnings.AddRange(moved.Select(tag => tag.Accepted));
+
+        journal.EnsureLockIgnored();
         corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
         var requestedProfiles = configuration.Profiles;
         configuration = AiMigrationProfiles.DropRetired(corpusPath, configuration, warnings);
@@ -342,6 +337,15 @@ public static class AiCorpusSynchronizer
         }
         operations.CreateDirectoryFor(path);
         operations.WriteAllTextAtomically(path, document.ToJsonString(_serializerOptions));
+    }
+
+    static void CompleteRecovery(string projectPath, AiFileOperations operations, AiSyncJournal journal, AiSyncRecovery recovery)
+    {
+        if (!journal.Pending) return;
+
+        // The recovered ownership is made durable before the journal that proves it is removed.
+        if (recovery.Recovered > 0) WriteManifest(projectPath, recovery.Manifest, operations);
+        journal.Complete();
     }
 
     static void WriteManifest(string projectPath, AiInstallationManifest manifest, AiFileOperations operations) =>

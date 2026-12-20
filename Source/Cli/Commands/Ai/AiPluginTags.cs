@@ -5,44 +5,51 @@ using System.Diagnostics;
 
 namespace Cratis.Cli.Commands.Ai;
 
-/// <summary>Finds plugin tags whose checked-out commits differ from the installed revisions.</summary>
+/// <summary>Resolves plugin ref kinds and finds named refs whose revision change requires acceptance.</summary>
 internal static class AiPluginTags
 {
-    /// <summary>Gets whether the configured reference could be a Git tag.</summary>
+    internal const string Tag = "tag";
+    internal const string Branch = "branch";
+
+    /// <summary>Gets the tag or branch kind of the checked-out ref, if applicable.</summary>
     /// <param name="plugin">The configured plugin.</param>
-    /// <returns>Whether the reference needs to be checked if the revision changed.</returns>
-    internal static bool MayMove(AiPluginReference plugin) => !plugin.IsLocal && plugin.Ref is not null && !AiPluginReference.IsCommitHash(plugin.Ref);
-
-    /// <summary>Finds moved tags for unchanged plugin selections.</summary>
-    /// <param name="recorded">The plugins recorded in the installation manifest.</param>
-    /// <param name="checkouts">The fetched checkouts for the selected plugins.</param>
-    /// <param name="installed">The resolved plugin revisions to install.</param>
-    /// <returns>One item per moved tag.</returns>
-    internal static IReadOnlyList<AiMovedTag> Moved(IReadOnlyList<AiInstalledPlugin>? recorded, IReadOnlyList<(AiPluginReference Plugin, AiCorpus Checkout)> checkouts, IReadOnlyList<AiInstalledPlugin> installed)
+    /// <param name="checkout">The plugin's checkout directory.</param>
+    /// <returns>The resolved kind, or null when the checkout has no tag or branch.</returns>
+    internal static string? ResolveKind(AiPluginReference plugin, string checkout)
     {
-        if (recorded is not { Count: > 0 }) return [];
+        if (plugin.IsLocal || IsCommitPin(plugin.Ref)) return null;
+        if (!IsDetached(plugin.Name, checkout)) return Branch;
 
-        List<AiMovedTag> moved = [];
-        foreach (var (plugin, checkout) in checkouts)
-        {
-            if (!MayMove(plugin)) continue;
-            var previous = FindRecordedPlugin(recorded, plugin);
-            if (previous is null) continue;
-
-            var current = installed.Single(entry => string.Equals(entry.Name, plugin.Name, StringComparison.Ordinal));
-            if (string.Equals(previous.Revision, current.Revision, StringComparison.Ordinal)) continue;
-            if (IsTag(plugin.Name, checkout.Path)) moved.Add(new(plugin.Name, plugin.Ref!, previous.Revision, current.Revision));
-        }
-        return moved;
+        // Only a named ref that is not a commit pin identifies a tag when the checkout is detached.
+        return plugin.Ref is null ? null : Tag;
     }
 
-    static AiInstalledPlugin? FindRecordedPlugin(IReadOnlyList<AiInstalledPlugin> recorded, AiPluginReference plugin) =>
-        recorded.FirstOrDefault(entry => entry is not null &&
-            string.Equals(entry.Name, plugin.Name, StringComparison.Ordinal) &&
-            string.Equals(entry.Source, plugin.Source, StringComparison.Ordinal) &&
-            string.Equals(entry.Ref, plugin.Ref, StringComparison.Ordinal));
+    /// <summary>Finds changed revisions of tags or refs that changed kind for unchanged plugin selections.</summary>
+    /// <param name="recorded">The plugins recorded in the installation manifest.</param>
+    /// <param name="installed">The resolved plugins to install.</param>
+    /// <returns>One item per ref that needs acceptance.</returns>
+    internal static IReadOnlyList<AiMovedTag> Moved(IReadOnlyList<AiInstalledPlugin>? recorded, IReadOnlyList<AiInstalledPlugin> installed)
+    {
+        if (recorded is null) return [];
 
-    static bool IsTag(string name, string checkout)
+        return [.. from current in installed
+            where current.Ref is not null
+            let previous = FindRecordedPlugin(recorded, current)
+            where previous is not null && RequiresAcceptance(previous, current)
+            select new AiMovedTag(previous, current)];
+    }
+
+    /// <summary>Checks whether the ref needs acceptance, treating a missing recorded kind as unknown.</summary>
+    /// <param name="previous">The previously installed plugin.</param>
+    /// <param name="current">The fetched plugin with the same selection.</param>
+    /// <returns>Whether the revision changed for an incoming tag or for a known tag replaced by a branch.</returns>
+    static bool RequiresAcceptance(AiInstalledPlugin previous, AiInstalledPlugin current) =>
+        !string.Equals(previous.Revision, current.Revision, StringComparison.Ordinal) &&
+        (current.RefKind == Tag || (current.RefKind, previous.RefKind) == (Branch, Tag));
+
+    static bool IsCommitPin(string? reference) => reference is not null && AiPluginReference.IsCommitHash(reference);
+
+    static bool IsDetached(string name, string checkout)
     {
         using var process = Process.Start(AiCorpusSource.Git(["-C", checkout, "symbolic-ref", "-q", "HEAD"])) ?? throw new InvalidOperationException($"Could not inspect plugin '{name}'.");
         var error = process.StandardError.ReadToEndAsync();
@@ -50,7 +57,6 @@ internal static class AiPluginTags
         process.WaitForExit();
         error.GetAwaiter().GetResult();
 
-        // A named ref that is not a commit pin detaches HEAD only when the clone checked out a tag.
         return process.ExitCode switch
         {
             0 => false,
@@ -58,18 +64,29 @@ internal static class AiPluginTags
             _ => throw new InvalidOperationException($"Could not inspect plugin '{name}'.")
         };
     }
+
+    static AiInstalledPlugin? FindRecordedPlugin(IReadOnlyList<AiInstalledPlugin> recorded, AiInstalledPlugin current) =>
+        recorded.FirstOrDefault(entry => entry is not null && (entry.Name, entry.Source, entry.Ref) == (current.Name, current.Source, current.Ref));
 }
 
-/// <summary>A plugin tag now pointing to a different commit than the installed one.</summary>
-/// <param name="Name">The plugin name.</param>
-/// <param name="Ref">The tag name.</param>
-/// <param name="PreviousRevision">The installed commit.</param>
-/// <param name="CurrentRevision">The commit fetched for the tag.</param>
-internal sealed record AiMovedTag(string Name, string Ref, string PreviousRevision, string CurrentRevision)
+/// <summary>A plugin ref now pointing to a different commit and either changing kind or remaining a tag.</summary>
+/// <param name="Previous">The installed plugin.</param>
+/// <param name="Current">The fetched plugin.</param>
+internal sealed record AiMovedTag(AiInstalledPlugin Previous, AiInstalledPlugin Current)
 {
     /// <summary>Gets the conflict explaining why synchronization stopped.</summary>
-    internal string Refusal => $"Plugin '{Name}' tag '{Ref}' now points to {CurrentRevision} instead of the installed {PreviousRevision}. Run the command again with `--accept-moved-tags` to take the new content, or pin `ref` to a commit.";
+    internal string Refusal => (ChangedKind
+        ? $"{KindChange} and now points to a different commit."
+        : $"Plugin '{Current.Name}' tag '{Current.Ref}' now points to {Current.Revision} instead of the installed {Previous.Revision}.") +
+        " Run the command again with `--accept-moved-tags` to take the new content, or pin `ref` to a commit.";
 
-    /// <summary>Gets the warning for accepting the moved tag.</summary>
-    internal string Accepted => $"Plugin '{Name}' tag '{Ref}' moved from {PreviousRevision} to {CurrentRevision}; installed the new content.";
+    /// <summary>Gets the warning for accepting the changed ref.</summary>
+    internal string Accepted => ChangedKind
+        ? $"{KindChange} at a different commit; installed the new content."
+        : $"Plugin '{Current.Name}' tag '{Current.Ref}' moved from {Previous.Revision} to {Current.Revision}; installed the new content.";
+
+    bool ChangedKind => (Previous.RefKind, Current.RefKind) == (AiPluginTags.Tag, AiPluginTags.Branch) ||
+        (Previous.RefKind, Current.RefKind) == (AiPluginTags.Branch, AiPluginTags.Tag);
+
+    string KindChange => $"Plugin '{Current.Name}' ref '{Current.Ref}' changed from a {Previous.RefKind} to a {Current.RefKind}";
 }
