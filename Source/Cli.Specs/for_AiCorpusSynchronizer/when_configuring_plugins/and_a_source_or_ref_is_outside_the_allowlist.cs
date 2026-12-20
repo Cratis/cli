@@ -16,6 +16,7 @@ public class and_a_source_or_ref_is_outside_the_allowlist : given.a_corpus_and_a
     [InlineData("-user@example.invalid:plugin", "")]
     [InlineData("file:///not-a-plugin", "-unexpected")]
     [InlineData("file:///not-a-plugin", "with space")]
+    [InlineData("file:///not-a-plugin", "-0123456789abcdef0123456789abcdef01234567")]
     [InlineData("./tools/acme", "v1")]
     void should_refuse_the_configuration(string source, string reference)
     {

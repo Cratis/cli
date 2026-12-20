@@ -6,6 +6,9 @@ namespace Cratis.Cli.Commands.Ai;
 /// <summary>Resolves skills from verified plugin checkouts without following links.</summary>
 internal static class AiPluginResolver
 {
+    /// <summary>The prefix of the source recorded for every installed plugin file.</summary>
+    internal const string SourcePrefix = "plugins/";
+
     static readonly string[] _otherForms = ["agents", "commands", "hooks", "prompts"];
 
     internal static AiPluginSelection Resolve(string corpusPath, IReadOnlyList<(AiPluginReference Plugin, AiCorpus Checkout)> plugins, List<string> warnings)
@@ -102,7 +105,7 @@ internal static class AiPluginResolver
             else
             {
                 AiOwnershipPlan.Canonical(destination);
-                assets.Add(new(entry.FullName, destination, $"plugins/{plugin.Name}/{destination}") { Vendored = true });
+                assets.Add(new(entry.FullName, destination, $"{SourcePrefix}{plugin.Name}/{destination}") { Vendored = true });
             }
         }
     }

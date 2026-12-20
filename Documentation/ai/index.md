@@ -102,13 +102,13 @@ Add a `plugins` array to `.cratis/ai.json` to install third-party skills alongsi
 
 - `name` identifies the plugin. Use a unique lowercase name with letters, digits, and hyphen-separated words.
 - `source` points to a Git repository (`https://`, `ssh://`, `file://`, or `user@host:path`) or a folder below the project root starting with `./`. Use `file://` for a local Git repository outside the project. Configure authentication through Git; do not put credentials in plugin URLs.
-- `ref` selects a Git branch or tag. Omit it for the default branch. `cratis ai update` fetches the selected ref again.
+- `ref` selects a Git branch, a tag, or a full commit hash (40 hexadecimal characters, or 64 for a SHA-256 repository). Omit it for the default branch. Every `cratis ai install` and `cratis ai update` fetches a branch or tag again. When a tag now points to a different commit than the installed revision, install and update stop and change nothing; `--accept-moved-tags` takes the new content. Pin a commit to keep them fixed. A shortened hash is read as a branch or tag name. Pinning a commit needs a Git host that allows fetching a commit by hash, as GitHub does.
 - `path` selects a folder relative to the source root. Omit it when `skills/` is at the root.
 - `skills` selects skill names. Omit it to install every skill with a `SKILL.md`.
 
 The CLI copies plugin skills into `.cratis/ai/skills/` for the configured harnesses. Commit them with the rest of `.cratis/ai/`. Cratis skill names take precedence; if two plugins supply the same skill, the first plugin wins. The CLI warns about skipped links and unsupported forms such as agents, commands, hooks, prompts, and MCP configuration. It does not follow plugin links or run plugin content. If a plugin cannot be fetched or validated, synchronization stops before changing the project.
 
-`cratis ai status` lists installed plugins, their resolved revisions, and their installed skills. Older CLI versions remove unchanged plugin skills on update. The standalone `@cratis/pi` package does not install plugin skills.
+`cratis ai status` lists installed plugins, their resolved revisions, and their installed skills. When plugins are installed, the manifest needs a CLI that understands them. CLI 3.120.0 to 3.183.0 stop with a message to run `cratis update` and change nothing, even with `--force`. Versions before 3.120.0 report a conflict and change nothing, but `--force` removes the plugin skills. A synchronization that installs plugins writes a journal those CLIs refuse while it is interrupted, so they cannot adopt its plugin skills either. A manifest written by CLI 3.183.0 is marked after the next `cratis ai update` with a newer CLI. The standalone `@cratis/pi` package does not install plugin skills.
 
 ### Choosing a selection
 
@@ -191,6 +191,7 @@ cratis ai install --harnesses pi --profiles cratis/application --source ../AI
 | `--source <PATH>` | Read the corpus from a local checkout of Cratis/AI instead of downloading the published one. Use it to pin a revision, work offline, or make a CI run deterministic. Falls back to `CRATIS_AI_SOURCE`, then to the published download. |
 | `-f\|--force` | Replace or remove Cratis-managed files that were edited locally. Without it, a modified managed file is reported and nothing is written. |
 | `--dry-run` | Report the changes that would be made and write nothing. The output is the same shape as a real run, so `--output json` works unchanged. |
+| `--accept-moved-tags` | Take a plugin's new content when its tag now points to a different commit than the one installed. Without it, the run stops and writes nothing. |
 
 Shell completion for the three selection options retains earlier comma-separated choices and suggests the next value without repeating one already chosen. It reads an installed local `.cratis/ai/manifest.json` or `profile-catalog.json`; without one it offers a small offline set of common choices. These are suggestions, not the authoritative set of choices in the source corpus. Pressing Tab never downloads the corpus.
 
@@ -208,7 +209,7 @@ Re-synchronizes using the selection already in `.cratis/ai.json`, so it takes no
 
 Update restores missing Cratis-managed files, adapter links and MCP entries recorded in the manifest, including an MCP entry whose configuration file is missing. These appear as `Restored` in the report and do not require `--force`, so you can run update in a fresh clone without recreating gitignored adapters by hand.
 
-A managed file that exists with local edits still blocks the update until you pass `--force` or restore its installed content. An existing MCP entry with local edits always blocks the update, even with `--force`. Accepts `--source`, `--force` and `--dry-run`.
+A managed file that exists with local edits still blocks the update until you pass `--force` or restore its installed content. An existing MCP entry with local edits always blocks the update, even with `--force`. Accepts `--source`, `--force`, `--dry-run` and `--accept-moved-tags`.
 
 ### Seeing what an update will do first
 

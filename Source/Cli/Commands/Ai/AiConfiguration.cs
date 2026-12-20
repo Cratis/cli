@@ -29,7 +29,7 @@ public sealed record AiConfiguration(IReadOnlyList<string> Harnesses, IReadOnlyL
 /// <summary>A third-party plugin recorded in the installation manifest.</summary>
 /// <param name="Name">The configured plugin name.</param>
 /// <param name="Source">The configured plugin source.</param>
-/// <param name="Ref">The optional Git branch or tag.</param>
+/// <param name="Ref">The optional Git branch, tag, or full commit hash.</param>
 /// <param name="Revision">The resolved source revision.</param>
 /// <param name="Skills">The installed skill names.</param>
 public sealed record AiInstalledPlugin(string Name, string Source, string? Ref, string Revision, IReadOnlyList<string> Skills);
@@ -68,6 +68,10 @@ public sealed record AiInstallationManifest(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AiInstalledPlugin>? Plugins { get; init; }
 
+    /// <summary>Gets the lowest manifest schema a reader must understand; null means 1.0.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SchemaVersion { get; init; }
+
     /// <summary>Gets the file hash version, or null for older manifests with decoded-text hashes.</summary>
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -84,4 +88,5 @@ internal sealed record AiOwnershipSelection(AiInstallationManifest Previous, AiC
 /// <param name="Force">Whether edited managed files may be replaced.</param>
 /// <param name="Operations">The destination operations for this invocation.</param>
 /// <param name="WriteOnlyProfiles">Whether synchronization changes only the profile selection in the configuration file.</param>
-internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations, bool WriteOnlyProfiles = false);
+/// <param name="AcceptMovedTags">Whether to accept new commits for moved plugin tags.</param>
+internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations, bool WriteOnlyProfiles = false, bool AcceptMovedTags = false);
