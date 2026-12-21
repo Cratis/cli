@@ -318,14 +318,24 @@ jobs:
           draft: 'false'
           close-resolved-issues: 'true'
 
-      - name: Require a published release
+      # An outcome alone does not prove that this draft went public (another release for the commit also
+      # reports already-released), so read the verified release back by its id before anything points at it.
+      - name: Require the verified draft to be public
         env:
+          GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.finalize.outputs.outcome }}
+          RELEASE_ID: ${{ needs.draft-release.outputs.id }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
           case "$OUTCOME" in
             published-draft|already-released) ;;
             *) echo "::error::Expected the verified draft to be public (outcome: $OUTCOME)."; exit 1 ;;
           esac
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID") || exit $?
+          if ! jq -e --arg tag "$RELEASE_TAG" '(.draft | not) and .tag_name == $tag' <<< "$release" > /dev/null; then
+            echo "::error::Release $RELEASE_ID is not public as $RELEASE_TAG (outcome: $OUTCOME); it needs manual attention."
+            exit 1
+          fi
 
   publish-homebrew:
     name: Publish to Homebrew
