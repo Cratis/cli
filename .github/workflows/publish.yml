@@ -39,8 +39,8 @@ on:
   # Releasing on push rather than on the pull_request closed event is deliberate. A pull request from a fork
   # runs with a read-only GITHUB_TOKEN and no secrets even on merge, so it cannot create the release or reach
   # the publishing credentials - which is how a merged, labeled fork contribution silently released nothing.
-  # A push to main always runs with a full-permission token, and the release action finds the merged pull
-  # request and its label from the commit.
+  # A push to main lets the release job use its explicitly granted write permissions, and the release action
+  # finds the merged pull request and its label from the commit.
   #
   # The paths filter stays. On its own the label is gate enough - but verify-published below turns an
   # unlabeled merge into a failure, and a documentation-only pull request carries no label by design. Without
@@ -58,10 +58,7 @@ on:
       # PR #122 was labeled patch for exactly that reason and silently released nothing.
       - "README.md"
 
-permissions:
-  contents: write
-  packages: write
-  id-token: write
+permissions: {}
 
 jobs:
   release:
@@ -72,12 +69,13 @@ jobs:
       publish: ${{ steps.release.outputs.should-publish }}
       prerelease: ${{ steps.release.outputs.prerelease }}
       reason: ${{ steps.release.outputs.reason }}
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.target.outputs.sha }}
+      release-decision: ${{ steps.release.outputs.release-decision }}
 
     permissions:
-      issues: write
       contents: write
-      # Required for NuGet trusted publishing using OIDC tokens
-      id-token: write
+      pull-requests: read
 
     steps:
       - name: Checkout code
@@ -85,17 +83,25 @@ jobs:
 
       - name: Release
         id: release
-        uses: cratis/release-action@e3b67fd54a054f1551ada8a9afb805884dae4781 # v1.6.4
+        uses: cratis/release-action@df229f9619faf62a42abe2fa8de1552cd1da718e # v1.9.0
         with:
           version: ${{ github.event.inputs.version }}
           release-notes: ${{ github.event.inputs.release-notes }}
+          defer-release: 'true'
+
+      - name: Record the decided commit
+        id: target
+        if: steps.release.outputs.should-publish == 'true'
+        run: |
+          sha=$(jq -er '.targetCommitish | select(test("^[0-9a-f]{40}$"))' <<< "$CRATIS_RELEASE_ACTION_DECISION") || exit $?
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       # Every build embeds the notes of every release up to its own (ReleaseNotes/, see
       # scripts/generate-version-release-notes.mjs), for 'cratis release-notes' and 'cratis update'.
       # The build jobs add this release's file themselves (they build exactly the released commit); this step
       # keeps it on main so later builds have it too. It never fails the release, and it retries when another
-      # merge moves main between fetching and pushing. The GitHub release only exists once release-action's post
-      # step has run, after this job's steps, so the notes come from the action's decision instead.
+      # merge moves main between fetching and pushing. The deferred action's post step creates nothing;
+      # use the recorded decision here, before the draft exists.
       - name: Commit release notes to main
         if: steps.release.outputs.should-publish == 'true'
         continue-on-error: true
@@ -126,11 +132,58 @@ jobs:
           done
           echo "::warning::Could not commit the release notes for $VERSION to main"
 
+  # Keep this separate from the decision: use "Re-run failed jobs" after an interruption, not a new decision.
+  # If this job retries, finalize returns draft-exists; if it already succeeded, later jobs reuse its outputs.
+  # A draft stuck at vX blocks later releases that need that version. Rerun the failed jobs to finish it, or
+  # delete the stale draft if abandoning that release. If build artifacts expired, rerun their build jobs.
+  draft-release:
+    if: needs.release.outputs.publish == 'true'
+    needs: [release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.finalize.outputs.release-id }}
+      body: ${{ steps.draft.outputs.body }}
+
+    steps:
+      - name: Create or reuse the draft
+        id: finalize
+        uses: cratis/release-action/finalize@df229f9619faf62a42abe2fa8de1552cd1da718e # v1.9.0
+        with:
+          release-decision: ${{ needs.release.outputs.release-decision }}
+          draft: 'true'
+          close-resolved-issues: 'false'
+
+      # Pass the body (including any generated notes) to builds so their read-only contents tokens do not
+      # need access to drafts.
+      - name: Read the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.finalize.outputs.release-id }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
+        run: |
+          if [[ ! "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Draft finalization did not return a release ID."
+            exit 1
+          fi
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID") || exit $?
+          if ! jq -e --arg tag "$RELEASE_TAG" --arg sha "$RELEASE_COMMIT" \
+            '.draft and .tag_name == $tag and .target_commitish == $sha' <<< "$release" > /dev/null; then
+            echo "::error::Expected a draft for $RELEASE_TAG at $RELEASE_COMMIT."
+            exit 1
+          fi
+          body=$(jq -c '.body // ""' <<< "$release") || exit $?
+          echo "body=$body" >> "$GITHUB_OUTPUT"
+
   publish:
     if: needs.release.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: [release]
+    needs: [release, draft-release]
     env:
       # Shell steps read the version from the environment instead of expanding it into the script.
       # Not named VERSION: MSBuild reads environment variables as properties.
@@ -143,12 +196,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+          persist-credentials: false
 
       - name: Add this release's notes
         env:
-          GH_TOKEN: ${{ github.token }}
+          CRATIS_RELEASE_BODY: ${{ needs.draft-release.outputs.body }}
         run: |
-          gh release view "v$CRATIS_RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
+          jq -r . <<< "$CRATIS_RELEASE_BODY" > "$RUNNER_TEMP/release-body.md" || exit $?
           node scripts/generate-version-release-notes.mjs --version "$CRATIS_RELEASE_VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
 
       - name: Setup .NET
@@ -185,17 +241,213 @@ jobs:
 
   publish-native:
     if: needs.release.outputs.publish == 'true'
-    needs: [release]
+    needs: [release, draft-release]
+    # The reusable workflow needs only release asset access and permissions to attest the archives.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/publish-native.yml
     with:
       version: ${{ needs.release.outputs.version }}
-    secrets:
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      tag: ${{ needs.release.outputs.tag }}
+      commit: ${{ needs.release.outputs.commit }}
+      release-id: ${{ needs.draft-release.outputs.id }}
+      release-body: ${{ needs.draft-release.outputs.body }}
+
+  publish-release:
+    # Require successful completion of the entire native workflow, including both upload jobs. A failed,
+    # cancelled or skipped prerequisite must not publish. NuGet does not attach or attest release assets.
+    if: needs.release.outputs.publish == 'true'
+    needs: [release, draft-release, publish-native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      attestations: read
+
+    steps:
+      # Verify the bytes from the draft itself, not a build artifact that might differ from the upload.
+      # Require provenance for the decided commit from our native workflow on a GitHub-hosted runner.
+      - name: Verify all six attached archives and their provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft-release.outputs.id }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
+          CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          # Finalize cannot tell an empty release-id from an absent one, so an empty id must never reach it.
+          if [[ ! "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::The draft release ID is missing; refusing to verify or publish."
+            exit 1
+          fi
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID") || exit $?
+          archives=(
+            "cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz"
+            "cratis-$CRATIS_RELEASE_VERSION-osx-x64.tar.gz"
+            "cratis-$CRATIS_RELEASE_VERSION-linux-arm64.tar.gz"
+            "cratis-$CRATIS_RELEASE_VERSION-linux-x64.tar.gz"
+            "cratis-$CRATIS_RELEASE_VERSION-win-arm64.zip"
+            "cratis-$CRATIS_RELEASE_VERSION-win-x64.zip"
+          )
+          asset_ids=()
+          for archive in "${archives[@]}"; do
+            if ! asset_id=$(jq -er --arg name "$archive" '.assets[] | select(.name == $name and .state == "uploaded") | .id' <<< "$release"); then
+              echo "::error::Release $RELEASE_TAG is missing the uploaded asset $archive."
+              exit 1
+            fi
+            asset_ids+=("$asset_id")
+          done
+          for index in "${!archives[@]}"; do
+            archive="$RUNNER_TEMP/${archives[$index]}"
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/${asset_ids[$index]}" -H 'Accept: application/octet-stream' > "$archive" || exit $?
+            gh attestation verify "$archive" --repo Cratis/cli \
+              --signer-workflow Cratis/cli/.github/workflows/publish-native.yml \
+              --source-digest "$RELEASE_COMMIT" --deny-self-hosted-runners || exit $?
+          done
+
+      - name: Publish the verified draft
+        id: finalize
+        uses: cratis/release-action/finalize@df229f9619faf62a42abe2fa8de1552cd1da718e # v1.9.0
+        with:
+          release-decision: ${{ needs.release.outputs.release-decision }}
+          release-id: ${{ needs.draft-release.outputs.id }}
+          draft: 'false'
+          close-resolved-issues: 'true'
+
+      - name: Require a published release
+        env:
+          OUTCOME: ${{ steps.finalize.outputs.outcome }}
+        run: |
+          case "$OUTCOME" in
+            published-draft|already-released) ;;
+            *) echo "::error::Expected the verified draft to be public (outcome: $OUTCOME)."; exit 1 ;;
+          esac
+
+  publish-homebrew:
+    name: Publish to Homebrew
+    # The formula must never point to a draft. A tap failure does not hold back the GitHub release.
+    if: needs.release.outputs.publish == 'true'
+    needs: [release, publish-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
+      CRATIS_RELEASE_TAG: ${{ needs.release.outputs.tag }}
+
+    steps:
+      # The version is written into a Ruby formula below; anything but a semantic version is refused first.
+      - name: Check the release version
+        run: |
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$'
+          if [[ ! "$CRATIS_RELEASE_VERSION" =~ $semver ]]; then
+            echo "::error::The release version is not a semantic version."
+            exit 1
+          fi
+
+      # Read the public assets so the tap can retry even after the build artifacts have expired.
+      - name: Download published archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$CRATIS_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir ./artifacts \
+            --pattern "cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz" \
+            --pattern "cratis-$CRATIS_RELEASE_VERSION-osx-x64.tar.gz" \
+            --pattern "cratis-$CRATIS_RELEASE_VERSION-linux-x64.tar.gz" \
+            --pattern "cratis-$CRATIS_RELEASE_VERSION-linux-arm64.tar.gz"
+
+      - name: Compute checksums
+        id: checksums
+        shell: bash
+        run: |
+          ARM64_SHA=$(sha256sum "./artifacts/cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz" | awk '{print $1}')
+          X64_SHA=$(sha256sum "./artifacts/cratis-$CRATIS_RELEASE_VERSION-osx-x64.tar.gz" | awk '{print $1}')
+          LINUX_X64_SHA=$(sha256sum "./artifacts/cratis-$CRATIS_RELEASE_VERSION-linux-x64.tar.gz" | awk '{print $1}')
+          LINUX_ARM64_SHA=$(sha256sum "./artifacts/cratis-$CRATIS_RELEASE_VERSION-linux-arm64.tar.gz" | awk '{print $1}')
+          {
+            echo "arm64_sha=$ARM64_SHA"
+            echo "x64_sha=$X64_SHA"
+            echo "linux_x64_sha=$LINUX_X64_SHA"
+            echo "linux_arm64_sha=$LINUX_ARM64_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Homebrew tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Cratis/homebrew-cratis
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-cratis
+          persist-credentials: false
+
+      - name: Update Homebrew formula
+        env:
+          ARM64_SHA: ${{ steps.checksums.outputs.arm64_sha }}
+          X64_SHA: ${{ steps.checksums.outputs.x64_sha }}
+          LINUX_ARM64_SHA: ${{ steps.checksums.outputs.linux_arm64_sha }}
+          LINUX_X64_SHA: ${{ steps.checksums.outputs.linux_x64_sha }}
+        run: |
+          mkdir -p homebrew-cratis/Formula
+          cat > homebrew-cratis/Formula/cratis.rb << EOF
+          class Cratis < Formula
+            desc "CLI for inspecting and diagnosing Chronicle event-sourcing stores"
+            homepage "https://github.com/Cratis/cli"
+            version "$CRATIS_RELEASE_VERSION"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/Cratis/cli/releases/download/$CRATIS_RELEASE_TAG/cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz"
+                sha256 "$ARM64_SHA"
+              end
+              on_intel do
+                url "https://github.com/Cratis/cli/releases/download/$CRATIS_RELEASE_TAG/cratis-$CRATIS_RELEASE_VERSION-osx-x64.tar.gz"
+                sha256 "$X64_SHA"
+              end
+            end
+            on_linux do
+              on_arm do
+                url "https://github.com/Cratis/cli/releases/download/$CRATIS_RELEASE_TAG/cratis-$CRATIS_RELEASE_VERSION-linux-arm64.tar.gz"
+                sha256 "$LINUX_ARM64_SHA"
+              end
+              on_intel do
+                url "https://github.com/Cratis/cli/releases/download/$CRATIS_RELEASE_TAG/cratis-$CRATIS_RELEASE_VERSION-linux-x64.tar.gz"
+                sha256 "$LINUX_X64_SHA"
+              end
+            end
+
+            def install
+              bin.install "cratis"
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/cratis --version")
+            end
+          end
+          EOF
+
+      - name: Commit and push formula
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          cd homebrew-cratis
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/cratis.rb
+          # A re-run of the same release leaves the formula unchanged; there is nothing to commit then.
+          if git diff --cached --quiet; then
+            echo "The formula is already up to date."
+            exit 0
+          fi
+          git commit -m "Update cratis to $CRATIS_RELEASE_VERSION"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push
 
   verify-published:
-    # A merge that publishes nothing is the failure mode that silently costs a release: the release job
-    # succeeds, every publish job is skipped for want of should-publish, and the whole run reports green. Fail
-    # instead, so a release that did not happen cannot be mistaken for one that did.
+    # This checks the decision, not the attestation gate in publish-release. A decision can otherwise succeed
+    # with every publish job skipped for want of should-publish, silently costing a release.
     #
     # Only for the reasons that mean something went wrong. Publishing nothing is correct and routine for the
     # others - a commit pushed straight to main, a Dependabot merge, a re-run of a run that already released -
@@ -210,5 +462,5 @@ jobs:
         env:
           REASON: ${{ needs.release.outputs.reason }}
         run: |
-          echo "::error::Nothing was published and no release was cut (reason: $REASON). For 'no-label', add exactly one of major, minor or patch to the merged pull request and re-run this workflow - see verify-semver-label, which is meant to catch this before the merge."
+          echo "::error::Nothing was published and no release was cut (reason: $REASON). For 'no-label', add exactly one of major, minor or patch to the merged pull request, then use 'Re-run all jobs' to get a new decision - see verify-semver-label, which is meant to catch this before the merge."
           exit 1
