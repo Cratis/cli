@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/**
       - .github/actions/**
+      - .github/scripts/**
       - .github/actionlint.yaml
       - .github/actionlint.yml
 
@@ -19,4 +20,18 @@ concurrency:
 
 jobs:
   lint:
-    uses: Cratis/Workflows/.github/workflows/workflow-lint.yml@main
+    uses: Cratis/Workflows/.github/workflows/workflow-lint.yml@7c0fd15b421f73b461c54966dc2f23fe866e09af # main
+    with:
+      workflows-ref: 7c0fd15b421f73b461c54966dc2f23fe866e09af
+
+  release-asset-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Exercise the release asset gate
+        shell: bash
+        run: node --test .github/scripts/verify-release-assets.spec.mjs
