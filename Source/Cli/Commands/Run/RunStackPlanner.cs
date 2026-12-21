@@ -74,11 +74,7 @@ public static partial class RunStackPlanner
         var stage = PlanStage(input, network, onboarding is not null);
 
         var directories = new List<string> { "stage", "stage/secrets", "authproxy", "authproxy/secrets" };
-        var files = new List<PlannedFile>
-        {
-            new("stage/chronicle-connection-string", $"chronicle://localhost:{StageContainer.WorkbenchPort}/?auth=none")
-        };
-        files.AddRange(StageSecrets(input));
+        var files = StageSecrets(input).ToList();
 
         var legalDocuments = new List<LegalDocument>();
         var containers = new List<PlannedContainer>();
@@ -116,12 +112,16 @@ public static partial class RunStackPlanner
             new("STAGE_EVENT_STORE", AppStore),
             new("CRATIS_ENVIRONMENT", input.Environment.Name),
             new("CRATIS_SECRETS_DIRECTORY", SecretsPath),
-            new("CRATIS_CHRONICLE_CONNECTION_STRING_FILE", "/run/cratis/chronicle-connection-string"),
 
             // AuthProxy forwards the signed-in identity; without this the sandbox keeps playing a persona and strips those headers.
             new("Stage__Sandbox__ForwardedIdentity", "true")
         ];
-        List<ContainerMount> mounts = [new(Path.Combine(input.RunDirectory, "stage", "secrets"), SecretsPath), new(Path.Combine(input.RunDirectory, "stage", "chronicle-connection-string"), "/run/cratis/chronicle-connection-string")];
+        List<ContainerMount> mounts = [new(Path.Combine(input.RunDirectory, "stage", "secrets"), SecretsPath)];
+        if (onboarding)
+        {
+            environment.Add(new(LobbyAudienceSetting, LobbyAudience));
+        }
+
         if (onboarding && !input.Environment.HasMailServer)
         {
             environment.Add(new("CRATIS_MAIL_PICKUP_FOLDER", "/run/cratis-mail"));

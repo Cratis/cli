@@ -13,6 +13,11 @@ public static partial class RunStackPlanner
     const string LegalPath = "/run/cratis/legal";
     const string DataPath = "/run/cratis/data";
     const string Onboarding = "Ante__Onboarding__";
+    const string LobbyAudienceSetting = "Ante__Audience";
+
+    static string ApplicationAudience => AppStore.ToLowerInvariant();
+
+    static string LobbyAudience => $"{ApplicationAudience}.lobby";
 
     static string AnteIssuer => $"urn:cratis:ante:{AnteStore}:{AnteNamespace}";
 
@@ -68,6 +73,8 @@ public static partial class RunStackPlanner
 
             // AuthProxy strips client identity headers, and Ante is loopback-only in their shared network stack.
             new("Cratis__Arc__TrustForwardedIdentityHeaders", "true"),
+            new(LobbyAudienceSetting, LobbyAudience),
+            new("Ante__OperatorAudience", $"{ApplicationAudience}.operator"),
             new($"{Onboarding}Enabled", "true"),
             new($"{Onboarding}Development__Enabled", "true"),
             new($"{Onboarding}Development__DataPath", DataPath),
