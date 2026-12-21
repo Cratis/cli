@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using System.Text.Json;
+using Cratis.Cli.Commands.Version;
 using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Ai;
@@ -59,10 +60,17 @@ sealed class AiOwnershipPlan
 
     internal static AiOwnershipPlan Create(DirectoryInfo project, AiOwnershipSelection selection, AiFileOperations operations, List<string>? warnings = null)
     {
-        var plan = new AiOwnershipPlan(project, selection, operations, warnings);
-        plan.Preflight();
-        operations.Ownership = plan;
-        return plan;
+        try
+        {
+            var plan = new AiOwnershipPlan(project, selection, operations, warnings);
+            plan.Preflight();
+            operations.Ownership = plan;
+            return plan;
+        }
+        catch (AiMcpConfigurationInvalid) when (AiManifestCompatibility.NewerWriterMessage(selection.Previous?.WrittenByCli, selection.RunningCliVersion ?? VersionCommand.GetCliVersion()) is { } message)
+        {
+            throw new AiMcpConfigurationInvalid(message);
+        }
     }
 
     internal static AiMcpConfigurationInvalid Invalid(string kind = "manifest", string? entry = null) => new($"AI ownership plan is invalid ({kind}: {JsonSerializer.Serialize(entry)}). Restore trusted installation metadata or perform a clean install; --force cannot bypass ownership checks.");

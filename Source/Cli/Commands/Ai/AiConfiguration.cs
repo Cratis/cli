@@ -77,6 +77,10 @@ public sealed record AiInstallationManifest(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SchemaVersion { get; init; }
 
+    /// <summary>Gets the version of the Cratis CLI that wrote the manifest, if recorded.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WrittenByCli { get; init; }
+
     /// <summary>Gets the file hash version, or null for older manifests with decoded-text hashes.</summary>
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -87,7 +91,11 @@ public sealed record AiInstallationManifest(
 /// <param name="Previous">The recorded installation.</param>
 /// <param name="Desired">The desired corpus files.</param>
 /// <param name="Harnesses">The selected harnesses.</param>
-internal sealed record AiOwnershipSelection(AiInstallationManifest Previous, AiCorpusAsset[] Desired, IEnumerable<string> Harnesses);
+internal sealed record AiOwnershipSelection(AiInstallationManifest Previous, AiCorpusAsset[] Desired, IEnumerable<string> Harnesses)
+{
+    /// <summary>Gets the running CLI version for compatibility diagnostics, or null to use the assembly version.</summary>
+    internal string? RunningCliVersion { get; init; }
+}
 
 /// <summary>The execution choices for synchronizing a validated corpus selection.</summary>
 /// <param name="Force">Whether edited managed files may be replaced.</param>
