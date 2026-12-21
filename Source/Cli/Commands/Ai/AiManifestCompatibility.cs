@@ -69,14 +69,6 @@ internal static class AiManifestCompatibility
         return marked with { WrittenByCli = unchanged ? previous!.WrittenByCli : Normalize(runningCliVersion) };
     }
 
-    static AiInstallationManifest Mark(AiInstallationManifest manifest, bool recordsPlugins) => recordsPlugins
-        ? manifest with { SchemaVersion = PluginSchemaVersion, Files = [new AiManagedFile(GuardSource, GuardMessage, string.Empty), .. manifest.Files.Where(file => !IsGuard(file))] }
-        : manifest with { SchemaVersion = null, Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
-
-    static string Content(AiInstallationManifest manifest) => JsonSerializer.Serialize(manifest);
-
-    static string Normalize(string version) => SemanticVersion.TryParse(version, out var parsed) ? parsed.ToNormalizedString() : version;
-
     /// <summary>Gets upgrade guidance for a rejected manifest written by a newer CLI.</summary>
     /// <param name="writtenByCli">The writer version recorded in the manifest.</param>
     /// <param name="cliVersion">The running CLI version.</param>
@@ -90,6 +82,14 @@ internal static class AiManifestCompatibility
 
         return $"This AI installation was written by a newer Cratis CLI ({writer.ToNormalizedString()}; this is {running.ToNormalizedString()}). Run 'cratis update', then retry.";
     }
+
+    static AiInstallationManifest Mark(AiInstallationManifest manifest, bool recordsPlugins) => recordsPlugins
+        ? manifest with { SchemaVersion = PluginSchemaVersion, Files = [new AiManagedFile(GuardSource, GuardMessage, string.Empty), .. manifest.Files.Where(file => !IsGuard(file))] }
+        : manifest with { SchemaVersion = null, Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
+
+    static string Content(AiInstallationManifest manifest) => JsonSerializer.Serialize(manifest);
+
+    static string Normalize(string version) => SemanticVersion.TryParse(version, out var parsed) ? parsed.ToNormalizedString() : version;
 
     static bool IsPluginFile(AiManagedFile file) => file?.Source?.StartsWith(AiPluginResolver.SourcePrefix, StringComparison.Ordinal) == true && !IsGuard(file);
 
