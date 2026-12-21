@@ -8,7 +8,7 @@ namespace Cratis.Cli.Commands.Ai.Usage;
 /// <summary>
 /// Options for analyzing local agent session logs.
 /// </summary>
-public sealed class AiUsageSettings : GlobalSettings
+public class AiUsageSettings : GlobalSettings
 {
     /// <summary>Gets or sets the directory to scan for session files.</summary>
     [CommandOption("--path <DIR>")]
