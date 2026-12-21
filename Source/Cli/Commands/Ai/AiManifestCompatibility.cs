@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Text.Json;
-using Cratis.Cli.Commands.Version;
 using NuGet.Versioning;
 
 namespace Cratis.Cli.Commands.Ai;
@@ -51,18 +50,23 @@ internal static class AiManifestCompatibility
     }
 
     /// <summary>
-    /// Records the writer version and marks a manifest that records plugins or owns plugin files so older CLIs refuse it.
+    /// Marks a manifest that records plugins or owns plugin files so older CLIs refuse it, and records the writer version.
     /// Plugin files count on their own: a recovered journal from a CLI without journal plugin metadata adopts them
-    /// while the manifest still records no plugins.
+    /// while the manifest still records no plugins. The previously recorded writer version is kept while the rest of the
+    /// manifest is unchanged, so a CLI upgrade alone does not rewrite a committed manifest; this includes a manifest that
+    /// never recorded a writer. A manifest that otherwise changes, or that records plugins, records the running version
+    /// without build metadata.
     /// </summary>
     /// <param name="manifest">The manifest to write.</param>
+    /// <param name="previous">The manifest recorded before this write, if any.</param>
+    /// <param name="runningCliVersion">The running CLI version.</param>
     /// <returns>The manifest to serialize.</returns>
-    internal static AiInstallationManifest ForWriting(AiInstallationManifest manifest)
+    internal static AiInstallationManifest ForWriting(AiInstallationManifest manifest, AiInstallationManifest? previous, string runningCliVersion)
     {
-        manifest = manifest with { WrittenByCli = VersionCommand.GetCliVersion() };
-        return manifest.Plugins is { Count: > 0 } || manifest.Files.Any(IsPluginFile)
-            ? manifest with { SchemaVersion = PluginSchemaVersion, Files = [new AiManagedFile(GuardSource, GuardMessage, string.Empty), .. manifest.Files.Where(file => !IsGuard(file))] }
-            : manifest with { SchemaVersion = null, Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
+        var recordsPlugins = manifest.Plugins is { Count: > 0 } || manifest.Files.Any(IsPluginFile);
+        var marked = Mark(manifest with { WrittenByCli = null }, recordsPlugins);
+        var unchanged = previous is not null && !recordsPlugins && Content(Mark(previous with { WrittenByCli = null }, previous.Plugins is { Count: > 0 } || previous.Files.Any(IsPluginFile))) == Content(marked);
+        return marked with { WrittenByCli = unchanged ? previous!.WrittenByCli : Normalize(runningCliVersion) };
     }
 
     /// <summary>Gets upgrade guidance for a rejected manifest written by a newer CLI.</summary>
@@ -78,6 +82,14 @@ internal static class AiManifestCompatibility
 
         return $"This AI installation was written by a newer Cratis CLI ({writer.ToNormalizedString()}; this is {running.ToNormalizedString()}). Run 'cratis update', then retry.";
     }
+
+    static AiInstallationManifest Mark(AiInstallationManifest manifest, bool recordsPlugins) => recordsPlugins
+        ? manifest with { SchemaVersion = PluginSchemaVersion, Files = [new AiManagedFile(GuardSource, GuardMessage, string.Empty), .. manifest.Files.Where(file => !IsGuard(file))] }
+        : manifest with { SchemaVersion = null, Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
+
+    static string Content(AiInstallationManifest manifest) => JsonSerializer.Serialize(manifest);
+
+    static string Normalize(string version) => SemanticVersion.TryParse(version, out var parsed) ? parsed.ToNormalizedString() : version;
 
     static bool IsPluginFile(AiManagedFile file) => file?.Source?.StartsWith(AiPluginResolver.SourcePrefix, StringComparison.Ordinal) == true && !IsGuard(file);
 

@@ -44,7 +44,7 @@ namespace Cratis.Cli.Commands.Run;
 [LlmOption("--auth-port", "int", "Host port to publish AuthProxy on when the model declares authentication (default: 8080). This is the application's address.")]
 [LlmOption("--lobby-port", "int", "Host port the onboarding lobby is reached on when the model declares onboarding (default: 8081).")]
 [LlmOption("--authproxy-tag", "string", "The cratis/authproxy image tag to run when the model declares authentication (default: latest).")]
-[LlmOption("--ante-tag", "string", "The ghcr.io/cratis/ante image tag to run when the model declares onboarding (default: 1.6.0).")]
+[LlmOption("--ante-tag", "string", "The ghcr.io/cratis/ante image tag to run when the model declares onboarding (default: 3.2.1).")]
 [LlmOption("--verbose", "bool", "Stream the container's output instead of showing startup progress.")]
 [LlmOption("--detach", "bool", "Wait until the Stage is ready, print its addresses and the container name, and exit with the sandbox left running; stop it with 'cratis stop'. Refused for models with authentication, onboarding, extensions or --sample-data.")]
 [LlmOption("--verify", "bool", "Verify the model in a disposable sandbox and write exactly one JSON report (schema cratis.run.verify/1): compile, Cratis target admission, Stage ready with no refused artifacts, specs, an optional command and query call, and the cleanup outcome. Exit 0 passed, 1 a missing package set or a defect, 2 Docker unavailable, 3 sandbox failure or timeout, 5 model refused, 8 inconclusive or interrupted.")]
