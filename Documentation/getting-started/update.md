@@ -62,6 +62,16 @@ cratis update --version 1.2.3
 
 For existing Linux native installations, install the [official .NET global tool](https://www.nuget.org/packages/Cratis.Cli). A successful return from the manual-update path does not mean the executable was replaced.
 
+## Verify a downloaded release archive
+
+Before extracting a `.tar.gz` or `.zip` from [GitHub Releases](https://github.com/Cratis/cli/releases), verify its build provenance. Install the [GitHub CLI](https://cli.github.com/), sign in with `gh auth login`, and replace `<archive>` with the path to the downloaded file:
+
+```bash title="Verify build provenance"
+gh attestation verify <archive> --repo Cratis/cli --signer-workflow Cratis/cli/.github/workflows/publish-native.yml
+```
+
+Successful verification confirms that the archive matches the one built by the `Publish Native` workflow in `Cratis/cli`. Windows binaries are not Authenticode-signed, so SmartScreen may still warn when you run them.
+
 ## Verify and continue
 
 Check the update report and start a new `cratis` invocation. If the package manager reports a failure, resolve that failure before retrying; do not infer an upgrade from an update-availability message alone.
