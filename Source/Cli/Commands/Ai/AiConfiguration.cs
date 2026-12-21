@@ -102,4 +102,5 @@ internal sealed record AiOwnershipSelection(AiInstallationManifest Previous, AiC
 /// <param name="Operations">The destination operations for this invocation.</param>
 /// <param name="WriteOnlyProfiles">Whether synchronization changes only the profile selection in the configuration file.</param>
 /// <param name="AcceptMovedTags">Whether to accept new commits when a plugin tag moves or a named ref changes kind.</param>
-internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations, bool WriteOnlyProfiles = false, bool AcceptMovedTags = false);
+/// <param name="RunningCliVersion">The running CLI version recorded in the manifest, or null to use the assembly version.</param>
+internal sealed record AiCorpusExecution(bool Force, AiFileOperations Operations, bool WriteOnlyProfiles = false, bool AcceptMovedTags = false, string? RunningCliVersion = null);
