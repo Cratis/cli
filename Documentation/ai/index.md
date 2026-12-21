@@ -51,10 +51,22 @@ Installs the corpus into the current repository and records your selection in `.
 
 AGENTS.md, CLAUDE.md        links to the project instruction index or shared rules
 .claude/ .cursor/ .github/  native adapters, each linking into .cratis/ai/
-.opencode/ .pi/ .agents/
+.opencode/ .pi/ .agents/ .codex/
 ```
 
 Guidance adapters are symbolic links into `.cratis/ai/`, not copies. Copilot's `.github/instructions` links to `.cratis/ai/harnesses/copilot/instructions` when the selected corpus supplies native `*.instructions.md` files; older corpora fall back to `.cratis/ai/rules`. In the same way, pi's `.pi/agents` links to `.cratis/ai/harnesses/pi/agents` when the corpus supplies pi-native agent adapters, whose tool names any pi agent loader understands; older corpora fall back to the canonical `.cratis/ai/agents`, whose Claude-style tool names only Cratis' own pi subagent loader translates. OpenCode's `.opencode/agents` follows the same pattern with `.cratis/ai/harnesses/opencode/agents`. `cratis ai update` relinks an unchanged Cratis-owned link when its target changes. A harness is linked only to what the selected corpus carries: when a corpus no longer ships a directory such as agents or prompts, `cratis ai update` removes the unchanged links Cratis created into it along with the files, and reports a managed file you edited as a conflict instead of removing it. Directories that removal leaves empty, inside `.cratis/ai` and the harness directories that held Cratis links, are removed too; a directory that still holds any file of yours is kept. A user-owned file already sitting at one of those paths is left exactly as it is — install never replaces your own content.
+
+When the corpus supplies a Codex hook adapter, `cratis ai install` and `cratis ai update` link `.codex/hooks.json` to
+`.cratis/ai/harnesses/codex/hooks.json`. Codex asks you to review and trust the hook before it runs. The hook checks shell commands only;
+it does not check patches or direct file writes, and there is no end-of-turn gate. It needs Node and Git and must run in a Git working tree.
+If Codex cannot launch the hook, it does not block the command. If your repository already owns `.codex/hooks.json`, the CLI keeps it and
+warns on each install or update that the Cratis shell-command guards are not active.
+
+When the corpus supplies a Copilot hook adapter, `cratis ai install` and `cratis ai update` link `.github/hooks/cratis-ai.json` to
+`.cratis/ai/harnesses/copilot/hooks.json`. Trust the repository folder in GitHub Copilot CLI to load the hook (`--trust-folder` in prompt
+mode). The hook checks shell commands only and is not enforced on Windows. It needs Node and Git; if either is missing, Copilot denies
+every tool call where the hook runs. If Copilot's 30-second hook timeout expires, it lets the command run. If your repository already
+owns `.github/hooks/cratis-ai.json`, the CLI keeps it and warns that the Cratis shell-command guards are not active.
 
 When the CLI splits project instructions into separate concerns, it generates an index at
 `.cratis/ai/rules/project.md`. The index directs agents to read `.cratis/ai/rules/general.md` first,
@@ -75,7 +87,28 @@ Agents follow the selected profiles' `agents` lists in the corpus profile catalo
 
 Commit all of it, including the installed `.cratis/ai/` tree, so everyone on the team and every CI run gets identical guidance.
 
-The CLI owns only the `schemaVersion`, `harnesses`, `profiles`, `languages` and `mcpServers` sections of `.cratis/ai.json`. A corpus extension may own additional top-level sections, such as an update policy, and `install` and `update` keep them exactly as they are.
+The CLI reads `schemaVersion`, `harnesses`, `profiles`, `languages`, `mcpServers`, and `plugins` in `.cratis/ai.json`. Install and update keep the `plugins` section and any extension-owned sections, such as an update policy, unchanged.
+
+### Third-party plugins
+
+Add a `plugins` array to `.cratis/ai.json` to install third-party skills alongside Cratis skills:
+
+```json
+"plugins": [
+  { "name": "acme", "source": "https://github.com/acme/agent-skills.git", "ref": "v1.2.0", "path": "plugins/acme", "skills": ["review"] },
+  { "name": "team", "source": "./tools/ai-plugin" }
+]
+```
+
+- `name` identifies the plugin. Use a unique lowercase name with letters, digits, and hyphen-separated words.
+- `source` points to a Git repository (`https://`, `ssh://`, `file://`, or `user@host:path`) or a folder below the project root starting with `./`. Use `file://` for a local Git repository outside the project. Configure authentication through Git; do not put credentials in plugin URLs.
+- `ref` selects a Git branch, a tag, or a full commit hash (40 hexadecimal characters, or 64 for a SHA-256 repository). Omit it for the default branch. Every `cratis ai install` and `cratis ai update` fetches a branch or tag again. When a tag now points to a different commit than the installed revision, install and update stop and change nothing; `--accept-moved-tags` takes the new content. Pin a commit to keep them fixed. A shortened hash is read as a branch or tag name. Pinning a commit needs a Git host that allows fetching a commit by hash, as GitHub does.
+- `path` selects a folder relative to the source root. Omit it when `skills/` is at the root.
+- `skills` selects skill names. Omit it to install every skill with a `SKILL.md`.
+
+The CLI copies plugin skills into `.cratis/ai/skills/` for the configured harnesses. Commit them with the rest of `.cratis/ai/`. Cratis skill names take precedence; if two plugins supply the same skill, the first plugin wins. The CLI warns about skipped links and unsupported forms such as agents, commands, hooks, prompts, and MCP configuration. It does not follow plugin links or run plugin content. If a plugin cannot be fetched or validated, synchronization stops before changing the project.
+
+`cratis ai status` lists installed plugins, their resolved revisions, and their installed skills. When plugins are installed, the manifest needs a CLI that understands them. CLI 3.120.0 to 3.183.0 stop with a message to run `cratis update` and change nothing, even with `--force`. Versions before 3.120.0 report a conflict and change nothing, but `--force` removes the plugin skills. A synchronization that installs plugins writes a journal those CLIs refuse while it is interrupted, so they cannot adopt its plugin skills either. A manifest written by CLI 3.183.0 is marked after the next `cratis ai update` with a newer CLI. The standalone `@cratis/pi` package does not install plugin skills.
 
 ### Choosing a selection
 
@@ -158,6 +191,7 @@ cratis ai install --harnesses pi --profiles cratis/application --source ../AI
 | `--source <PATH>` | Read the corpus from a local checkout of Cratis/AI instead of downloading the published one. Use it to pin a revision, work offline, or make a CI run deterministic. Falls back to `CRATIS_AI_SOURCE`, then to the published download. |
 | `-f\|--force` | Replace or remove Cratis-managed files that were edited locally. Without it, a modified managed file is reported and nothing is written. |
 | `--dry-run` | Report the changes that would be made and write nothing. The output is the same shape as a real run, so `--output json` works unchanged. |
+| `--accept-moved-tags` | Take a plugin's new content when its tag now points to a different commit than the one installed. Without it, the run stops and writes nothing. |
 
 Shell completion for the three selection options retains earlier comma-separated choices and suggests the next value without repeating one already chosen. It reads an installed local `.cratis/ai/manifest.json` or `profile-catalog.json`; without one it offers a small offline set of common choices. These are suggestions, not the authoritative set of choices in the source corpus. Pressing Tab never downloads the corpus.
 
@@ -175,7 +209,7 @@ Re-synchronizes using the selection already in `.cratis/ai.json`, so it takes no
 
 Update restores missing Cratis-managed files, adapter links and MCP entries recorded in the manifest, including an MCP entry whose configuration file is missing. These appear as `Restored` in the report and do not require `--force`, so you can run update in a fresh clone without recreating gitignored adapters by hand.
 
-A managed file that exists with local edits still blocks the update until you pass `--force` or restore its installed content. An existing MCP entry with local edits always blocks the update, even with `--force`. Accepts `--source`, `--force` and `--dry-run`.
+A managed file that exists with local edits still blocks the update until you pass `--force` or restore its installed content. An existing MCP entry with local edits always blocks the update, even with `--force`. Accepts `--source`, `--force`, `--dry-run` and `--accept-moved-tags`.
 
 ### Seeing what an update will do first
 

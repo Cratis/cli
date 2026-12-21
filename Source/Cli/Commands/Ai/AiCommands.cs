@@ -38,7 +38,7 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
         }
         OutputFormatter.WriteObject(format, new { actions = result.Actions, conflicts = result.Conflicts, unsupportedMcpServers = result.UnsupportedMcpServers ?? [], warnings, dryRun });
         if (result.Conflicts.Count == 0) return ExitCodes.Success;
-        OutputFormatter.WriteError(format, "Cratis-managed AI files were modified, a user-owned path conflicts, or a managed file's mode cannot be changed; no files were changed.", "Review the reported paths. Use --force only for modified managed corpus files; changed or foreign MCP entries are never overwritten, and a file whose mode cannot be changed needs its owner to run the update, or a file system that keeps file modes.", ExitCodes.ValidationErrorCode);
+        OutputFormatter.WriteError(format, "Cratis-managed AI files were modified, a user-owned path conflicts, a managed file's mode cannot be changed, or a plugin's tag moved; no files were changed.", "Review the reported paths. Use --force only for modified managed corpus files; changed or foreign MCP entries are never overwritten, and a file whose mode cannot be changed needs its owner to run the update, or a file system that keeps file modes. Pass --accept-moved-tags only after reviewing a moved plugin tag.", ExitCodes.ValidationErrorCode);
         return ExitCodes.ValidationError;
     }
 
@@ -70,7 +70,7 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
         var unoffered = Unoffered(configuration, available);
         if (unoffered is not null) return Task.FromResult(InvalidUsage(format, unoffered));
         return Task.FromResult(Write(
-            AiCorpusSynchronizer.Synchronize(project, source, configuration, settings.Force, settings.DryRun),
+            AiCorpusSynchronizer.Synchronize(project, source, configuration, new AiCorpusExecution(settings.Force, new(settings.DryRun), AcceptMovedTags: settings.AcceptMovedTags)),
             format,
             settings.DryRun,
             configuration.Profiles));
@@ -155,22 +155,23 @@ public sealed class AiInstallCommand : AsyncCommand<AiInstallSettings>
 [CliCommand(
     "update",
     "Bring Cratis-managed AI content up to the current corpus.\n\n" +
-    "Reuses the selection already recorded in .cratis/ai.json, so it takes no profile, harness or language options; run install again to change the selection. Only files the manifest records as Cratis-managed are touched, and a file you edited is reported and left alone unless --force is given.",
+    "Reuses the selection already recorded in .cratis/ai.json, so it takes no profile, harness or language options; run install again to change the selection. Only files the manifest records as Cratis-managed are touched, and a file you edited is reported and left alone unless --force is given. If an installed plugin tag now points to a different commit, the update stops unless --accept-moved-tags is given.",
     Branch = typeof(AiBranch))]
 [LlmDescription("Reuses the saved AI selection and reports relevant migration guidance without adding any profiles. Retired migration profiles are dropped with a warning. Use --dry-run to preview changes.")]
 [CliExample("ai", "update")]
 [CliExample("ai", "update", "--dry-run")]
 [CliExample("ai", "update", "--source", "../AI")]
-public sealed class AiUpdateCommand : AsyncCommand<AiSettings>
+[CliExample("ai", "update", "--accept-moved-tags")]
+public sealed class AiUpdateCommand : AsyncCommand<AiSynchronizeSettings>
 {
-    public override Task<int> ExecuteAsync(CommandContext context, AiSettings settings, CancellationToken cancellationToken)
+    public override Task<int> ExecuteAsync(CommandContext context, AiSynchronizeSettings settings, CancellationToken cancellationToken)
     {
         var project = Directory.GetCurrentDirectory();
         var configuration = AiCorpusSynchronizer.ReadConfiguration(project);
         using var corpus = AiInstallCommand.Corpus(settings);
         var format = settings.ResolveOutputFormat();
         var result = AiInstallCommand.Write(
-            AiCorpusSynchronizer.Synchronize(project, corpus.Path, configuration, settings.Force, settings.DryRun),
+            AiCorpusSynchronizer.Synchronize(project, corpus.Path, configuration, new AiCorpusExecution(settings.Force, new(settings.DryRun), AcceptMovedTags: settings.AcceptMovedTags)),
             format,
             settings.DryRun,
             configuration.Profiles);
@@ -212,6 +213,7 @@ public sealed class AiStatusCommand : AsyncCommand<AiSettings>
             mcpServers = (status.McpServers ?? []).Select(server => new { harness = server.Harness, path = server.Path, id = server.Id }),
             mcpExtensions = status.McpExtensions ?? [],
             unsupportedMcpServers = status.UnsupportedMcpServers ?? [],
+            plugins = status.Plugins ?? [],
         });
         AiMigrationProfiles.WriteHint(format, corpus.Path, project);
         return Task.FromResult(status.ModifiedFiles.Count == 0 ? ExitCodes.Success : ExitCodes.ValidationError);

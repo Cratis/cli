@@ -6,6 +6,9 @@ namespace Cratis.Cli.Commands.Ai;
 /// <summary>Plans, creates, removes, and checks the harness links Cratis owns in a project.</summary>
 static class AiHarnessIntegrations
 {
+    internal const string CodexHooksPath = ".codex/hooks.json";
+    internal const string CopilotHooksPath = ".github/hooks/cratis-ai.json";
+
     /// <summary>
     /// Producer conditionals have emitted both layouts. Before 3.1.3, nested Claude
     /// instructions also used PreserveExisting=false. These are exact historical pairs,
@@ -122,6 +125,7 @@ static class AiHarnessIntegrations
     {
         planner.AddRootInstructions();
         planner.AddSkills(".agents/skills");
+        planner.AddShippedFile(CodexHooksPath, "../.cratis/ai/harnesses/codex/hooks.json", "harnesses/codex/hooks.json");
     }
 
     static void PlanCopilot(Planner planner)
@@ -132,6 +136,7 @@ static class AiHarnessIntegrations
         planner.Add(".github/prompts", "../.cratis/ai/prompts", true);
         planner.AddSkills(".github/skills");
         planner.AddAgents(".github/agents", ".agent.md");
+        planner.AddShippedFile(CopilotHooksPath, "../../.cratis/ai/harnesses/copilot/hooks.json", "harnesses/copilot/hooks.json");
     }
 
     static void PlanPi(Planner planner)
@@ -186,6 +191,15 @@ static class AiHarnessIntegrations
             // Instruction links are exempt: their target may be the project's own file, which is never a corpus file.
             if (!preserveExisting && !includeAbsentTargets && !HasTarget(target)) return;
             Plans.TryAdd(path, new(path, target, isDirectory, preserveExisting));
+        }
+
+        internal void AddShippedFile(string path, string target, string corpusFile)
+        {
+            // Preserve repository hooks and check for the adapter separately so older corpora get no dangling link.
+            if (includeAbsentTargets || files.Contains(corpusFile, StringComparer.Ordinal))
+            {
+                Add(path, target, false, preserveExisting: true);
+            }
         }
 
         internal void AddSkills(string path)

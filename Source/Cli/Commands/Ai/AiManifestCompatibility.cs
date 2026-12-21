@@ -1,0 +1,66 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Text.Json;
+
+namespace Cratis.Cli.Commands.Ai;
+
+/// <summary>
+/// Keeps older CLIs from destroying data they do not understand. Shipped CLIs from 3.120.0 refuse any manifest
+/// file entry with a blank hash and print its destination, so a manifest that records plugins carries such an
+/// entry whose destination is an upgrade message. Bump the schema when a future manifest change would make older
+/// readers destroy data.
+/// </summary>
+internal static class AiManifestCompatibility
+{
+    /// <summary>The manifest schema written when plugins are recorded.</summary>
+    internal const string PluginSchemaVersion = "2.0";
+
+    /// <summary>The highest manifest schema major this CLI reads.</summary>
+    internal const int SupportedSchemaMajor = 2;
+
+    /// <summary>The source of the guard entry.</summary>
+    internal const string GuardSource = "cratis-cli-guard";
+
+    /// <summary>The text older CLIs print. Plain ASCII without characters that JSON serialization escapes.</summary>
+    internal const string GuardMessage = "This AI installation uses plugins, which this Cratis CLI version would remove. Run cratis update, then retry";
+
+    /// <summary>Reads a manifest, refusing newer schemas and dropping the guard entry.</summary>
+    /// <param name="json">The manifest JSON.</param>
+    /// <returns>The manifest, or null when the JSON is the null literal.</returns>
+    /// <exception cref="AiMcpConfigurationInvalid">The schema is newer than this CLI reads or unreadable.</exception>
+    internal static AiInstallationManifest? Read(string json)
+    {
+        var manifest = JsonSerializer.Deserialize<AiInstallationManifest>(json);
+        if (manifest is null) return null;
+        if (manifest.SchemaVersion is { } version)
+        {
+            var major = version.Split('.')[0];
+            if (!int.TryParse(major, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number > SupportedSchemaMajor)
+            {
+                throw new AiMcpConfigurationInvalid($"This AI installation was written by a newer Cratis CLI (manifest schema {version}; this CLI reads up to {SupportedSchemaMajor}.x). Run 'cratis update', then retry.");
+            }
+        }
+
+        return manifest.Files is null
+            ? manifest
+            : manifest with { Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
+    }
+
+    /// <summary>
+    /// Marks a manifest that records plugins or owns plugin files so older CLIs refuse it, and leaves others unmarked.
+    /// Plugin files count on their own: a recovered journal from a CLI without journal plugin metadata adopts them
+    /// while the manifest still records no plugins.
+    /// </summary>
+    /// <param name="manifest">The manifest to write.</param>
+    /// <returns>The manifest to serialize.</returns>
+    internal static AiInstallationManifest ForWriting(AiInstallationManifest manifest) =>
+        manifest.Plugins is { Count: > 0 } || manifest.Files.Any(IsPluginFile)
+            ? manifest with { SchemaVersion = PluginSchemaVersion, Files = [new AiManagedFile(GuardSource, GuardMessage, string.Empty), .. manifest.Files.Where(file => !IsGuard(file))] }
+            : manifest with { SchemaVersion = null, Files = [.. manifest.Files.Where(file => !IsGuard(file))] };
+
+    static bool IsPluginFile(AiManagedFile file) => file?.Source?.StartsWith(AiPluginResolver.SourcePrefix, StringComparison.Ordinal) == true && !IsGuard(file);
+
+    static bool IsGuard(AiManagedFile file) => file?.Source == GuardSource && string.IsNullOrEmpty(file.Hash);
+}

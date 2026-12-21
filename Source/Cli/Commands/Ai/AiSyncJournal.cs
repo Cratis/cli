@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Cratis.Templating;
 
 namespace Cratis.Cli.Commands.Ai;
@@ -18,6 +19,12 @@ sealed class AiSyncJournal : IDisposable
     internal const string RelativePath = ".cratis/ai.journal.json";
     internal const string LockPath = $".cratis/{LockFileName}";
     internal const int CurrentVersion = 1;
+
+    /// <summary>
+    /// The version written when the run installs plugins. Released CLIs refuse any version but 1 before changing anything,
+    /// so they cannot adopt an interrupted run's plugin skills into an ownership manifest that carries no guard yet.
+    /// </summary>
+    internal const int PluginVersion = 2;
     internal const string LockFileName = "ai.journal.lock";
     internal const string IgnorePath = ".cratis/.gitignore";
     const string FileKind = "file";
@@ -29,6 +36,7 @@ sealed class AiSyncJournal : IDisposable
     readonly string _project;
     readonly AiFileOperations _files;
     List<AiSyncOperation> _operations = [];
+    IReadOnlyList<AiInstalledPlugin>? _plugins;
     FileStream? _lock;
 
     AiSyncJournal(string project, AiFileOperations files)
@@ -98,6 +106,24 @@ sealed class AiSyncJournal : IDisposable
         yield return Instruction(project, destination, AiCorpusSynchronizer.Hash(migration.Index));
     }
 
+    /// <summary>Ignores an acquired lock in Git once the synchronization may write to the project.</summary>
+    internal void EnsureLockIgnored()
+    {
+        if (_lock is null || !IsInGitWorkTree(_project)) return;
+
+        // Like the lock, this is local journal infrastructure, not a corpus asset to be uninstalled.
+        var path = AiProjectPaths.Within(_project, IgnorePath);
+        var content = File.Exists(path) ? File.ReadAllBytes(path) : [];
+        ReadOnlySpan<byte> lines = content;
+        if (lines.StartsWith(Encoding.UTF8.Preamble)) lines = lines[Encoding.UTF8.Preamble.Length..];
+
+        var entry = Encoding.UTF8.GetBytes(LockFileName);
+        if (ContainsIgnoreRule(lines, entry)) return;
+
+        var separator = lines.IsEmpty || lines[^1] == (byte)'\n' ? ""u8 : "\n"u8;
+        _files.WriteAllBytesAtomically(path, [.. content, .. separator, .. entry, (byte)'\n'], () => AiProjectPaths.Within(_project, IgnorePath));
+    }
+
     /// <summary>
     /// Folds the completed operations of an interrupted run into the recorded ownership. An operation is complete only
     /// when the path holds exactly what the journal expected; content that merely equals the corpus is never adopted.
@@ -121,21 +147,27 @@ sealed class AiSyncJournal : IDisposable
         var servers = (recorded.McpServers ?? []).ToList();
         recovered += RecoverMcp(servers);
         RecoverInstructions(probe, conflicts);
-        return new(recorded with { Files = files, Integrations = integrations, McpServers = servers }, conflicts, recovered);
+
+        // Plugin skills adopted here are written to the manifest before the run continues, so the manifest must record the plugins to be guarded.
+        var plugins = recorded.Plugins is { Count: > 0 } ? recorded.Plugins : _plugins ?? recorded.Plugins;
+        return new(recorded with { Files = files, Integrations = integrations, McpServers = servers, Plugins = plugins }, conflicts, recovered);
     }
 
     /// <summary>Persists the intent of this run before its first write.</summary>
     /// <param name="operations">Every change the run intends to make.</param>
+    /// <param name="plugins">The plugins the run installs, if any; they make the journal one that released CLIs refuse.</param>
     /// <exception cref="AiMcpConfigurationInvalid">When another synchronization left a journal while this one was planned.</exception>
-    internal void Begin(IEnumerable<AiSyncOperation> operations)
+    internal void Begin(IEnumerable<AiSyncOperation> operations, IReadOnlyList<AiInstalledPlugin>? plugins = null)
     {
         if (_files.DryRun) return;
         if (_lock is null)
         {
             Lock();
             if (File.Exists(AiProjectPaths.Within(_project, RelativePath))) throw Refused("appeared while this synchronization was being planned");
+            EnsureLockIgnored();
         }
         _operations = [.. operations];
+        _plugins = plugins is { Count: > 0 } ? plugins : null;
         _files.Journal = this;
         Save();
     }
@@ -199,6 +231,15 @@ sealed class AiSyncJournal : IDisposable
         {
             var marker = Path.Combine(directory.FullName, ".git");
             if (Directory.Exists(marker) || File.Exists(marker)) return true;
+        }
+        return false;
+    }
+
+    static bool ContainsIgnoreRule(ReadOnlySpan<byte> lines, ReadOnlySpan<byte> entry)
+    {
+        foreach (var range in lines.Split((byte)'\n'))
+        {
+            if (lines[range].TrimEnd((byte)'\r').SequenceEqual(entry)) return true;
         }
         return false;
     }
@@ -344,6 +385,7 @@ sealed class AiSyncJournal : IDisposable
 
     void Lock()
     {
+        _files.BeforeJournalLock?.Invoke();
         var path = AiProjectPaths.Within(_project, LockPath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
@@ -356,27 +398,6 @@ sealed class AiSyncJournal : IDisposable
         {
             throw new AiMcpConfigurationInvalid($"Another 'cratis ai' synchronization holds {LockPath}. Wait for it to finish, then run again.");
         }
-        EnsureLockIgnored();
-    }
-
-    void EnsureLockIgnored()
-    {
-        if (!IsInGitWorkTree(_project)) return;
-
-        // Like the lock, this is local journal infrastructure, not a corpus asset to be uninstalled.
-        var path = AiProjectPaths.Within(_project, IgnorePath);
-        var content = File.Exists(path) ? File.ReadAllBytes(path) : [];
-        ReadOnlySpan<byte> lines = content;
-        if (lines.StartsWith(Encoding.UTF8.Preamble)) lines = lines[Encoding.UTF8.Preamble.Length..];
-
-        var entry = Encoding.UTF8.GetBytes(LockFileName);
-        foreach (var range in lines.Split((byte)'\n'))
-        {
-            if (lines[range].TrimEnd((byte)'\r').SequenceEqual(entry)) return;
-        }
-
-        var separator = lines.IsEmpty || lines[^1] == (byte)'\n' ? ""u8 : "\n"u8;
-        _files.WriteAllBytesAtomically(path, [.. content, .. separator, .. entry, (byte)'\n'], () => AiProjectPaths.Within(_project, IgnorePath));
     }
 
     void Read()
@@ -389,13 +410,18 @@ sealed class AiSyncJournal : IDisposable
             using var document = JsonDocument.Parse(File.ReadAllText(path));
             var root = document.RootElement;
             version = root.ValueKind == JsonValueKind.Object && root.TryGetProperty(nameof(AiSyncJournalDocument.Version), out var value) && value.TryGetInt32(out var number) ? number : 0;
-            if (version == CurrentVersion) _operations = [.. root.Deserialize<AiSyncJournalDocument>()?.Operations ?? []];
+            if (version is CurrentVersion or PluginVersion)
+            {
+                var journalDocument = root.Deserialize<AiSyncJournalDocument>();
+                _operations = [.. journalDocument?.Operations ?? []];
+                _plugins = journalDocument?.Plugins;
+            }
         }
         catch (Exception exception) when (exception is JsonException or ArgumentNullException or InvalidOperationException)
         {
             throw Refused("could not be read");
         }
-        if (version != CurrentVersion) throw Refused($"has version {version}, which this CLI does not understand");
+        if (version is not (CurrentVersion or PluginVersion)) throw Refused($"has version {version}, which this CLI does not understand");
         if (!_operations.TrueForAll(IsWellFormed)) throw Refused("is malformed");
         Pending = true;
     }
@@ -404,14 +430,15 @@ sealed class AiSyncJournal : IDisposable
     {
         var path = AiProjectPaths.Within(_project, RelativePath);
         _files.CreateDirectoryFor(path);
-        _files.WritePrivateTextAtomically(path, JsonSerializer.Serialize(new AiSyncJournalDocument(CurrentVersion, _operations), _serializerOptions));
+        _files.WritePrivateTextAtomically(path, JsonSerializer.Serialize(new AiSyncJournalDocument(_plugins is null ? CurrentVersion : PluginVersion, _operations, _plugins), _serializerOptions));
     }
 }
 
 /// <summary>The persisted journal.</summary>
 /// <param name="Version">The format version; an unknown version is refused, never interpreted.</param>
 /// <param name="Operations">The intended changes.</param>
-sealed record AiSyncJournalDocument(int Version, IReadOnlyList<AiSyncOperation> Operations);
+/// <param name="Plugins">The plugins the run installs; omitted when there are none.</param>
+sealed record AiSyncJournalDocument(int Version, IReadOnlyList<AiSyncOperation> Operations, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AiInstalledPlugin>? Plugins = null);
 
 /// <summary>One intended change.</summary>
 /// <param name="Kind">What is changed: a managed file, a harness link, a project instructions file, or an MCP client file; or the source the instructions are split from, which is only read.</param>

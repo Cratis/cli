@@ -36,6 +36,9 @@ public sealed record AiFileOperations(bool DryRun)
     /// <summary>Gets or sets the journal told what an MCP client file is about to receive.</summary>
     internal AiSyncJournal? Journal { get; set; }
 
+    /// <summary>Gets an optional interleaving seam immediately before the synchronization lock is acquired.</summary>
+    internal Action? BeforeJournalLock { get; init; }
+
     internal Action<string, string>? ObserveDestination { get; init; }
 
     internal Action<string, UnixFileMode>? SetReplacementUnixFileMode { get; init; }

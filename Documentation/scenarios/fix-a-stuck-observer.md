@@ -12,6 +12,8 @@ partition stops progress for the affected key while other partitions can continu
 Use the Cratis CLI to read the failure before changing state. Confirm the server, event store and
 namespace in your [context](../context/index.md), then follow the steps below. If you have not checked
 whether the expected event was written, [verify the events first](./verify-events-were-appended.md).
+If the read model or projection is missing rather than stale, [find a missing projection](./find-a-missing-projection.md)
+instead.
 
 ## 1. Spot the stuck observer
 
@@ -49,6 +51,14 @@ Use the partition key returned by `list` for `<PARTITION>`. It is typically an e
 
 ## 3. Fix the cause, then retry
 
+:::caution[Recovery changes state]
+Retry, clearing a quarantine, and replay change Chronicle state, and a retry runs the handler again,
+including any side effects outside Chronicle. Before you run one, agree on the server, event store,
+namespace, observer, partition and action with the owner of the system. A diagnostic recommendation,
+a command's `effect` metadata, and the `--yes` flag are not permission. Do not add `--yes` only to make
+a script continue past the prompt.
+:::
+
 Use the exception and attempt history to fix the cause. If the fix changes your application code,
 redeploy it before retrying. Then resume the failed partition without discarding its accumulated state:
 
@@ -56,13 +66,14 @@ redeploy it before retrying. Then resume the failed partition without discarding
 cratis chronicle observers retry-partition <OBSERVER_ID> <PARTITION>
 ```
 
-Retry re-processes the event that failed, letting the observer pick up where it stopped. Use it when
+The command asks for confirmation first. Retry re-processes the event that failed, letting the observer pick up where it stopped. Use it when
 you have resolved a transient error or corrected the handler without needing to rebuild existing data.
 The command reports when a retry is refused; a successful request starts recovery, so check progress
 afterwards.
 
-If the retry is refused because the partition is quarantined, it has exhausted its retry attempts.
-Release the partition quarantine before it can retry. `clear-quarantine` only clears the observer,
+If the retry is refused, stop and read the message. Do not move to clearing quarantine or replay
+automatically; each needs its own approval. A refusal for quarantine means the partition has exhausted
+its retry attempts. Release the partition quarantine before it can retry. `clear-quarantine` only clears the observer,
 not its partitions:
 
 ```bash

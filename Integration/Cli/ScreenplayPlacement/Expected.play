@@ -8,7 +8,7 @@ module Orders
 
       readmodel Order
         file Integration/Cli/ScreenplayPlacement/Domain/Source/Orders/Fulfillment/Current/Current.cs
-        id Uuid
+        id       Uuid
         customer String
 
       reducer OrderProjection => Order
@@ -18,14 +18,14 @@ module Orders
     slice StateChange Submit
 
       command SubmitOrder
-        orderId Uuid identifier
+        orderId  Uuid identifier
         customer String
         reads Order by orderId
         produces OrderSubmitted
 
       event OrderSubmitted
         file Integration/Cli/ScreenplayPlacement/Domain/Source/Orders/Fulfillment/Submit/Submit.cs
-        orderId Uuid
+        orderId  Uuid
         customer String
 
     slice StateView Summary
@@ -37,7 +37,7 @@ module Orders
 
       readmodel OrderSummary
         file Integration/Cli/ScreenplayPlacement/Domain/Source/Orders/Fulfillment/Summary/Summary.cs
-        id Uuid
+        id       Uuid
         customer String
 
       reducer OrderSummaryProjection => OrderSummary

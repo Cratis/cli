@@ -12,6 +12,7 @@ public class when_forwarding_a_request : given.a_bridge
     Task Because() => Forward(ListTools);
 
     [Fact] void should_post_to_the_pinned_resource() => _direct.Requests.Single().Uri.ShouldEqual(new Uri("https://direct.example/mcp"));
+    [Fact] void should_work_in_the_pinned_organization() => _direct.Requests.Single().Organization.ShouldEqual("team");
     [Fact] void should_post() => _direct.Requests.Single().Method.ShouldEqual(HttpMethod.Post);
     [Fact] void should_forward_the_message_unchanged() => _direct.Requests.Single().Body.ShouldEqual(ListTools);
     [Fact] void should_send_the_access_token_as_bearer() => _direct.Requests.Single().Authorization.ShouldEqual($"Bearer {FirstToken}");

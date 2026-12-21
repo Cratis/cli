@@ -85,7 +85,7 @@ jobs:
 
       - name: Release
         id: release
-        uses: cratis/release-action@v1
+        uses: cratis/release-action@e3b67fd54a054f1551ada8a9afb805884dae4781 # v1.6.4
         with:
           version: ${{ github.event.inputs.version }}
           release-notes: ${{ github.event.inputs.release-notes }}
@@ -131,6 +131,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [release]
+    env:
+      # Shell steps read the version from the environment instead of expanding it into the script.
+      # Not named VERSION: MSBuild reads environment variables as properties.
+      CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
 
     permissions:
       contents: read
@@ -143,10 +147,9 @@ jobs:
       - name: Add this release's notes
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.release.outputs.version }}
         run: |
-          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
-          node scripts/generate-version-release-notes.mjs --version "$VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
+          gh release view "v$CRATIS_RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/release-body.md"
+          node scripts/generate-version-release-notes.mjs --version "$CRATIS_RELEASE_VERSION" --body-file "$RUNNER_TEMP/release-body.md" --output ReleaseNotes
 
       - name: Setup .NET
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -154,19 +157,19 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Remove any existing artifacts
-        run: rm -rf ${{ env.NUGET_OUTPUT }}
+        run: rm -rf "$NUGET_OUTPUT"
 
       - name: Restore
         run: dotnet restore --property:Configuration=Release --source https://api.nuget.org/v3/index.json
 
       - name: Build
-        run: dotnet build --no-restore --configuration Release -p:Version=${{ needs.release.outputs.version }}
+        run: dotnet build --no-restore --configuration Release -p:Version="$CRATIS_RELEASE_VERSION"
 
       - name: Create NuGet packages
-        run: dotnet pack Source/Cli/Cli.csproj --no-build --configuration Release -o ${{ env.NUGET_OUTPUT }} -p:PackageVersion=${{ needs.release.outputs.version }}
+        run: dotnet pack Source/Cli/Cli.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$CRATIS_RELEASE_VERSION"
 
       - name: Create Cratis.Environments package
-        run: dotnet pack Source/Environments/Cratis.Environments.csproj --no-build --configuration Release -o ${{ env.NUGET_OUTPUT }} -p:PackageVersion=${{ needs.release.outputs.version }}
+        run: dotnet pack Source/Environments/Cratis.Environments.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$CRATIS_RELEASE_VERSION"
 
       # Get a short-lived NuGet API key
       - name: NuGet login (OIDC → temp API key)
@@ -176,7 +179,9 @@ jobs:
           user: ${{ secrets.NUGET_USER }}
 
       - name: Push NuGet packages
-        run: dotnet nuget push --skip-duplicate '${{ env.NUGET_OUTPUT }}/*.nupkg' --timeout 900 --api-key ${{steps.login.outputs.NUGET_API_KEY}} --source https://api.nuget.org/v3/index.json
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.nupkg" --timeout 900 --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
 
   publish-native:
     if: needs.release.outputs.publish == 'true'
@@ -202,6 +207,8 @@ jobs:
 
     steps:
       - name: Report that nothing was published
+        env:
+          REASON: ${{ needs.release.outputs.reason }}
         run: |
-          echo "::error::Nothing was published and no release was cut (reason: ${{ needs.release.outputs.reason }}). For 'no-label', add exactly one of major, minor or patch to the merged pull request and re-run this workflow - see verify-semver-label, which is meant to catch this before the merge."
+          echo "::error::Nothing was published and no release was cut (reason: $REASON). For 'no-label', add exactly one of major, minor or patch to the merged pull request and re-run this workflow - see verify-semver-label, which is meant to catch this before the merge."
           exit 1

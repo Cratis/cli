@@ -33,5 +33,7 @@ public class and_the_corpus_has_no_agents_prompts_or_hooks : given.a_corpus_with
     [Fact] void should_create_no_link_without_a_target() => _links.Where(link => !Path.Exists(Path.Combine(_project, link.Path))).ShouldBeEmpty();
     [Fact] void should_link_the_skills_for_every_harness() => new[] { ".claude", ".agents", ".github", ".pi", ".cursor", ".opencode" }.Select(harness => new DirectoryInfo(Path.Combine(_project, harness, "skills")).LinkTarget).Distinct().ShouldEqual(["../.cratis/ai/skills"]);
     [Fact] void should_leave_no_agents_link() => AiCorpusSynchronizer.PathExists(Path.Combine(_project, ".claude", "agents")).ShouldBeFalse();
+    [Fact] void should_not_link_codex_hooks_without_the_adapter() => AiCorpusSynchronizer.PathExists(Path.Combine(_project, ".codex", "hooks.json")).ShouldBeFalse();
+    [Fact] void should_not_link_copilot_hooks_without_the_adapter() => AiCorpusSynchronizer.PathExists(Path.Combine(_project, ".github", "hooks", "cratis-ai.json")).ShouldBeFalse();
     [Fact] void should_report_no_drift_afterwards() => AiCorpusSynchronizer.Status(_project).ModifiedFiles.ShouldBeEmpty();
 }

@@ -22,7 +22,7 @@ public class when_creating_an_authorization_url : Specification
     [Fact] void should_request_the_public_client_without_a_secret() => _url.Query.ShouldContain("client_id=cratis-cli&redirect_uri=");
     [Fact] void should_request_exactly_the_ipv4_loopback_callback() => _url.Query.ShouldContain("redirect_uri=" + Uri.EscapeDataString("http://127.0.0.1:34123/callback"));
     [Fact] void should_request_pkce_s256() => _url.Query.ShouldContain("code_challenge_method=S256");
-    [Fact] void should_request_all_direct_scopes_and_offline_access() => _url.Query.ShouldContain("scope=" + Uri.EscapeDataString("direct:read direct:content.write direct:work offline_access"));
+    [Fact] void should_request_all_direct_scopes_and_offline_access() => _url.Query.ShouldContain("scope=" + Uri.EscapeDataString("direct:mcp:read direct:mcp:content.write direct:mcp:work direct:mcp:story.read direct:mcp:decisions.read direct:mcp:decisions.propose offline_access"));
     [Fact] void should_bind_the_direct_mcp_resource() => _url.Query.ShouldContain("resource=" + Uri.EscapeDataString("https://cratis.direct/mcp"));
     [Fact] void should_send_the_tenant_hint() => _url.Query.ShouldContain("tenant=team");
     [Fact] void should_not_send_a_client_secret() => _url.Query.Contains("client_secret", StringComparison.Ordinal).ShouldBeFalse();

@@ -31,6 +31,10 @@ cratis direct setup --client claude --client cursor --scope project --dry-run
 
 `--client` accepts repeated or comma-separated names and restricts setup to those clients, even if their configuration does not exist yet. `--scope user` is the default; project scope writes beneath the current directory. `--url`, `--tenant`, `--issuer` and `--insecure-file-store` use the login command's behavior. `--dry-run` previews registrations without login, token refresh, browser launch or file writes. Setup summarizes each client as installed, already configured or refused; a refusal does not prevent configuring the remaining clients, but returns a nonzero exit code. Existing foreign entries are never overwritten. See [Direct MCP registration](../reference/direct-mcp.md) for paths and ownership rules.
 
+### Working in one organization
+
+`cratis direct mcp` sends the pinned tenant as an `X-Organization` header on every request, so the connection always works in that organization instead of your default. If you belong to several organizations, register one entry per organization, each pinned to its tenant, so one sign-in serves them all and no session can move another between organizations. Without a pinned tenant the header is omitted and Direct uses your default organization.
+
 Sign-in is always through the browser and Cratis Identity; Direct no longer accepts personal access tokens. See [Signing in](../reference/direct-mcp.md#signing-in).
 
 ## Login
