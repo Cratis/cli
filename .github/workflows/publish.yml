@@ -186,6 +186,11 @@ jobs:
   publish-native:
     if: needs.release.outputs.publish == 'true'
     needs: [release]
+    # The reusable workflow needs only release asset access and permissions to attest the archives.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/publish-native.yml
     with:
       version: ${{ needs.release.outputs.version }}
