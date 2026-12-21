@@ -14,8 +14,31 @@ function reject(reason) {
 }
 
 if (command === 'api' && subject === 'repos/Cratis/cli/releases') {
-    if (!args.includes('--paginate') || !args.includes('--slurp')) reject('fixture: expected a paginated release listing');
-    console.log(JSON.stringify(fixture.releasePages ?? [[]]));
+    const pages = [];
+    for (let start = 0; start < (fixture.publicReleaseCount ?? 0); start += 30) {
+        pages.push(Array.from({ length: Math.min(30, fixture.publicReleaseCount - start) }, (_, index) => ({
+            id: 1000 + start + index,
+            draft: false,
+            target_commitish: process.env.RELEASE_COMMIT,
+            body: 'x'.repeat(8 * 1024)
+        })));
+    }
+    pages.push(...(fixture.releasePages ?? [[]]));
+    if (args.join(' ') === '--paginate --slurp') {
+        console.log(JSON.stringify(pages));
+    } else if (args.join(' ') === '--paginate --jq .[] | select(.draft == true) | {id, target_commitish}') {
+        for (const page of pages) {
+            for (const release of page) {
+                if (release.draft === true) {
+                    console.log(JSON.stringify({ id: release.id ?? null, target_commitish: release.target_commitish ?? null }));
+                }
+            }
+        }
+        if (fixture.releaseListingFailure === 'invalid JSON') console.log('{');
+        if (fixture.releaseListingFailure === 'non-zero exit') process.exitCode = 1;
+    } else {
+        reject('fixture: expected a paginated release listing');
+    }
 } else if (command === 'api' && subject === release) {
     console.log(JSON.stringify({ id: 123, tag_name: 'v1.2.3', draft: fixture.draft, target_commitish: process.env.RELEASE_COMMIT }));
 } else if (command === 'api' && subject === 'repos/Cratis/cli/commits/tags/v1.2.3') {

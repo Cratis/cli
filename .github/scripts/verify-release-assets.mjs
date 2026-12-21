@@ -1,14 +1,17 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { closeSync, createReadStream, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 const repo = 'Cratis/cli';
 const signer = `${repo}/.github/workflows/publish-native.yml`;
 const commitSha = /^[0-9a-f]{40}$/;
+const maxBuffer = 16 * 1024 * 1024;
 const {
     CRATIS_RELEASE_VERSION: version, RELEASE_ID: id, RELEASE_TAG: tag, RELEASED_TAG: releasedTag,
     RELEASE_COMMIT: commit, RUNNER_TEMP: temp
@@ -16,7 +19,7 @@ const {
 
 function api(path, ...args) {
     return JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`, ...args], {
-        encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']
+        encoding: 'utf8', maxBuffer, stdio: ['ignore', 'pipe', 'inherit']
     }));
 }
 
@@ -30,16 +33,44 @@ function resolveCommit(ref, failure) {
     return sha;
 }
 
-function rejectCompetingDrafts(target, selectedId) {
-    const competing = [];
-    for (const release of api('releases', '--paginate', '--slurp').flat()) {
-        if (release.draft !== true || String(release.id) === selectedId) continue;
-        const sha = resolveCommit(release.target_commitish,
-            `[unresolved-draft-target] Could not resolve the target commit for release draft ${release.id}. Review the draft before rerunning.`);
-        if (sha === target) competing.push(release.id);
+function parseDraft(line) {
+    let release;
+    try {
+        release = JSON.parse(line);
+    } catch {
+        throw new Error('[invalid-draft-listing] Release draft listing returned invalid JSON.');
     }
-    if (competing.length) {
-        throw new Error(`Unpublished release draft(s) for commit ${target}: ${competing.join(', ')}. Review the drafts before rerunning.`);
+    if (!Number.isSafeInteger(release?.id) || release.id <= 0) {
+        throw new Error('[invalid-draft-listing] Release draft did not report a valid ID.');
+    }
+    return release;
+}
+
+async function findCompetingDrafts(lines, target, selectedId) {
+    const competing = [];
+    for await (const line of lines) {
+        const { id: draftId, target_commitish: ref } = parseDraft(line);
+        const failure = `[unresolved-draft-target] Could not resolve the target commit for release draft ${draftId}. Review the draft before rerunning.`;
+        if (typeof ref !== 'string' || !ref) throw new Error(failure);
+        if (String(draftId) !== selectedId && resolveCommit(ref, failure) === target) competing.push(draftId);
+    }
+    return competing;
+}
+
+async function rejectCompetingDrafts(target, selectedId) {
+    // gh filters each page before writing. Stream only the projected draft rows, never the release history.
+    const listing = spawn('gh', ['api', `repos/${repo}/releases`, '--paginate', '--jq',
+        '.[] | select(.draft == true) | {id, target_commitish}'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const lines = createInterface({ input: listing.stdout, crlfDelay: Infinity });
+    try {
+        const [[status], competing] = await Promise.all([once(listing, 'close'), findCompetingDrafts(lines, target, selectedId)]);
+        if (status !== 0) throw new Error('[draft-listing-failed] Could not list release drafts.');
+        if (competing.length) {
+            throw new Error(`Unpublished release draft(s) for commit ${target}: ${competing.join(', ')}. Review the drafts before rerunning.`);
+        }
+    } finally {
+        lines.close();
+        if (listing.exitCode === null && listing.signalCode === null) listing.kill();
     }
 }
 
@@ -92,7 +123,7 @@ async function downloadDigest({ id: assetId, name, size }, directory, attest) {
     if (statSync(path).size !== size) throw new Error(`[asset-changed] Size of ${name} differs from the release listing.`);
     if (attest) {
         execFileSync('gh', ['attestation', 'verify', path, '--repo', repo, '--signer-workflow', signer,
-            '--source-digest', commit, '--deny-self-hosted-runners'], { stdio: 'inherit' });
+            '--source-digest', commit, '--deny-self-hosted-runners'], { maxBuffer, stdio: 'inherit' });
     }
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path)) hash.update(chunk);
@@ -136,11 +167,11 @@ async function main(mode) {
     if (mode === 'drafts') {
         const failure = 'Could not confirm the commit for the published release tag.';
         if (!releasedTag) throw new Error(failure);
-        rejectCompetingDrafts(resolveCommit(`tags/${releasedTag}`, failure));
+        await rejectCompetingDrafts(resolveCommit(`tags/${releasedTag}`, failure));
         return;
     }
     validateInputs(mode);
-    if (mode === 'recheck') rejectCompetingDrafts(commit, id);
+    if (mode === 'recheck') await rejectCompetingDrafts(commit, id);
     const names = ['osx-arm64.tar.gz', 'osx-x64.tar.gz', 'linux-arm64.tar.gz', 'linux-x64.tar.gz', 'win-arm64.zip', 'win-x64.zip']
         .map(suffix => `cratis-${version}-${suffix}`);
     requireRelease(mode === 'public');

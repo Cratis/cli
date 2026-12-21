@@ -72,6 +72,20 @@ test('rerun allows public releases and drafts for another commit', context => {
 
 const competing = new RegExp(`${commit}: 126\\b`);
 for (const mode of ['drafts', 'recheck']) {
+    for (const hasCompetitor of [false, true]) {
+        test(`${mode} ${hasCompetitor ? 'finds a competing draft' : 'allows unrelated releases'} after a large public history`, context => {
+            const gate = withGate(context);
+            if (mode === 'recheck') accept(gate('verify', good));
+            const lastPage = [...unrelatedReleases];
+            if (mode === 'recheck') lastPage.push({ id: 123, draft: true, target_commitish: commit });
+            if (hasCompetitor) lastPage.push({ id: 126, draft: true, target_commitish: commit });
+            // 200 public release bodies alone exceed the old 1 MiB stdout limit.
+            const result = gate(mode, { ...good, publicReleaseCount: 200, releasePages: [lastPage] });
+            if (hasCompetitor) reject(result, competing);
+            else accept(result);
+        });
+    }
+
     for (const [kind, target, diagnostic] of [
         ['commit SHA', commit, competing],
         ['branch name', 'release/maintenance+fix', competing],
@@ -85,6 +99,17 @@ for (const mode of ['drafts', 'recheck']) {
             reject(gate(mode, { ...good, releasePages: [unrelatedReleases, [competitor]] }), diagnostic);
         });
     }
+}
+
+for (const [kind, changes, diagnostic] of [
+    ['non-zero exit', { releaseListingFailure: 'non-zero exit' }, /\[draft-listing-failed\]/],
+    ['invalid JSON', { releaseListingFailure: 'invalid JSON' }, /\[invalid-draft-listing\]/],
+    ['missing draft ID', { releasePages: [[{ draft: true, target_commitish: commit }]] }, /\[invalid-draft-listing\]/],
+    ['missing draft target', { releasePages: [[{ id: 126, draft: true }]] }, /\[unresolved-draft-target\].*\b126\b/]
+]) {
+    test(`rerun fails closed when the release listing has ${kind}`, context => {
+        reject(withGate(context)('drafts', { releasePages: [unrelatedReleases], ...changes }), diagnostic);
+    });
 }
 
 for (const [name, changes, reason] of [
