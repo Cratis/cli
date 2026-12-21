@@ -99,14 +99,68 @@ jobs:
           sha=$(jq -er '.targetCommitish | select(test("^[0-9a-f]{40}$"))' <<< "$CRATIS_RELEASE_ACTION_DECISION") || exit $?
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-      # A confirmed public release makes a full rerun a no-op, unless a draft still targets that commit.
+      # A full rerun is a no-op only if no draft still targets the published commit and NuGet is complete.
       - name: Reject a remaining draft for an already published commit
+        id: drafts
         if: steps.release.outputs.reason == 'already-released' && steps.release.outputs.released-tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASED_TAG: ${{ steps.release.outputs.released-tag }}
         run: node .github/scripts/verify-release-assets.mjs drafts
+
+      - name: Confirm NuGet publication for the already released commit
+        id: confirm-nuget
+        if: steps.release.outputs.reason == 'already-released' && steps.release.outputs.released-tag != ''
+        shell: pwsh
+        env:
+          CRATIS_RELEASE_VERSION: ${{ steps.release.outputs.released-version }}
+          RELEASE_COMMIT: ${{ steps.drafts.outputs.commit }}
+          RELEASED_TAG: ${{ steps.release.outputs.released-tag }}
+        run: &confirm-nuget |
+          # Wait for indexing after a push, but fail immediately on an already released rerun.
+          $attempts = if ($env:RELEASED_TAG) { 1 } else { 91 }
+          function Get-NuGetArtifact($uri, $redirects) {
+            for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+              $response = Invoke-WebRequest -Uri $uri -MaximumRedirection $redirects -SkipHttpErrorCheck -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 20
+              if ($response.StatusCode -ne 404 -or $attempt -eq $attempts) { return $response }
+              Start-Sleep -Seconds 10
+            }
+          }
+          try {
+            $version = $env:CRATIS_RELEASE_VERSION.ToLowerInvariant()
+            if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z.-]+)?$' -or $env:RELEASE_COMMIT -cnotmatch '^[0-9a-f]{40}$') {
+              throw 'Expected a release version and commit before checking NuGet packages.'
+            }
+            foreach ($package in 'cratis.cli', 'cratis.environments') {
+              $response = Get-NuGetArtifact "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.nuspec" 0
+              if ($response.StatusCode -ne 200) {
+                throw "Could not confirm the repository commit for $package $version on nuget.org (HTTP $($response.StatusCode))."
+              }
+              [xml]$nuspec = $response.Content
+              $repositories = $nuspec.SelectNodes("/*[local-name()='package']/*[local-name()='metadata']/*[local-name()='repository']")
+              if ($repositories.Count -ne 1 -or $repositories[0].GetAttribute('commit') -cne $env:RELEASE_COMMIT) {
+                throw "The repository commit for $package $version on nuget.org does not match $env:RELEASE_COMMIT."
+              }
+              Write-Output "Confirmed $package $version at the release commit."
+
+              # GET follows nuget.org's redirect to the .snupkg on its CDN. HEAD returns 404 even when it exists.
+              $symbols = Get-NuGetArtifact "https://www.nuget.org/api/v2/symbolpackage/$package/$version" 1
+              if ($symbols.StatusCode -ne 200) {
+                throw "Could not confirm symbols for $package $version on nuget.org (HTTP $($symbols.StatusCode))."
+              }
+              $zipHeader = [byte[]]::new(4)
+              if ($symbols.RawContentStream.Read($zipHeader, 0, 4) -ne 4 -or [BitConverter]::ToString($zipHeader) -ne '50-4B-03-04') {
+                throw "The symbol download for $package $version on nuget.org is not a package archive."
+              }
+              Write-Output "Confirmed symbols for $package $version."
+            }
+          } catch {
+            if ($env:RELEASED_TAG) {
+              Write-Output "::error::The GitHub release is already public, but NuGet publication could not be confirmed. Use 'Re-run failed jobs' on the original publish run if it has the release decision. Otherwise, investigate any commit mismatch; if artifacts are missing, build and pack at the exact release tag with the release's notes, push the missing .nupkg and .snupkg files with --skip-duplicate, then re-run this verification."
+            }
+            throw
+          }
 
       # Every build embeds the notes of every release up to its own (ReleaseNotes/, see
       # scripts/generate-version-release-notes.mjs), for 'cratis release-notes' and 'cratis update'.
@@ -250,37 +304,21 @@ jobs:
       - name: Push NuGet packages
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-        run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.nupkg" --timeout 900 --source https://api.nuget.org/v3/index.json
+        run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.nupkg" --timeout 900 --source https://api.nuget.org/v3/index.json --no-symbols
+
+      # Duplicate .nupkg uploads skip the automatic symbol push. Discover the symbol source via the v3 index.
+      - name: Push NuGet symbols
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.snupkg" --timeout 900 --source https://api.nuget.org/v3/index.json
 
       # The SDK's pack targets default RepositoryCommit to the SourceLink revision of the checked-out commit.
-      # A push can succeed via --skip-duplicate. Read both package manifests back even on that path.
-      - name: Confirm both NuGet packages belong to the release commit
+      # A push can succeed via --skip-duplicate. Read both package manifests and symbol packages back.
+      - name: Confirm both NuGet packages and symbols were published
         shell: pwsh
         env:
           RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
-        run: |
-          $version = $env:CRATIS_RELEASE_VERSION.ToLowerInvariant()
-          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z.-]+)?$' -or $env:RELEASE_COMMIT -cnotmatch '^[0-9a-f]{40}$') {
-            throw 'Expected a release version and commit before checking NuGet packages.'
-          }
-          foreach ($package in 'cratis.cli', 'cratis.environments') {
-            $uri = "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.nuspec"
-            # Allow time for a newly published package to be indexed. Any other result must be verifiable now.
-            for ($attempt = 1; $attempt -le 91; $attempt++) {
-              $response = Invoke-WebRequest -Uri $uri -MaximumRedirection 0 -SkipHttpErrorCheck -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 20
-              if ($response.StatusCode -ne 404 -or $attempt -eq 91) { break }
-              Start-Sleep -Seconds 10
-            }
-            if ($response.StatusCode -ne 200) {
-              throw "Could not confirm the repository commit for $package $version on nuget.org (HTTP $($response.StatusCode))."
-            }
-            [xml]$nuspec = $response.Content
-            $repositories = $nuspec.SelectNodes("/*[local-name()='package']/*[local-name()='metadata']/*[local-name()='repository']")
-            if ($repositories.Count -ne 1 -or $repositories[0].GetAttribute('commit') -cne $env:RELEASE_COMMIT) {
-              throw "The repository commit for $package $version on nuget.org does not match $env:RELEASE_COMMIT."
-            }
-            Write-Output "Confirmed $package $version at the release commit."
-          }
+        run: *confirm-nuget
 
   publish-native:
     if: needs.release.outputs.publish == 'true'
@@ -347,18 +385,26 @@ jobs:
           draft: 'false'
           close-resolved-issues: 'true'
 
-      # Read back the same release by ID before pointing anything at it. The outcome alone is not confirmation.
+      # A failed response can mean GitHub already published the draft. Diagnose it before any recovery.
+      # On success, the outcome alone is still not confirmation: require the exact release and assets.
       - name: Require the verified draft and assets to be public
         id: public
+        if: always() && steps.finalize.outcome != '' && steps.finalize.outcome != 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
+          FINALIZE_STATUS: ${{ steps.finalize.outcome }}
           OUTCOME: ${{ steps.finalize.outputs.outcome }}
           FINALIZED_ID: ${{ steps.finalize.outputs.release-id }}
         run: |
+          if [ "$FINALIZE_STATUS" != 'success' ]; then
+            node .github/scripts/verify-release-assets.mjs diagnose || exit $?
+            exit 1
+          fi
           read_back_failed() {
             echo "::error::Release $RELEASE_ID may already be public and needs manual intervention. $1"
             exit 1
           }
+          node .github/scripts/verify-release-assets.mjs public || read_back_failed "Could not verify the public release and its assets."
           case "$OUTCOME" in
             published-draft|already-released) ;;
             *) read_back_failed "Expected the verified draft to be public (outcome: $OUTCOME)." ;;
@@ -366,7 +412,6 @@ jobs:
           if [ "$FINALIZED_ID" != "$RELEASE_ID" ]; then
             read_back_failed "Finalization did not return the verified release ID $RELEASE_ID."
           fi
-          node .github/scripts/verify-release-assets.mjs public || read_back_failed "Could not verify the public release and its assets."
           echo "outcome=$OUTCOME" >> "$GITHUB_OUTPUT"
 
   publish-homebrew:
