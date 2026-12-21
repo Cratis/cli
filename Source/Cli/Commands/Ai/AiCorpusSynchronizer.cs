@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Cratis.Cli.Commands.Version;
 
 namespace Cratis.Cli.Commands.Ai;
 
@@ -170,13 +171,14 @@ public static class AiCorpusSynchronizer
 
     static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution, AiPluginSelection plugins, List<string> warnings)
     {
-        var (force, operations, writeOnlyProfiles, acceptMovedTags) = execution;
+        var (force, operations, writeOnlyProfiles, acceptMovedTags, runningCliVersion) = execution;
+        runningCliVersion ??= VersionCommand.GetCliVersion();
         var dryRun = operations.DryRun;
         using var journal = AiSyncJournal.Open(projectPath, operations);
         var recovery = journal.Recover(ReadManifest(projectPath));
         if (recovery.Conflicts.Count > 0) return new([], DistinctOrdered(recovery.Conflicts));
         var recorded = recovery.Manifest;
-        CompleteRecovery(projectPath, operations, journal, recovery);
+        CompleteRecovery(projectPath, operations, journal, recovery, runningCliVersion);
 
         var moved = AiPluginTags.Moved(recorded.Plugins, plugins.Installed);
         if (moved.Count > 0 && !acceptMovedTags) return new([], [.. moved.Select(tag => tag.Refusal)], Warnings: warnings);
@@ -237,7 +239,7 @@ public static class AiCorpusSynchronizer
             FileHashVersion = AiInstallationManifest.ByteHashVersion,
             Plugins = plugins.Installed.Length == 0 ? null : plugins.Installed
         };
-        WriteManifest(projectPath, manifest, operations);
+        WriteManifest(projectPath, manifest, recorded, runningCliVersion, operations);
         journal.Complete();
         return new(installer.Actions, [], mcp.Unsupported, installer.Warnings);
     }
@@ -339,17 +341,17 @@ public static class AiCorpusSynchronizer
         operations.WriteAllTextAtomically(path, document.ToJsonString(_serializerOptions));
     }
 
-    static void CompleteRecovery(string projectPath, AiFileOperations operations, AiSyncJournal journal, AiSyncRecovery recovery)
+    static void CompleteRecovery(string projectPath, AiFileOperations operations, AiSyncJournal journal, AiSyncRecovery recovery, string runningCliVersion)
     {
         if (!journal.Pending) return;
 
         // The recovered ownership is made durable before the journal that proves it is removed.
-        if (recovery.Recovered > 0) WriteManifest(projectPath, recovery.Manifest, operations);
+        if (recovery.Recovered > 0) WriteManifest(projectPath, recovery.Manifest, null, runningCliVersion, operations);
         journal.Complete();
     }
 
-    static void WriteManifest(string projectPath, AiInstallationManifest manifest, AiFileOperations operations) =>
-        WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), AiManifestCompatibility.ForWriting(manifest), operations);
+    static void WriteManifest(string projectPath, AiInstallationManifest manifest, AiInstallationManifest? previous, string runningCliVersion, AiFileOperations operations) =>
+        WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), AiManifestCompatibility.ForWriting(manifest, previous, runningCliVersion), operations);
 
     static void WriteJson(string path, object value, AiFileOperations operations)
     {
