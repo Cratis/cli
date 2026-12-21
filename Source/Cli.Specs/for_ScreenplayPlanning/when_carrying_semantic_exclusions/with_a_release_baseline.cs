@@ -13,11 +13,13 @@ namespace Cratis.Cli.for_ScreenplayPlanning.when_carrying_semantic_exclusions;
 public class with_a_release_baseline : for_ScreenplayReleaseBaseline.given.a_release_model
 {
     const string ReviewQuery = "      query AllReviews => ReviewView[]";
+    const string RecordCommand = "      command Record\n        recordId Uuid identifier\n        value String\n        produces Recorded\n          for recordId\n          value = value\n";
     readonly List<ArtifactRenderRequest> _requests = [];
     ScreenplayPlanning _planning = null!;
     ScreenplayRenderPlan _result = null!;
 
-    protected override string ModelSource => Source + "    slice StateView Review\n      event Reviewed\n      readmodel ReviewView\n        reviewId String\n" + ReviewQuery + '\n';
+    protected override string ModelSource => Source.Replace("      event Recorded", RecordCommand + "      event Recorded", StringComparison.Ordinal) +
+        "    slice StateView Review\n      event Reviewed\n      readmodel ReviewView\n        reviewId String\n" + ReviewQuery + '\n';
 
     void Establish()
     {
@@ -48,7 +50,7 @@ public class with_a_release_baseline : for_ScreenplayReleaseBaseline.given.a_rel
 
     async Task Because() => _result = await _planning.Plan(new(_root, "Model", "cratis"), CancellationToken.None);
 
-    [Fact] void should_plan_the_admissible_model() => _result.Success.ShouldBeTrue();
+    [Fact] void should_plan_the_admissible_model() => Assert.True(_result.Success, string.Join(Environment.NewLine, _result.Diagnostics.Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
     [Fact] void should_report_the_exclusion() => _result.Diagnostics.ShouldContain(diagnostic => diagnostic.Code == "CLI-RENDER-037");
     [Fact] void should_check_the_admitted_revisions() => _requests.Single().ReleaseBaseline.Status.ShouldEqual(ReleaseBaselineAssessmentStatus.Checked);
     [Fact] void should_not_report_the_baseline_as_unavailable() => _result.Diagnostics.Select(diagnostic => diagnostic.Code).ShouldNotContain("STAGE-BASELINE-004");
