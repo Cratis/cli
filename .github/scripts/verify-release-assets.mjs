@@ -1,0 +1,135 @@
+// Copyright (c) Cratis. All rights reserved.
+// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { closeSync, createReadStream, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const repo = 'Cratis/cli';
+const signer = `${repo}/.github/workflows/publish-native.yml`;
+const {
+    CRATIS_RELEASE_VERSION: version, RELEASE_ID: id, RELEASE_TAG: tag, RELEASE_COMMIT: commit, RUNNER_TEMP: temp
+} = process.env;
+
+function api(path, ...args) {
+    return JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`, ...args], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']
+    }));
+}
+
+function requireRelease(publicOnly) {
+    const release = api(`releases/${id}`);
+    if (String(release.id) !== id || release.tag_name !== tag) throw new Error(`Release ${id} is not the expected release for ${tag}.`);
+    if (publicOnly && release.draft !== false) throw new Error(`Release ${id} for ${tag} is not public.`);
+    if (typeof release.draft !== 'boolean') throw new Error(`Release ${id} did not report its draft status.`);
+    // A draft may not have a tag ref yet. After publication, check the actual tag target.
+    const target = release.draft ? release.target_commitish : api(`commits/tags/${tag}`).sha;
+    if (target !== commit) throw new Error(`Release ${id} for ${tag} does not point to ${commit}.`);
+}
+
+function requireUploaded({ name, id: assetId, size, state, digest }) {
+    if (state !== 'uploaded') throw new Error(`Release asset ${name} is not uploaded.`);
+    if (![assetId, size].every(value => Number.isSafeInteger(value) && value > 0)) {
+        throw new Error(`Release asset ${name} lacks a valid ID or size.`);
+    }
+    if (digest != null && !/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error(`Release asset ${name} lacks a valid digest.`);
+}
+
+function exactAssets(names) {
+    const assets = api(`releases/${id}/assets`, '--paginate', '--slurp').flat();
+    const byName = new Map();
+    const seenIds = new Set();
+    for (const asset of assets) {
+        if (!names.includes(asset.name)) throw new Error('[extra-asset] Release contains an unexpected asset.');
+        if (byName.has(asset.name) || seenIds.has(asset.id)) throw new Error(`[duplicate-asset] Duplicate asset for ${asset.name}.`);
+        requireUploaded(asset);
+        byName.set(asset.name, asset);
+        seenIds.add(asset.id);
+    }
+    return names.map(name => {
+        if (!byName.has(name)) throw new Error(`[missing-archive] Release ${tag} is missing the uploaded asset ${name}.`);
+        return byName.get(name);
+    });
+}
+
+async function downloadDigest({ id: assetId, name, size }, directory, attest) {
+    const path = join(directory, name);
+    const fd = openSync(path, 'w');
+    try {
+        const result = spawnSync('gh', ['api', `repos/${repo}/releases/assets/${assetId}`, '-H', 'Accept: application/octet-stream'], {
+            stdio: ['ignore', fd, 'inherit']
+        });
+        if (result.status !== 0) throw new Error(`Could not download release asset ${name}.`);
+    } finally {
+        closeSync(fd);
+    }
+    if (statSync(path).size !== size) throw new Error(`[asset-changed] Size of ${name} differs from the release listing.`);
+    if (attest) {
+        execFileSync('gh', ['attestation', 'verify', path, '--repo', repo, '--signer-workflow', signer,
+            '--source-digest', commit, '--deny-self-hosted-runners'], { stdio: 'inherit' });
+    }
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path)) hash.update(chunk);
+    rmSync(path);
+    return `sha256:${hash.digest('hex')}`;
+}
+
+async function record(assets, directory) {
+    const verified = [];
+    for (const asset of assets) {
+        const { name, id: assetId, size, digest } = asset;
+        const sha = await downloadDigest(asset, directory, true);
+        if (digest != null && digest !== sha) throw new Error(`[asset-changed] Digest of ${name} differs from the release listing.`);
+        verified.push({ name, id: assetId, size, digest: sha });
+    }
+    return verified;
+}
+
+async function compare(assets, verified, directory) {
+    for (const [index, asset] of assets.entries()) {
+        const previous = verified[index];
+        if (!previous || !['name', 'id', 'size'].every(key => previous[key] === asset[key])) {
+            throw new Error(`[asset-changed] Asset ${asset.name} differs from the verified release.`);
+        }
+        const digest = asset.digest ?? await downloadDigest(asset, directory, false);
+        if (previous.digest !== digest) throw new Error(`[asset-changed] Digest of ${asset.name} differs from the verified release.`);
+    }
+}
+
+function validateInputs(mode) {
+    if (!['verify', 'recheck', 'public'].includes(mode)) throw new Error('Expected verify, recheck or public as the release gate mode.');
+    if (!temp) throw new Error('RUNNER_TEMP is required to record verified assets.');
+    if (!/^[1-9][0-9]*$/.test(id ?? '')) throw new Error('Expected a positive release ID before verifying release assets.');
+    if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error('Expected a full release commit SHA.');
+    if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-zA-Z.-]+)?$/.test(version ?? '') || tag !== `v${version}`) {
+        throw new Error('Expected the release version and corresponding v-prefixed tag.');
+    }
+}
+
+async function main(mode) {
+    validateInputs(mode);
+    const names = ['osx-arm64.tar.gz', 'osx-x64.tar.gz', 'linux-arm64.tar.gz', 'linux-x64.tar.gz', 'win-arm64.zip', 'win-x64.zip']
+        .map(suffix => `cratis-${version}-${suffix}`);
+    requireRelease(mode === 'public');
+    const assets = exactAssets(names);
+    const manifest = join(temp, 'verified-release-assets.json');
+    const directory = mkdtempSync(join(temp, 'release-assets-'));
+    try {
+        if (mode === 'verify') {
+            writeFileSync(manifest, JSON.stringify(await record(assets, directory)));
+        } else {
+            await compare(assets, JSON.parse(readFileSync(manifest, 'utf8')), directory);
+        }
+    } finally {
+        rmSync(directory, { recursive: true });
+    }
+    console.log(`Checked ${assets.length} release assets for ${tag} (${mode}).`);
+}
+
+try {
+    await main(process.argv[2]);
+} catch (error) {
+    console.error(`::error::${error.message}`);
+    process.exitCode = 1;
+}

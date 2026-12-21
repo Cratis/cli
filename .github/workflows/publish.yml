@@ -69,6 +69,7 @@ jobs:
       publish: ${{ steps.release.outputs.should-publish }}
       prerelease: ${{ steps.release.outputs.prerelease }}
       reason: ${{ steps.release.outputs.reason }}
+      released-tag: ${{ steps.release.outputs.released-tag }}
       tag: ${{ steps.release.outputs.tag }}
       commit: ${{ steps.target.outputs.sha }}
       release-decision: ${{ steps.release.outputs.release-decision }}
@@ -80,10 +81,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Release
         id: release
-        uses: cratis/release-action@df229f9619faf62a42abe2fa8de1552cd1da718e # v1.9.0
+        uses: cratis/release-action@5908711718b18d045eadc98fe754a29cd94ff5f0 # v1.10.0
         with:
           version: ${{ github.event.inputs.version }}
           release-notes: ${{ github.event.inputs.release-notes }}
@@ -95,6 +98,25 @@ jobs:
         run: |
           sha=$(jq -er '.targetCommitish | select(test("^[0-9a-f]{40}$"))' <<< "$CRATIS_RELEASE_ACTION_DECISION") || exit $?
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      # A confirmed public release makes a full rerun a no-op, unless a draft still targets that commit.
+      - name: Reject a remaining draft for an already published commit
+        if: steps.release.outputs.reason == 'already-released' && steps.release.outputs.released-tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASED_TAG: ${{ steps.release.outputs.released-tag }}
+        run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$RELEASED_TAG" --jq .sha)
+          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Could not confirm the commit for the published release tag.'
+            exit 1
+          fi
+          drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp | jq -r --arg commit "$commit" '[.[][] | select(.draft and .target_commitish == $commit) | .id] | join(", ")')
+          if [[ -n "$drafts" ]]; then
+            echo "::error::Unpublished release draft(s) for commit $commit: $drafts. Review the drafts before rerunning."
+            exit 1
+          fi
 
       # Every build embeds the notes of every release up to its own (ReleaseNotes/, see
       # scripts/generate-version-release-notes.mjs), for 'cratis release-notes' and 'cratis update'.
@@ -125,15 +147,15 @@ jobs:
               exit 0
             fi
             git commit -m "Add release notes for $VERSION"
-            if git push origin HEAD:main; then
+            if git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main; then
               exit 0
             fi
             echo "main moved; retrying ($attempt)"
           done
           echo "::warning::Could not commit the release notes for $VERSION to main"
 
-  # Keep this separate from the decision: use "Re-run failed jobs" after an interruption, not a new decision.
-  # If this job retries, finalize returns draft-exists; if it already succeeded, later jobs reuse its outputs.
+  # Use "Re-run failed jobs" after an interruption to reuse the original decision. If this job retries,
+  # finalize returns draft-exists; if it already succeeded, later jobs reuse its outputs.
   # A draft stuck at vX blocks later releases that need that version. Rerun the failed jobs to finish it, or
   # delete the stale draft if abandoning that release. If build artifacts expired, rerun their build jobs.
   draft-release:
@@ -150,7 +172,7 @@ jobs:
     steps:
       - name: Create or reuse the draft
         id: finalize
-        uses: cratis/release-action/finalize@df229f9619faf62a42abe2fa8de1552cd1da718e # v1.9.0
+        uses: cratis/release-action/finalize@5908711718b18d045eadc98fe754a29cd94ff5f0 # v1.10.0
         with:
           release-decision: ${{ needs.release.outputs.release-decision }}
           draft: 'true'
@@ -180,10 +202,10 @@ jobs:
           echo "body=$body" >> "$GITHUB_OUTPUT"
 
   publish:
-    if: needs.release.outputs.publish == 'true'
+    if: needs.release.outputs.publish == 'true' && contains(fromJSON('["published-draft", "already-released"]'), needs.publish-release.outputs.verified-outcome)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: [release, draft-release]
+    needs: [release, draft-release, publish-release]
     env:
       # Shell steps read the version from the environment instead of expanding it into the script.
       # Not named VERSION: MSBuild reads environment variables as properties.
@@ -239,6 +261,36 @@ jobs:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.nupkg" --timeout 900 --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
 
+      # The SDK's pack targets default RepositoryCommit to the SourceLink revision of the checked-out commit.
+      # A push can succeed via --skip-duplicate. Read both package manifests back even on that path.
+      - name: Confirm both NuGet packages belong to the release commit
+        shell: pwsh
+        env:
+          RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
+        run: |
+          $version = $env:CRATIS_RELEASE_VERSION.ToLowerInvariant()
+          if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z.-]+)?$' -or $env:RELEASE_COMMIT -cnotmatch '^[0-9a-f]{40}$') {
+            throw 'Expected a release version and commit before checking NuGet packages.'
+          }
+          foreach ($package in 'cratis.cli', 'cratis.environments') {
+            $uri = "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.nuspec"
+            # Allow time for a newly published package to be indexed. Any other result must be verifiable now.
+            for ($attempt = 1; $attempt -le 31; $attempt++) {
+              $response = Invoke-WebRequest -Uri $uri -MaximumRedirection 0 -SkipHttpErrorCheck -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 20
+              if ($response.StatusCode -ne 404 -or $attempt -eq 31) { break }
+              Start-Sleep -Seconds 10
+            }
+            if ($response.StatusCode -ne 200) {
+              throw "Could not confirm the repository commit for $package $version on nuget.org (HTTP $($response.StatusCode))."
+            }
+            [xml]$nuspec = $response.Content
+            $repositories = $nuspec.SelectNodes("/*[local-name()='package']/*[local-name()='metadata']/*[local-name()='repository']")
+            if ($repositories.Count -ne 1 -or $repositories[0].GetAttribute('commit') -cne $env:RELEASE_COMMIT) {
+              throw "The repository commit for $package $version on nuget.org does not match $env:RELEASE_COMMIT."
+            }
+            Write-Output "Confirmed $package $version at the release commit."
+          }
+
   publish-native:
     if: needs.release.outputs.publish == 'true'
     needs: [release, draft-release]
@@ -262,80 +314,66 @@ jobs:
     needs: [release, draft-release, publish-native]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RELEASE_ID: ${{ needs.draft-release.outputs.id }}
+      RELEASE_TAG: ${{ needs.release.outputs.tag }}
+      RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
+      CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
+    outputs:
+      verified-outcome: ${{ steps.public.outputs.outcome }}
     permissions:
       contents: write
       issues: write
       attestations: read
 
     steps:
+      - name: Checkout the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+          persist-credentials: false
+
       # Verify the bytes from the draft itself, not a build artifact that might differ from the upload.
       # Require provenance for the decided commit from our native workflow on a GitHub-hosted runner.
-      - name: Verify all six attached archives and their provenance
-        shell: bash
+      - name: Verify the exact archive set and its provenance
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.draft-release.outputs.id }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag }}
-          RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
-          CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
-        run: |
-          # Finalize cannot tell an empty release-id from an absent one, so an empty id must never reach it.
-          if [[ ! "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
-            echo "::error::The draft release ID is missing; refusing to verify or publish."
-            exit 1
-          fi
-          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID") || exit $?
-          archives=(
-            "cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz"
-            "cratis-$CRATIS_RELEASE_VERSION-osx-x64.tar.gz"
-            "cratis-$CRATIS_RELEASE_VERSION-linux-arm64.tar.gz"
-            "cratis-$CRATIS_RELEASE_VERSION-linux-x64.tar.gz"
-            "cratis-$CRATIS_RELEASE_VERSION-win-arm64.zip"
-            "cratis-$CRATIS_RELEASE_VERSION-win-x64.zip"
-          )
-          asset_ids=()
-          for archive in "${archives[@]}"; do
-            if ! asset_id=$(jq -er --arg name "$archive" '.assets[] | select(.name == $name and .state == "uploaded") | .id' <<< "$release"); then
-              echo "::error::Release $RELEASE_TAG is missing the uploaded asset $archive."
-              exit 1
-            fi
-            asset_ids+=("$asset_id")
-          done
-          for index in "${!archives[@]}"; do
-            archive="$RUNNER_TEMP/${archives[$index]}"
-            gh api "repos/$GITHUB_REPOSITORY/releases/assets/${asset_ids[$index]}" -H 'Accept: application/octet-stream' > "$archive" || exit $?
-            gh attestation verify "$archive" --repo Cratis/cli \
-              --signer-workflow Cratis/cli/.github/workflows/publish-native.yml \
-              --source-digest "$RELEASE_COMMIT" --deny-self-hosted-runners || exit $?
-          done
+        run: node .github/scripts/verify-release-assets.mjs verify
 
+      - name: Recheck the verified archive set immediately before promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/verify-release-assets.mjs recheck
+
+      # Protect release tag creation, updates and deletions with a repository ruleset. Only promotion
+      # should create release tags, with a scoped bypass for recovery.
       - name: Publish the verified draft
         id: finalize
-        uses: cratis/release-action/finalize@df229f9619faf62a42abe2fa8de1552cd1da718e # v1.9.0
+        uses: cratis/release-action/finalize@5908711718b18d045eadc98fe754a29cd94ff5f0 # v1.10.0
         with:
           release-decision: ${{ needs.release.outputs.release-decision }}
           release-id: ${{ needs.draft-release.outputs.id }}
           draft: 'false'
           close-resolved-issues: 'true'
 
-      # An outcome alone does not prove that this draft went public (another release for the commit also
-      # reports already-released), so read the verified release back by its id before anything points at it.
-      - name: Require the verified draft to be public
+      # Read back the same release by ID before pointing anything at it. The outcome alone is not confirmation.
+      - name: Require the verified draft and assets to be public
+        id: public
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.finalize.outputs.outcome }}
-          RELEASE_ID: ${{ needs.draft-release.outputs.id }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+          FINALIZED_ID: ${{ steps.finalize.outputs.release-id }}
         run: |
           case "$OUTCOME" in
             published-draft|already-released) ;;
             *) echo "::error::Expected the verified draft to be public (outcome: $OUTCOME)."; exit 1 ;;
           esac
-          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID") || exit $?
-          if ! jq -e --arg tag "$RELEASE_TAG" '(.draft | not) and .tag_name == $tag' <<< "$release" > /dev/null; then
-            echo "::error::Release $RELEASE_ID is not public as $RELEASE_TAG (outcome: $OUTCOME); it needs manual attention."
+          if [ "$FINALIZED_ID" != "$RELEASE_ID" ]; then
+            echo "::error::Finalization did not return the verified release ID $RELEASE_ID."
             exit 1
           fi
+          node .github/scripts/verify-release-assets.mjs public || exit $?
+          echo "outcome=$OUTCOME" >> "$GITHUB_OUTPUT"
 
   publish-homebrew:
     name: Publish to Homebrew
@@ -462,7 +500,10 @@ jobs:
     # Only for the reasons that mean something went wrong. Publishing nothing is correct and routine for the
     # others - a commit pushed straight to main, a Dependabot merge, a re-run of a run that already released -
     # and failing on those would make this job noise that everyone learns to ignore.
-    if: always() && needs.release.result == 'success' && contains(fromJSON('["no-label", "error"]'), needs.release.outputs.reason)
+    if: >-
+      always() && needs.release.result == 'success' &&
+      (contains(fromJSON('["no-label", "error"]'), needs.release.outputs.reason) ||
+      (needs.release.outputs.reason == 'already-released' && needs.release.outputs.released-tag == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     needs: [release]
@@ -472,5 +513,9 @@ jobs:
         env:
           REASON: ${{ needs.release.outputs.reason }}
         run: |
+          if [ "$REASON" = 'already-released' ]; then
+            echo "::error::A release exists for this commit, but the release action did not confirm a single published stable tag. If the release is still a draft, use 'Re-run failed jobs' on the original run to reuse its decision."
+            exit 1
+          fi
           echo "::error::Nothing was published and no release was cut (reason: $REASON). For 'no-label', add exactly one of major, minor or patch to the merged pull request, then use 'Re-run all jobs' to get a new decision - see verify-semver-label, which is meant to catch this before the merge."
           exit 1
