@@ -106,17 +106,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASED_TAG: ${{ steps.release.outputs.released-tag }}
-        run: |
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$RELEASED_TAG" --jq .sha)
-          if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-            echo '::error::Could not confirm the commit for the published release tag.'
-            exit 1
-          fi
-          drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp | jq -r --arg commit "$commit" '[.[][] | select(.draft and .target_commitish == $commit) | .id] | join(", ")')
-          if [[ -n "$drafts" ]]; then
-            echo "::error::Unpublished release draft(s) for commit $commit: $drafts. Review the drafts before rerunning."
-            exit 1
-          fi
+        run: node .github/scripts/verify-release-assets.mjs drafts
 
       # Every build embeds the notes of every release up to its own (ReleaseNotes/, see
       # scripts/generate-version-release-notes.mjs), for 'cratis release-notes' and 'cratis update'.
@@ -256,10 +246,11 @@ jobs:
         with:
           user: ${{ secrets.NUGET_USER }}
 
+      # NuGet 11 reads NUGET_API_KEY when --api-key is omitted, keeping the key out of argv.
       - name: Push NuGet packages
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
-        run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.nupkg" --timeout 900 --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+        run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.nupkg" --timeout 900 --source https://api.nuget.org/v3/index.json
 
       # The SDK's pack targets default RepositoryCommit to the SourceLink revision of the checked-out commit.
       # A push can succeed via --skip-duplicate. Read both package manifests back even on that path.
@@ -340,13 +331,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/verify-release-assets.mjs verify
 
+      # Keep the recheck adjacent to promotion. They are not atomic: an edit between the recheck and
+      # finalization may go public. Read-back detects drift after publication; it cannot prevent it.
       - name: Recheck the verified archive set immediately before promotion
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/verify-release-assets.mjs recheck
 
-      # Protect release tag creation, updates and deletions with a repository ruleset. Only promotion
-      # should create release tags, with a scoped bypass for recovery.
       - name: Publish the verified draft
         id: finalize
         uses: cratis/release-action/finalize@5908711718b18d045eadc98fe754a29cd94ff5f0 # v1.10.0
@@ -364,15 +355,18 @@ jobs:
           OUTCOME: ${{ steps.finalize.outputs.outcome }}
           FINALIZED_ID: ${{ steps.finalize.outputs.release-id }}
         run: |
+          read_back_failed() {
+            echo "::error::Release $RELEASE_ID may already be public and needs manual intervention. $1"
+            exit 1
+          }
           case "$OUTCOME" in
             published-draft|already-released) ;;
-            *) echo "::error::Expected the verified draft to be public (outcome: $OUTCOME)."; exit 1 ;;
+            *) read_back_failed "Expected the verified draft to be public (outcome: $OUTCOME)." ;;
           esac
           if [ "$FINALIZED_ID" != "$RELEASE_ID" ]; then
-            echo "::error::Finalization did not return the verified release ID $RELEASE_ID."
-            exit 1
+            read_back_failed "Finalization did not return the verified release ID $RELEASE_ID."
           fi
-          node .github/scripts/verify-release-assets.mjs public || exit $?
+          node .github/scripts/verify-release-assets.mjs public || read_back_failed "Could not verify the public release and its assets."
           echo "outcome=$OUTCOME" >> "$GITHUB_OUTPUT"
 
   publish-homebrew:

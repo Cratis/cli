@@ -10,6 +10,7 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 
 const version = '1.2.3';
+const commit = 'a'.repeat(40);
 const good = {
     draft: true,
     signer: 'Cratis/cli/.github/workflows/publish-native.yml',
@@ -34,9 +35,10 @@ function withGate(context) {
             PATH: `${dir}${delimiter}${process.env.PATH}`,
             RUNNER_TEMP: dir,
             CRATIS_RELEASE_VERSION: version,
-            RELEASE_ID: '123',
+            RELEASE_ID: mode === 'drafts' ? '' : '123',
             RELEASE_TAG: `v${version}`,
-            RELEASE_COMMIT: 'a'.repeat(40),
+            RELEASED_TAG: `v${version}`,
+            RELEASE_COMMIT: commit,
             RELEASE_FIXTURE: JSON.stringify(fixture)
         }
     });
@@ -54,9 +56,36 @@ function reject(result, diagnostic) {
 test('verified archives pass promotion recheck and public read-back', context => {
     const gate = withGate(context);
     accept(gate('verify', good));
-    accept(gate('recheck', good));
+    const selected = { id: 123, draft: true, target_commitish: commit };
+    accept(gate('recheck', { ...good, releasePages: [[selected]] }));
     accept(gate('public', { ...good, draft: false }));
 });
+
+const unrelatedReleases = [
+    { id: 124, draft: false, target_commitish: commit },
+    { id: 125, draft: true, target_commitish: 'b'.repeat(40) }
+];
+
+test('rerun allows public releases and drafts for another commit', context => {
+    accept(withGate(context)('drafts', { releasePages: [unrelatedReleases] }));
+});
+
+const competing = new RegExp(`${commit}: 126\\b`);
+for (const mode of ['drafts', 'recheck']) {
+    for (const [kind, target, diagnostic] of [
+        ['commit SHA', commit, competing],
+        ['branch name', 'release/maintenance+fix', competing],
+        ['tag name', 'stable/v1.2.3#candidate', competing],
+        ['unresolvable ref', 'deleted/ref', /\[unresolved-draft-target\].*\b126\b/]
+    ]) {
+        test(`${mode} rejects a competing draft targeting a ${kind}`, context => {
+            const gate = withGate(context);
+            if (mode === 'recheck') accept(gate('verify', good));
+            const competitor = { id: 126, draft: true, target_commitish: target };
+            reject(gate(mode, { ...good, releasePages: [unrelatedReleases, [competitor]] }), diagnostic);
+        });
+    }
+}
 
 for (const [name, changes, reason] of [
     ['missing archive', { assets: good.assets.slice(1) }, /\[missing-archive\]/],

@@ -8,14 +8,39 @@ import { join } from 'node:path';
 
 const repo = 'Cratis/cli';
 const signer = `${repo}/.github/workflows/publish-native.yml`;
+const commitSha = /^[0-9a-f]{40}$/;
 const {
-    CRATIS_RELEASE_VERSION: version, RELEASE_ID: id, RELEASE_TAG: tag, RELEASE_COMMIT: commit, RUNNER_TEMP: temp
+    CRATIS_RELEASE_VERSION: version, RELEASE_ID: id, RELEASE_TAG: tag, RELEASED_TAG: releasedTag,
+    RELEASE_COMMIT: commit, RUNNER_TEMP: temp
 } = process.env;
 
 function api(path, ...args) {
     return JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${path}`, ...args], {
         encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']
     }));
+}
+
+function resolveCommit(ref, failure) {
+    if (typeof ref !== 'string' || !ref) throw new Error(failure);
+    const result = spawnSync('gh', ['api', `repos/${repo}/commits/${encodeURIComponent(ref)}`, '--jq', '.sha'], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const sha = result.stdout?.trim();
+    if (result.status !== 0 || !commitSha.test(sha)) throw new Error(failure);
+    return sha;
+}
+
+function rejectCompetingDrafts(target, selectedId) {
+    const competing = [];
+    for (const release of api('releases', '--paginate', '--slurp').flat()) {
+        if (release.draft !== true || String(release.id) === selectedId) continue;
+        const sha = resolveCommit(release.target_commitish,
+            `[unresolved-draft-target] Could not resolve the target commit for release draft ${release.id}. Review the draft before rerunning.`);
+        if (sha === target) competing.push(release.id);
+    }
+    if (competing.length) {
+        throw new Error(`Unpublished release draft(s) for commit ${target}: ${competing.join(', ')}. Review the drafts before rerunning.`);
+    }
 }
 
 function requireRelease(publicOnly) {
@@ -98,17 +123,24 @@ async function compare(assets, verified, directory) {
 }
 
 function validateInputs(mode) {
-    if (!['verify', 'recheck', 'public'].includes(mode)) throw new Error('Expected verify, recheck or public as the release gate mode.');
+    if (!['verify', 'recheck', 'public'].includes(mode)) throw new Error('Expected drafts, verify, recheck or public as the release gate mode.');
     if (!temp) throw new Error('RUNNER_TEMP is required to record verified assets.');
     if (!/^[1-9][0-9]*$/.test(id ?? '')) throw new Error('Expected a positive release ID before verifying release assets.');
-    if (!/^[0-9a-f]{40}$/.test(commit ?? '')) throw new Error('Expected a full release commit SHA.');
+    if (!commitSha.test(commit ?? '')) throw new Error('Expected a full release commit SHA.');
     if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-zA-Z.-]+)?$/.test(version ?? '') || tag !== `v${version}`) {
         throw new Error('Expected the release version and corresponding v-prefixed tag.');
     }
 }
 
 async function main(mode) {
+    if (mode === 'drafts') {
+        const failure = 'Could not confirm the commit for the published release tag.';
+        if (!releasedTag) throw new Error(failure);
+        rejectCompetingDrafts(resolveCommit(`tags/${releasedTag}`, failure));
+        return;
+    }
     validateInputs(mode);
+    if (mode === 'recheck') rejectCompetingDrafts(commit, id);
     const names = ['osx-arm64.tar.gz', 'osx-x64.tar.gz', 'linux-arm64.tar.gz', 'linux-x64.tar.gz', 'win-arm64.zip', 'win-x64.zip']
         .map(suffix => `cratis-${version}-${suffix}`);
     requireRelease(mode === 'public');

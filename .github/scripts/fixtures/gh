@@ -13,10 +13,24 @@ function reject(reason) {
     process.exit(1);
 }
 
-if (command === 'api' && subject === release) {
+if (command === 'api' && subject === 'repos/Cratis/cli/releases') {
+    if (!args.includes('--paginate') || !args.includes('--slurp')) reject('fixture: expected a paginated release listing');
+    console.log(JSON.stringify(fixture.releasePages ?? [[]]));
+} else if (command === 'api' && subject === release) {
     console.log(JSON.stringify({ id: 123, tag_name: 'v1.2.3', draft: fixture.draft, target_commitish: process.env.RELEASE_COMMIT }));
 } else if (command === 'api' && subject === 'repos/Cratis/cli/commits/tags/v1.2.3') {
     console.log(JSON.stringify({ sha: process.env.RELEASE_COMMIT }));
+} else if (command === 'api' && subject.startsWith('repos/Cratis/cli/commits/') && args.join(' ') === '--jq .sha') {
+    const targets = {
+        'tags%2Fv1.2.3': process.env.RELEASE_COMMIT,
+        'release%2Fmaintenance%2Bfix': process.env.RELEASE_COMMIT,
+        'stable%2Fv1.2.3%23candidate': process.env.RELEASE_COMMIT,
+        [process.env.RELEASE_COMMIT]: process.env.RELEASE_COMMIT,
+        ['b'.repeat(40)]: 'b'.repeat(40)
+    };
+    const sha = targets[basename(subject)];
+    if (!sha) reject('fixture: unknown commit ref');
+    console.log(sha);
 } else if (command === 'api' && subject === `${release}/assets`) {
     const pages = [fixture.assets.slice(0, 6), fixture.assets.slice(6)];
     console.log(JSON.stringify(args.includes('--paginate') ? pages : pages.slice(0, 1)));
