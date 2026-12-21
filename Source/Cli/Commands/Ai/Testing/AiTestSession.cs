@@ -44,7 +44,7 @@ internal sealed class AiTestSession(IAiTestProcess process, AiTestRedactor redac
         {
             var installation = AiCorpusSynchronizer.Synchronize(workspace, corpus, configuration with { Harnesses = [result.Harness], McpServers = null });
             if (installation.Conflicts.Count > 0) throw new InvalidOperationException($"Installation conflicts: {string.Join(", ", installation.Conflicts)}");
-            var manifest = JsonSerializer.Deserialize<AiInstallationManifest>(File.ReadAllText(Path.Combine(workspace, ".cratis", "ai.manifest.json")))!;
+            var manifest = AiManifestCompatibility.Read(File.ReadAllText(Path.Combine(workspace, ".cratis", "ai.manifest.json")))!;
             return result with { Installed = [.. manifest.Files.Select(file => new AiTestInstalled($".cratis/ai/{file.Destination}", file.Hash))] };
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or JsonException)

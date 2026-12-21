@@ -52,13 +52,7 @@ public static class AiCorpusSynchronizer
     /// <returns>The source revision identity.</returns>
     public static string Revision(string corpusPath)
     {
-        using var process = Process.Start(new ProcessStartInfo("git")
-        {
-            ArgumentList = { "-C", corpusPath, "rev-parse", "HEAD" },
-            RedirectStandardError = true,
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-        });
+        using var process = Process.Start(AiCorpusSource.Git(["-C", corpusPath, "rev-parse", "HEAD"]));
         if (process is not null)
         {
             var revision = process.StandardOutput.ReadToEnd().Trim();
@@ -176,18 +170,19 @@ public static class AiCorpusSynchronizer
 
     static SyncResult Synchronize(string projectPath, string corpusPath, AiConfiguration configuration, AiCorpusExecution execution, AiPluginSelection plugins, List<string> warnings)
     {
-        var (force, operations, writeOnlyProfiles) = execution;
+        var (force, operations, writeOnlyProfiles, acceptMovedTags) = execution;
         var dryRun = operations.DryRun;
         using var journal = AiSyncJournal.Open(projectPath, operations);
         var recovery = journal.Recover(ReadManifest(projectPath));
         if (recovery.Conflicts.Count > 0) return new([], DistinctOrdered(recovery.Conflicts));
         var recorded = recovery.Manifest;
-        if (journal.Pending)
-        {
-            // The recovered ownership is made durable before the journal that proves it is removed.
-            if (recovery.Recovered > 0) WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), recorded, operations);
-            journal.Complete();
-        }
+        CompleteRecovery(projectPath, operations, journal, recovery);
+
+        var moved = AiPluginTags.Moved(recorded.Plugins, plugins.Installed);
+        if (moved.Count > 0 && !acceptMovedTags) return new([], [.. moved.Select(tag => tag.Refusal)], Warnings: warnings);
+        warnings.AddRange(moved.Select(tag => tag.Accepted));
+
+        journal.EnsureLockIgnored();
         corpusPath = AiProjectPaths.PhysicalRoot(corpusPath);
         var requestedProfiles = configuration.Profiles;
         configuration = AiMigrationProfiles.DropRetired(corpusPath, configuration, warnings);
@@ -224,7 +219,7 @@ public static class AiCorpusSynchronizer
         installer.Warnings.AddRange(warnings);
         operations.ReportModeWarning = installer.Warnings.Add;
         if (recovery.Recovered > 0) installer.Actions.Add($"Recovered {recovery.Recovered} completed changes from an interrupted synchronization");
-        journal.Begin([.. installer.PlannedOperations(), .. AiSyncJournal.Instructions(projectPath, projectInstructionsMigration), .. AiSyncJournal.Mcp(mcp.Installed)]);
+        journal.Begin([.. installer.PlannedOperations(), .. AiSyncJournal.Instructions(projectPath, projectInstructionsMigration), .. AiSyncJournal.Mcp(mcp.Installed)], plugins.Installed.Length == 0 ? null : plugins.Installed);
         AiProjectInstructions.Migrate(new DirectoryInfo(projectPath), projectInstructionsMigration, installer.Actions, operations);
 
         var (installed, installedIntegrations) = installer.Apply();
@@ -242,7 +237,7 @@ public static class AiCorpusSynchronizer
             FileHashVersion = AiInstallationManifest.ByteHashVersion,
             Plugins = plugins.Installed.Length == 0 ? null : plugins.Installed
         };
-        WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), manifest, operations);
+        WriteManifest(projectPath, manifest, operations);
         journal.Complete();
         return new(installer.Actions, [], mcp.Unsupported, installer.Warnings);
     }
@@ -316,7 +311,7 @@ public static class AiCorpusSynchronizer
         if (!File.Exists(path)) return new("unknown", [], []);
         try
         {
-            return JsonSerializer.Deserialize<AiInstallationManifest>(File.ReadAllText(path)) ?? throw AiOwnershipPlan.Invalid("manifest", ManifestPath);
+            return AiManifestCompatibility.Read(File.ReadAllText(path)) ?? throw AiOwnershipPlan.Invalid("manifest", ManifestPath);
         }
         catch (JsonException)
         {
@@ -343,6 +338,18 @@ public static class AiCorpusSynchronizer
         operations.CreateDirectoryFor(path);
         operations.WriteAllTextAtomically(path, document.ToJsonString(_serializerOptions));
     }
+
+    static void CompleteRecovery(string projectPath, AiFileOperations operations, AiSyncJournal journal, AiSyncRecovery recovery)
+    {
+        if (!journal.Pending) return;
+
+        // The recovered ownership is made durable before the journal that proves it is removed.
+        if (recovery.Recovered > 0) WriteManifest(projectPath, recovery.Manifest, operations);
+        journal.Complete();
+    }
+
+    static void WriteManifest(string projectPath, AiInstallationManifest manifest, AiFileOperations operations) =>
+        WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), AiManifestCompatibility.ForWriting(manifest), operations);
 
     static void WriteJson(string path, object value, AiFileOperations operations)
     {

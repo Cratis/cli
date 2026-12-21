@@ -470,7 +470,7 @@ Choose these groups for tasks outside Chronicle inspection. Follow each group's 
 
 `cratis specs` runs the specifications a model declares against the Screenplay reference evaluator and reports which ones hold — pass, fail, or unsupported where an outcome would need attached code it never executes. See the [Specs command reference](https://github.com/Cratis/cli/blob/main/Documentation/reference/specs.md).
 
-The CLI bundles Screenplay 4.250.0 and Stage 4.201.1; rendering admits ESM v1 through v32, including Uuid equality and inequality in `require` and `produces when`. `cratis run` uses Cratis Stage's local Docker sandbox to run a supported subset of Screenplay, including ESM v27 composite read-model keys on the `semantic` engine (the default); the deprecated `eventmodel` engine refuses them, logs a startup warning and will be removed in Stage v6. At Stage 4.154.1 `cratis render` reports composite read-model keys with `STAGE-ESM-048` (read models with two or more key parts and projections keyed by `parts`) and `STAGE-ESM-047` (single-instance queries by key parts); ESM v33 and newer are refused with `CLI-RENDER-004`.
+The CLI bundles Screenplay 7.41.0 and Stage 6.71.0; rendering admits ESM v1 through v32 and, above that, exactly v33 through v38, v40, v41, v43 through v49 and v53 through v85, including Uuid equality and inequality in `require` and `produces when`. `cratis run` uses Cratis Stage's local Docker sandbox to run a supported subset of Screenplay, including ESM v27 composite read-model keys on the `semantic` engine (the default); the deprecated `eventmodel` engine refuses them, logs a startup warning and will be removed in Stage v6. `cratis render` renders composite read-model keys for scoped `from` and remove-with projections, reports other composite shapes with `STAGE-ESM-048` and single-instance queries by key parts with `STAGE-ESM-047`; every other ESM version is refused with `CLI-RENDER-004`.
 
 Rendering also covers resolved C# command and concept rule bodies returning `bool` or yielding validation messages, validation rules on generated concepts and v18 query rejection specifications, event sources, streams, routed commands and policy negation, and carries authored `description` and event `documentation` into XML doc comments. ESM v16 keeps an event's stored type name through its `id` pin when you rename it. Every render checks existing event type ids before publication and refuses changes or unreadable ids with `CLI-RENDER-016` and `STAGE-EVENT-002`.
 
@@ -501,14 +501,15 @@ For the documented command groups and their workflows, return to the [canonical 
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | Homebrew | Available | Available | Not available |
-| Native binary | `osx-arm64`, `osx-x64` | `linux-arm64`, `linux-x64` | Not available |
+| Native binary | `osx-arm64`, `osx-x64` | `linux-arm64`, `linux-x64` | `win-arm64`, `win-x64` |
 | .NET global tool | Package available | Package available | Package available |
 | Completion script | bash, zsh, fish | bash, zsh, fish | PowerShell |
 
 > [!NOTE]
-> **There is no native Windows binary.** Current native release assets cover macOS and Linux on
-> arm64 and x64. On Windows, install the .NET global tool. The repository's current CI exercises
-> Ubuntu and macOS; verify Windows behavior for the exact version and workflow you adopt.
+> **Windows native binaries ship as release assets only.** Each release attaches
+> `cratis-<version>-win-x64.zip` and `cratis-<version>-win-arm64.zip`, each with `cratis.exe` at the root;
+> unpack one into a directory on your `PATH`. There is no Windows package manager channel yet, so the
+> .NET global tool remains the recommended way to install and update on Windows.
 
 ## Development
 

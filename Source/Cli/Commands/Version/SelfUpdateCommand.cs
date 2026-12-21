@@ -7,6 +7,7 @@ using Cratis.Cli.Commands.ReleaseNotes;
 using Cratis.Cli.Commands.Run;
 using Cratis.Cli.Templates;
 using Cratis.Templating.PostActions;
+using NuGet.Versioning;
 
 namespace Cratis.Cli.Commands.Version;
 
@@ -79,9 +80,16 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
             }
         }
 
+        if (strategy is CliUpdateStrategy.Winget or CliUpdateStrategy.Chocolatey &&
+            settings.TargetVersion is not null && !NuGetVersion.TryParse(settings.TargetVersion, out _))
+        {
+            OutputFormatter.WriteError(format, "Invalid target version", "Specify a NuGet version such as 1.2.3, or omit --version to update to the latest version", ExitCodes.ValidationErrorCode);
+            return ExitCodes.ValidationError;
+        }
+
         if (strategy is not (CliUpdateStrategy.DotNetTool or CliUpdateStrategy.Homebrew))
         {
-            var instructions = CliUpdate.GetManualUpdateInstructions(strategy) ?? "Manual update required.";
+            var instructions = CliUpdate.GetManualUpdateInstructions(strategy, settings.TargetVersion) ?? "Manual update required.";
             var manualStageImageResult = await UpdateStageImageIfPresent();
             var manualBuilderImageResults = await UpdateBuilderImagesIfPresent();
             var manualTemplatesResult = await RefreshTemplates(currentVersion);

@@ -15,7 +15,7 @@ public class from_authored_vogen_metadata : given.a_vogen_critter_stack_applicat
     [Fact] void should_generate_the_generic_vogen_concept() => _result.Source.ShouldContain("concept OrderId : Uuid");
     [Fact] void should_generate_the_non_generic_vogen_concept() => _result.Source.ShouldContain("concept CustomerCode : String");
     [Fact] void should_keep_critter_stack_command_evidence_separate() => _result.Source.ShouldContain("command PlaceOrder");
-    [Fact] void should_use_critter_stack_persistence_evidence_for_identity() => _result.Source.ShouldContain("id OrderId");
+    [Fact] void should_use_critter_stack_persistence_evidence_for_identity() => _result.Source.ShouldContain("OrderId identifier");
     [Fact]
     void should_keep_document_and_unlowered_aggregate_evidence_separate() => _result.Diagnostics.Select(diagnostic => diagnostic.Code).ShouldContainOnly(
         "MARTEN0003",

@@ -26,8 +26,17 @@ public class AiSettings : GlobalSettings
     public bool DryRun { get; set; }
 }
 
+/// <summary>Settings used to install or update Cratis AI content.</summary>
+public class AiSynchronizeSettings : AiSettings
+{
+    /// <summary>Gets or sets whether to accept new commits for moved plugin tags.</summary>
+    [Description("Take a plugin's new content when its tag now points to a different commit than the one installed. Without it such a run stops and writes nothing")]
+    [CommandOption("--accept-moved-tags")]
+    public bool AcceptMovedTags { get; set; }
+}
+
 /// <summary>Settings used to create a Cratis AI configuration.</summary>
-public class AiInstallSettings : AiSettings
+public class AiInstallSettings : AiSynchronizeSettings
 {
     /// <summary>Gets or sets selected harnesses as a comma-separated list.</summary>
     [Description("Which AI tools get an adapter: claude, codex, copilot, cursor, opencode, pi. Adding one you do not use is harmless. Required unless prompted interactively")]

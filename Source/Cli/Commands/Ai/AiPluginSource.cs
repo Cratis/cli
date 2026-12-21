@@ -45,14 +45,7 @@ internal static class AiPluginSource
         HashSet<string> links = [with(StringComparer.OrdinalIgnoreCase)];
         if (plugin.IsLocal) return links;
 
-        var start = new ProcessStartInfo("git")
-        {
-            ArgumentList = { "-C", checkout, "ls-files", "--stage", "-z" },
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not inspect plugin '{plugin.Name}'.");
+        using var process = Process.Start(AiCorpusSource.Git(["-C", checkout, "ls-files", "--stage", "-z"])) ?? throw new InvalidOperationException($"Could not inspect plugin '{plugin.Name}'.");
         var error = process.StandardError.ReadToEndAsync();
         var index = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
