@@ -39,8 +39,8 @@ on:
   # Releasing on push rather than on the pull_request closed event is deliberate. A pull request from a fork
   # runs with a read-only GITHUB_TOKEN and no secrets even on merge, so it cannot create the release or reach
   # the publishing credentials - which is how a merged, labeled fork contribution silently released nothing.
-  # A push to main always runs with a full-permission token, and the release action finds the merged pull
-  # request and its label from the commit.
+  # A push to main lets the release job use its explicitly granted write permissions, and the release action
+  # finds the merged pull request and its label from the commit.
   #
   # The paths filter stays. On its own the label is gate enough - but verify-published below turns an
   # unlabeled merge into a failure, and a documentation-only pull request carries no label by design. Without
@@ -58,10 +58,7 @@ on:
       # PR #122 was labeled patch for exactly that reason and silently released nothing.
       - "README.md"
 
-permissions:
-  contents: write
-  packages: write
-  id-token: write
+permissions: {}
 
 jobs:
   release:
@@ -76,8 +73,6 @@ jobs:
     permissions:
       issues: write
       contents: write
-      # Required for NuGet trusted publishing using OIDC tokens
-      id-token: write
 
     steps:
       - name: Checkout code
