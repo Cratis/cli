@@ -279,6 +279,11 @@ jobs:
           RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
           CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
         run: |
+          # Finalize cannot tell an empty release-id from an absent one, so an empty id must never reach it.
+          if [[ ! "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::The draft release ID is missing; refusing to verify or publish."
+            exit 1
+          fi
           release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID") || exit $?
           archives=(
             "cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz"
