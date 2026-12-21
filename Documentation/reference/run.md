@@ -50,7 +50,7 @@ is reported as a refusal instead of a ready session.
 
 | Option | Description |
 |---|---|
-| `--tag <TAG>` | The `cratis/stage` image tag to run. Default: `6.71.0`, the Stage version this CLI renders with. |
+| `--tag <TAG>` | The `cratis/stage` image tag to run. Default: `6.79.0`, the Stage version this CLI renders with. |
 | `--stage-setting <KEY=VALUE>` | Set Stage configuration; repeat for multiple settings. Keys are colon-separated and relative to `Stage`, for example `Sandbox:Users=true`. Passed as container environment variables, not shell text. Not for secrets. |
 | `--engine <ENGINE>` | Runtime engine: `semantic` (default) or `eventmodel` (deprecated explicit fallback), case-insensitive. A refusal never switches engines. See [Runtime engines](#runtime-engines). |
 | `--sample-data [PACK]` | Seed user-authored sample data into the disposable semantic sandbox. Off by default. Without `PACK`, use the first UI profile's bindings, then active pack. An explicit pack name or id overrides both. |
@@ -63,7 +63,7 @@ is reported as a refusal instead of a ready session.
 | `--auth-port <PORT>` | Host port to publish AuthProxy on when the model declares `authentication`. This is the address to open. Default: `8080`. |
 | `--lobby-port <PORT>` | Host port the onboarding lobby is reached on when the model declares `onboarding`. Default: `8081`. |
 | `--authproxy-tag <TAG>` | The `cratis/authproxy` image tag. Default: `latest`. |
-| `--ante-tag <TAG>` | The `ghcr.io/cratis/ante` image tag. Default: `1.6.0`. |
+| `--ante-tag <TAG>` | The `ghcr.io/cratis/ante` image tag. Default: `3.2.1`. |
 | `--detach` | Wait until the Stage is ready, print its addresses and the container name, then exit with the sandbox left running. Stop it with [`cratis stop`](stop.md). Refused (exit code `5`) for models with `authentication`, `onboarding`, extensions or `--sample-data`, because the files and containers those need are removed when the command ends. See [Running in the background](#running-in-the-background). |
 | `--timeout <SECONDS>` | Seconds to wait for the Stage to become ready before it is stopped and the command exits with a server error. Default: `300` with `--detach`; a foreground run waits indefinitely unless you pass it. With `--detach`, pulling the image is not counted. |
 | `--verbose` | Stream the container's output instead of showing startup progress, and list every runtime refusal after its grouped summary. With authentication, every container's output is streamed, each line led by the container's role. JSON formats keep container output captured. |
@@ -227,11 +227,13 @@ A secret that needs the passphrase is unlocked as for `cratis config`: `CRATIS_P
 | `cratis-stage-<id>` | always | The Stage, as before. Its ports are published on `127.0.0.1` only, since the Stage on its own trusts every caller. It is given `CRATIS_ENVIRONMENT`, `CRATIS_SECRETS_DIRECTORY` and `CRATIS_CHRONICLE_CONNECTION_STRING_FILE`, and the event store is named `Application`. Behind AuthProxy it also gets `Stage__Sandbox__ForwardedIdentity=true`, so the sandbox trusts the identity AuthProxy forwards instead of playing a persona. |
 | `cratis-authproxy-<id>` | model has `authentication` | `cratis/authproxy`, configured from the model's providers and the environment through AuthProxy's [application contract](https://github.com/Cratis/AuthProxy/blob/main/Documentation/configuration/application-contract.md), with `Development` on. Published on `127.0.0.1:<--auth-port>`; it routes to the Stage. This is the application's address. |
 | `cratis-mongo-<id>` | model has `onboarding` | `mongo:8`, the database Ante keeps invitation state in. |
-| `cratis-ante-<id>` | model has `onboarding` | `ghcr.io/cratis/ante`, the application's own Ante, in development mode, connected to the Stage's Chronicle and wired to AuthProxy. It shares AuthProxy's network stack, so AuthProxy reaches it on loopback - the only form of plain HTTP its contract accepts - and nothing else can. The lobby is reached through AuthProxy on `127.0.0.1:<--lobby-port>`, on the same host name as the application so one sign-in serves both. |
+| `cratis-ante-<id>` | model has `onboarding` | `ghcr.io/cratis/ante:3.2.1`, the application's own Ante, in development mode, connected to the Stage's Chronicle and wired to AuthProxy. It shares AuthProxy's network stack, so AuthProxy reaches it on loopback - the only form of plain HTTP its contract accepts - and nothing else can. The lobby is reached through AuthProxy on `127.0.0.1:<--lobby-port>`, on the same host name as the application so one sign-in serves both. |
 
 Register `http://localhost:<--auth-port>/signin-<identity in lowercase>` with each identity provider as its callback, for example `http://localhost:8080/signin-github`.
 
-With `onboarding`, Ante is configured from the model: the signup outcome, the invitation types, the personas an invitation may grant, and the legal terms files, which are resolved relative to the model's folder and mounted read-only. A legal file that does not exist stops the run before Docker starts. Invitation signing keys are generated by Ante into a folder that lives only for the run. AuthProxy signs its assertions with a key pair generated for the run, so nothing signed by one run is trusted by another.
+With `onboarding`, Stage addresses invitations to `application.lobby`, the audience Ante listens on. Ante sends replies to `application.operator` when the request does not name a reply audience. Both names come from the sandbox's `Application` event store.
+
+Ante is configured from the model: the signup outcome, the invitation types, the personas an invitation may grant, and the legal terms files, which are resolved relative to the model's folder and mounted read-only. A legal file that does not exist stops the run before Docker starts. Invitation signing keys are generated by Ante into a folder that lives only for the run. AuthProxy signs its assertions with a key pair generated for the run, so nothing signed by one run is trusted by another.
 
 **An invitation is accepted only with a sign-in that sends a verified email.** Ante requires evidence of the invited email address (`Ante__Invitations__Exchange__RequireRecipientEmailEvidence`), so AuthProxy binds each invitation to its recipient (`Cratis__AuthProxy__Invite__RequireVerifiedEmail`): the provider must report exactly one verified email, equal to the invited address. An OpenID Connect provider reports it through `email_verified`; for GitHub, AuthProxy asks GitHub's email endpoint for the account's verified primary address. An invitee whose provider reports no verified email, or a different one, is refused.
 
@@ -451,7 +453,7 @@ The first failing step ends the verification; later steps are reported as
   "exitCode": 5,
   "durationMs": 9120,
   "timeoutSeconds": 300,
-  "stage": { "image": "cratis/stage:6.71.0", "engine": "semantic", "container": "cratis-stage-a1b2c3d4", "api": "http://localhost:51234" },
+  "stage": { "image": "cratis/stage:6.79.0", "engine": "semantic", "container": "cratis-stage-a1b2c3d4", "api": "http://localhost:51234" },
   "steps": [
     { "name": "compile", "status": "passed", "ok": true, "durationMs": 40 },
     { "name": "ready", "status": "failed", "ok": false, "durationMs": 8000,

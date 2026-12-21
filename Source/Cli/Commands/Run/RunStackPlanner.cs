@@ -122,6 +122,11 @@ public static partial class RunStackPlanner
             new("Stage__Sandbox__ForwardedIdentity", "true")
         ];
         List<ContainerMount> mounts = [new(Path.Combine(input.RunDirectory, "stage", "secrets"), SecretsPath), new(Path.Combine(input.RunDirectory, "stage", "chronicle-connection-string"), "/run/cratis/chronicle-connection-string")];
+        if (onboarding)
+        {
+            environment.Add(new(LobbyAudienceSetting, LobbyAudience));
+        }
+
         if (onboarding && !input.Environment.HasMailServer)
         {
             environment.Add(new("CRATIS_MAIL_PICKUP_FOLDER", "/run/cratis-mail"));
