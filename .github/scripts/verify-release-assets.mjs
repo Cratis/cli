@@ -109,6 +109,26 @@ function exactAssets(names) {
     });
 }
 
+function hasArchiveSubject(result, name, sha256) {
+    const subjects = result?.verificationResult?.statement?.subject;
+    return Array.isArray(subjects) && subjects.some(subject => subject?.name === name && subject?.digest?.sha256 === sha256);
+}
+
+function verifyAttestation(path, name, sha256) {
+    const output = execFileSync('gh', ['attestation', 'verify', path, '--repo', repo, '--signer-workflow', signer,
+        '--source-digest', commit, '--deny-self-hosted-runners', '--format', 'json'], {
+        encoding: 'utf8', maxBuffer, stdio: ['ignore', 'pipe', 'inherit']
+    });
+    let results;
+    try {
+        results = JSON.parse(output);
+    } catch {
+        throw new Error(`[invalid-attestation-output] Attestation verification for ${name} returned invalid JSON.`);
+    }
+    const matches = Array.isArray(results) && results.some(result => hasArchiveSubject(result, name, sha256));
+    if (!matches) throw new Error(`[attestation-subject-mismatch] Attestation for ${name} does not name that archive.`);
+}
+
 async function downloadDigest({ id: assetId, name, size }, directory, attest) {
     const path = join(directory, name);
     const fd = openSync(path, 'w');
@@ -121,14 +141,12 @@ async function downloadDigest({ id: assetId, name, size }, directory, attest) {
         closeSync(fd);
     }
     if (statSync(path).size !== size) throw new Error(`[asset-changed] Size of ${name} differs from the release listing.`);
-    if (attest) {
-        execFileSync('gh', ['attestation', 'verify', path, '--repo', repo, '--signer-workflow', signer,
-            '--source-digest', commit, '--deny-self-hosted-runners'], { maxBuffer, stdio: 'inherit' });
-    }
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path)) hash.update(chunk);
+    const sha256 = hash.digest('hex');
+    if (attest) verifyAttestation(path, name, sha256);
     rmSync(path);
-    return `sha256:${hash.digest('hex')}`;
+    return `sha256:${sha256}`;
 }
 
 async function record(assets, directory) {

@@ -2,6 +2,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+const { createHash } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { basename } = require('node:path');
 const fixture = JSON.parse(process.env.RELEASE_FIXTURE);
@@ -69,6 +70,11 @@ if (command === 'api' && subject === 'repos/Cratis/cli/releases') {
         option('--source-digest') !== process.env.RELEASE_COMMIT) reject('fixture: invalid verification request');
     if (option('--signer-workflow') && option('--signer-workflow') !== fixture.signer) reject('wrong-signer-workflow');
     if (flags.includes('--deny-self-hosted-runners') && fixture.selfHosted) reject('self-hosted-runner');
+    if (option('--format') === 'json') {
+        const sha256 = createHash('sha256').update(asset.bytes).digest('hex');
+        const subject = asset.attestationSubjects ?? [{ name: asset.name, digest: { sha256 } }];
+        console.log(asset.attestationOutput ?? JSON.stringify([{ verificationResult: { statement: { subject } } }]));
+    }
 } else {
     reject('fixture: unexpected gh invocation');
 }

@@ -53,6 +53,31 @@ function reject(result, diagnostic) {
     assert.match(result.stderr, diagnostic);
 }
 
+for (const [scenario, includeExpectedName] of [
+    ['attested under another name', false],
+    ['attested under the expected name only for a different digest', true]
+]) {
+    test(`verification rejects a swapped-platform archive ${scenario}`, context => {
+        const mac = good.assets[0];
+        const linux = good.assets.find(asset => asset.name === `cratis-${version}-linux-x64.tar.gz`);
+        const sha256 = createHash('sha256').update(mac.bytes).digest('hex');
+        const attestationSubjects = [{ name: mac.name, digest: { sha256 } }];
+        if (includeExpectedName) {
+            attestationSubjects.push({ name: linux.name, digest: { sha256: linux.digest.slice('sha256:'.length) } });
+        }
+        const assets = good.assets.map(asset => asset === linux ? {
+            ...asset, bytes: mac.bytes, size: mac.size, digest: `sha256:${sha256}`, attestationSubjects
+        } : asset);
+        reject(withGate(context)('verify', { ...good, assets }), /\[attestation-subject-mismatch\]/);
+    });
+}
+
+test('verification fails closed when attestation output is not JSON', context => {
+    const [first, ...rest] = good.assets;
+    const assets = [{ ...first, attestationOutput: '{' }, ...rest];
+    reject(withGate(context)('verify', { ...good, assets }), /\[invalid-attestation-output\]/);
+});
+
 test('verified archives pass promotion recheck and public read-back', context => {
     const gate = withGate(context);
     accept(gate('verify', good));
