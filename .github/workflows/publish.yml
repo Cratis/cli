@@ -134,7 +134,8 @@ jobs:
 
   # Keep this separate from the decision: use "Re-run failed jobs" after an interruption, not a new decision.
   # If this job retries, finalize returns draft-exists; if it already succeeded, later jobs reuse its outputs.
-  # If build artifacts have expired, rerun their build jobs in this run to regenerate them before publication.
+  # A draft stuck at vX blocks later releases that need that version. Rerun the failed jobs to finish it, or
+  # delete the stale draft if abandoning that release. If build artifacts expired, rerun their build jobs.
   draft-release:
     if: needs.release.outputs.publish == 'true'
     needs: [release]
@@ -251,6 +252,7 @@ jobs:
       version: ${{ needs.release.outputs.version }}
       tag: ${{ needs.release.outputs.tag }}
       commit: ${{ needs.release.outputs.commit }}
+      release-id: ${{ needs.draft-release.outputs.id }}
       release-body: ${{ needs.draft-release.outputs.body }}
 
   publish-release:
@@ -267,13 +269,14 @@ jobs:
 
     steps:
       # Verify the bytes from the draft itself, not a build artifact that might differ from the upload.
-      # gh attestation verify checks the file digest and validates provenance from our native workflow.
+      # Require provenance for the decided commit from our native workflow on a GitHub-hosted runner.
       - name: Verify all six attached archives and their provenance
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft-release.outputs.id }}
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
           CRATIS_RELEASE_VERSION: ${{ needs.release.outputs.version }}
         run: |
           release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID") || exit $?
@@ -296,7 +299,9 @@ jobs:
           for index in "${!archives[@]}"; do
             archive="$RUNNER_TEMP/${archives[$index]}"
             gh api "repos/$GITHUB_REPOSITORY/releases/assets/${asset_ids[$index]}" -H 'Accept: application/octet-stream' > "$archive" || exit $?
-            gh attestation verify "$archive" --repo Cratis/cli --signer-workflow Cratis/cli/.github/workflows/publish-native.yml || exit $?
+            gh attestation verify "$archive" --repo Cratis/cli \
+              --signer-workflow Cratis/cli/.github/workflows/publish-native.yml \
+              --source-digest "$RELEASE_COMMIT" --deny-self-hosted-runners || exit $?
           done
 
       - name: Publish the verified draft

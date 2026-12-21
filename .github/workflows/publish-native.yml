@@ -15,6 +15,10 @@ on:
         description: 'Decided commit SHA'
         required: true
         type: string
+      release-id:
+        description: 'Draft release ID'
+        required: true
+        type: string
       release-body:
         description: 'JSON-encoded draft release body'
         required: true
@@ -394,14 +398,30 @@ jobs:
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release-id }}
         run: |
-          $isDraft = gh release view $env:CRATIS_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft
+          if ($env:RELEASE_ID -notmatch '^[0-9]+$') { throw 'Expected a numeric draft release ID.' }
+          $endpoint = "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          $json = gh api $endpoint
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($isDraft -ne 'true') { throw "Refusing to replace assets on public release $env:CRATIS_RELEASE_TAG." }
-          gh release upload $env:CRATIS_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --clobber `
-            "./artifacts/cratis-win-x64/cratis-$env:CRATIS_RELEASE_VERSION-win-x64.zip" `
+          $release = $json | ConvertFrom-Json
+          if ($release.draft -ne $true) { throw "Refusing to replace assets on public release $env:CRATIS_RELEASE_TAG." }
+
+          $archives = @(
+            "./artifacts/cratis-win-x64/cratis-$env:CRATIS_RELEASE_VERSION-win-x64.zip"
             "./artifacts/cratis-win-arm64/cratis-$env:CRATIS_RELEASE_VERSION-win-arm64.zip"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          )
+          # Keep --clobber semantics on the same draft: replace only our filenames, including incomplete uploads.
+          foreach ($archive in $archives) {
+            $name = Split-Path -Leaf $archive
+            foreach ($asset in ($release.assets | Where-Object name -CEQ $name)) {
+              gh api --method DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset.id)" --silent
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            gh api --method POST "https://uploads.github.com/$endpoint/assets" --raw-field "name=$name" `
+              -H 'Content-Type: application/octet-stream' --input $archive --silent
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Generate WinGet manifests and Chocolatey package
         env:
@@ -451,18 +471,39 @@ jobs:
           pattern: cratis-{osx,linux}-*
           path: ./artifacts
 
-      # gh finds drafts by pending tag with the authenticated token and never creates a release on upload.
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release-id }}
         run: |
-          is_draft=$(gh release view "$CRATIS_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) || exit $?
-          if [[ "$is_draft" != true ]]; then
+          if [[ ! "$RELEASE_ID" =~ ^[0-9]+$ ]]; then
+            echo '::error::Expected a numeric draft release ID.'
+            exit 1
+          fi
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          release=$(gh api "$endpoint") || exit $?
+          if ! jq -e '.draft == true' <<< "$release" > /dev/null; then
             echo "::error::Refusing to replace assets on public release $CRATIS_RELEASE_TAG."
             exit 1
           fi
-          gh release upload "$CRATIS_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            "./artifacts/cratis-osx-arm64/cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz" \
-            "./artifacts/cratis-osx-x64/cratis-$CRATIS_RELEASE_VERSION-osx-x64.tar.gz" \
-            "./artifacts/cratis-linux-x64/cratis-$CRATIS_RELEASE_VERSION-linux-x64.tar.gz" \
+
+          archives=(
+            "./artifacts/cratis-osx-arm64/cratis-$CRATIS_RELEASE_VERSION-osx-arm64.tar.gz"
+            "./artifacts/cratis-osx-x64/cratis-$CRATIS_RELEASE_VERSION-osx-x64.tar.gz"
+            "./artifacts/cratis-linux-x64/cratis-$CRATIS_RELEASE_VERSION-linux-x64.tar.gz"
             "./artifacts/cratis-linux-arm64/cratis-$CRATIS_RELEASE_VERSION-linux-arm64.tar.gz"
+          )
+          # Keep --clobber semantics on the same draft: replace only our filenames, including incomplete uploads.
+          for archive in "${archives[@]}"; do
+            if [[ ! -f "$archive" ]]; then
+              echo "::error::Missing archive $archive."
+              exit 1
+            fi
+            name=${archive##*/}
+            asset_id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' <<< "$release") || exit $?
+            if [[ -n "$asset_id" ]]; then
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" --silent || exit $?
+            fi
+            gh api --method POST "https://uploads.github.com/$endpoint/assets" --raw-field "name=$name" \
+              -H 'Content-Type: application/octet-stream' --input "$archive" --silent || exit $?
+          done
