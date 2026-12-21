@@ -275,9 +275,9 @@ jobs:
           foreach ($package in 'cratis.cli', 'cratis.environments') {
             $uri = "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.nuspec"
             # Allow time for a newly published package to be indexed. Any other result must be verifiable now.
-            for ($attempt = 1; $attempt -le 31; $attempt++) {
+            for ($attempt = 1; $attempt -le 91; $attempt++) {
               $response = Invoke-WebRequest -Uri $uri -MaximumRedirection 0 -SkipHttpErrorCheck -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 20
-              if ($response.StatusCode -ne 404 -or $attempt -eq 31) { break }
+              if ($response.StatusCode -ne 404 -or $attempt -eq 91) { break }
               Start-Sleep -Seconds 10
             }
             if ($response.StatusCode -ne 200) {
@@ -309,7 +309,7 @@ jobs:
 
   publish-release:
     # Require successful completion of the entire native workflow, including both upload jobs. A failed,
-    # cancelled or skipped prerequisite must not publish. NuGet does not attach or attest release assets.
+    # cancelled or skipped prerequisite must not publish. NuGet publishes only after this job confirms promotion.
     if: needs.release.outputs.publish == 'true'
     needs: [release, draft-release, publish-native]
     runs-on: ubuntu-latest
@@ -514,7 +514,7 @@ jobs:
           REASON: ${{ needs.release.outputs.reason }}
         run: |
           if [ "$REASON" = 'already-released' ]; then
-            echo "::error::A release exists for this commit, but the release action did not confirm a single published stable tag. If the release is still a draft, use 'Re-run failed jobs' on the original run to reuse its decision."
+            echo "::error::A release exists for this commit, but the release action did not confirm a single published stable tag. If the release is still a draft, publish it from the run that created it (Re-run failed jobs there) or delete the draft, then re-run."
             exit 1
           fi
           echo "::error::Nothing was published and no release was cut (reason: $REASON). For 'no-label', add exactly one of major, minor or patch to the merged pull request, then use 'Re-run all jobs' to get a new decision - see verify-semver-label, which is meant to catch this before the merge."
