@@ -46,6 +46,7 @@ public class and_printing_a_text_report : given.a_generate_screenplay_command_wi
         var output = _consoleOutput.ToString();
         output.ShouldContain(Detail);
         output.ShouldNotContain(_folder);
+        output.ShouldNotContain("Screenplay generated");
         _standardOutput.ToArray().ShouldBeEmpty();
     }
 }
