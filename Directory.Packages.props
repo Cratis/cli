@@ -3,7 +3,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CratisArcScreenplayVersion>25.4.0</CratisArcScreenplayVersion>
-    <CratisCritterStackScreenplayVersion>0.35.0</CratisCritterStackScreenplayVersion>
+    <CratisCritterStackScreenplayVersion>0.36.0</CratisCritterStackScreenplayVersion>
     <CratisScreenplayGenerationVersion>0.45.3</CratisScreenplayGenerationVersion>
     <CratisPrologueVersion>3.3.0</CratisPrologueVersion>
     <ScreenplayVersion Condition="'$(ScreenplayVersion)' == ''">7.41.0</ScreenplayVersion>
