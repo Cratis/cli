@@ -17,6 +17,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 [CliExample("screenplay", "generate", "--modules-from-namespace-roots", "--skip-segments", "1")]
 [LlmOption("[PATH]", "string", "Solution (.slnx, .sln, .slnf), project (.csproj), or folder to read. Defaults to the current directory, searching upwards for a solution or project.")]
 [LlmOption("--file", "string", "File to write the generated Screenplay to. Writes to standard output when not given.")]
+[LlmOption("--report", "bool", "Write the generation report to standard output instead of the summary. Requires --file and a Marten or Critter Stack source. JSON formats emit canonical bytes. --quiet requires an explicit JSON format with --report.")]
 [LlmOption("--report-file", "string", "File to write the canonical JSON generation report to. Supported by Marten and Critter Stack. Must differ from --file.")]
 [LlmOption("--provider", "string", "Source framework provider: auto, arc, marten, or critter-stack.")]
 [LlmOption("--framework", "string", "Target framework to load from multi-targeted projects. Required when any application project targets several frameworks.")]
@@ -26,7 +27,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 [LlmOption("--skip-segments", "int", "Number of leading namespace segments to skip when inferring features and slices.")]
 [LlmOption("--modules-from-namespace-roots", "bool", "Name the module of each feature after the outermost segment of its namespace, instead of placing every feature in one module. Combine with --skip-segments when every slice shares a root namespace.")]
 [LlmOption("--authoring-only-constructs", "bool", "With Arc, emit constructs not yet executable (operations, routes, reads). The document then has no executable model (PLAY0800); intended for extraction and review. Defaults to false.")]
-[LlmOutputAdvice("json-compact", "The .play document always goes to standard output verbatim; the format only shapes the summary and the diagnostics, and json-compact makes the diagnostics machine-readable on standard error.")]
+[LlmOutputAdvice("json-compact", "Without --file, the .play document goes to standard output verbatim. With --file and --report, standard output is the generation report instead of the summary (canonical JSON bytes in JSON formats). json-compact makes the diagnostics machine-readable on standard error.")]
 [LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings>
 {
@@ -45,7 +46,7 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
     /// Initializes a new instance of the <see cref="GenerateScreenplayCommand"/> class.
     /// </summary>
     /// <param name="generation">The generation to produce the Screenplay with.</param>
-    /// <param name="standardOutput">Opens the stream the document is written to when no file is given.</param>
+    /// <param name="standardOutput">Opens the stream for the document or canonical report bytes on standard output.</param>
     internal GenerateScreenplayCommand(IScreenplayGeneration generation, Func<Stream> standardOutput)
     {
         _generation = generation;
@@ -69,7 +70,7 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
             return ExitCodes.NotFound;
         }
 
-        var options = settings.ToGenerationOptions() with { IncludeReport = settings.ReportFile is not null };
+        var options = settings.ToGenerationOptions() with { IncludeReport = settings.Report || settings.ReportFile is not null };
         var generated = await _generation.Generate(
             target.Path!, options, message => ScreenplayGenerationStage.Write(format, message), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -79,6 +80,7 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
 
         var reportPath = await WriteReport(settings.ReportFile, generated, currentDirectory, cancellationToken);
         await WriteReportNotice(reportPath, writesDocumentToStandardOutput, format);
+        await WriteReportToStandardOutput(settings.Report, format, generated, target.Path!, cancellationToken);
 
         var exitCode = ScreenplayDiagnostics.ExitCodeFor(generated.Diagnostics);
 
@@ -136,7 +138,11 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
             return exitCode;
         }
 
-        WriteResult(format, (outputPath, reportPath), target.Path!, generated);
+        if (!settings.Report)
+        {
+            WriteResult(format, (outputPath, reportPath), target.Path!, generated);
+        }
+
         return ExitCodes.Success;
     }
 
@@ -259,4 +265,26 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
 
     static int CountLines(string source) =>
         source.Length == 0 ? 0 : source.AsSpan().TrimEnd('\n').Count('\n') + 1;
+
+    async Task WriteReportToStandardOutput(bool requested, string format, GeneratedScreenplay generated, string targetPath, CancellationToken cancellationToken)
+    {
+        if (!requested || generated.Report is not { CanonicalBytes.IsDefaultOrEmpty: false, Refusals.IsDefaultOrEmpty: true } report)
+        {
+            return;
+        }
+
+        if (ScreenplayDiagnosticsWriter.IsMachineReadable(format))
+        {
+            await using var stream = _standardOutput();
+            await stream.WriteAsync(report.CanonicalBytes.AsMemory(), cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+            return;
+        }
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        foreach (var line in ScreenplayReportWriter.TextFor(report, Path.GetDirectoryName(targetPath)!, home))
+        {
+            Console.WriteLine(line);
+        }
+    }
 }
