@@ -1,0 +1,36 @@
+# Copyright (c) Cratis. All rights reserved.
+# Licensed under the MIT license. See LICENSE file in the project root for full license information.
+name: Confirm NuGet publication
+
+# Publish does not wait for nuget.org to list a new version. This confirms recent releases later, and stays
+# red until a missing package or symbol package is repaired or the release is more than 7 days old.
+on:
+  schedule:
+    - cron: '47 */3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  confirm:
+    if: github.repository == 'Cratis/cli'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Confirm the NuGet packages and symbols of recent releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/confirm-nuget.ps1 -Mode Scheduled
