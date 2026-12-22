@@ -26,10 +26,10 @@ public class and_printing_a_json_report : given.a_generate_screenplay_command_wi
 
         _standardOutput.ToArray().ShouldEqual([.. report.CanonicalBytes]);
         _consoleOutput.ToString().ShouldBeEmpty();
-        (await File.ReadAllBytesAsync(Path.Combine(_folder, _settings.File!))).ShouldEqual(Encoding.UTF8.GetBytes(GeneratedSource));
+        (await File.ReadAllBytesAsync(Path.Combine(_folder, _settings.File!), TestContext.Current.CancellationToken)).ShouldEqual(Encoding.UTF8.GetBytes(GeneratedSource));
         if (saveReport)
         {
-            (await File.ReadAllBytesAsync(_reportPath)).ShouldEqual([.. report.CanonicalBytes]);
+            (await File.ReadAllBytesAsync(_reportPath, TestContext.Current.CancellationToken)).ShouldEqual([.. report.CanonicalBytes]);
         }
     }
 }
