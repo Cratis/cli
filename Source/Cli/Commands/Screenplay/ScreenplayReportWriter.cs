@@ -1,7 +1,6 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-using System.Text.RegularExpressions;
 using Cratis.Screenplay.Generation;
 
 namespace Cratis.Cli.Commands.Screenplay;
@@ -38,15 +37,14 @@ internal static class ScreenplayReportWriter
         }
 
         yield return "Observations:";
-        var target = DirectoryPattern(targetDirectory);
-        var home = DirectoryPattern(homeDirectory);
+        var paths = new LocalPathRedaction(targetDirectory, homeDirectory, LocalPathRedaction.CurrentPlatform);
         var messages = result.Presentation.ToLookup(message => message.ObservationId, StringComparer.Ordinal);
         foreach (var observation in report.Observations.OrderByDescending(observation => observation.Severity))
         {
             yield return $"  {observation.Severity} {observation.Code} {observation.Disposition}{LocationFor(observation.Source)}";
             foreach (var message in messages[observation.Id])
             {
-                yield return $"    {MessageFor(message.Message, target, home)}";
+                yield return $"    {ScreenplayDiagnosticsWriter.MessageForText(paths.Apply(message.Message))}";
             }
         }
     }
@@ -57,26 +55,4 @@ internal static class ScreenplayReportWriter
         { Document: GenerationReportDocument.Generated } => $" generated Screenplay:{source.StartLine}",
         _ => string.Empty
     };
-
-    static string MessageFor(string message, Regex? target, Regex? home)
-    {
-        // Use the target first so its paths stay relative even when the target is under the user's home.
-        var relative = target?.Replace(message, ".") ?? message;
-        return ScreenplayDiagnosticsWriter.MessageForText(home?.Replace(relative, "~") ?? relative);
-    }
-
-    static Regex? DirectoryPattern(string directory)
-    {
-        var path = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (path.Length == 0)
-        {
-            return null;
-        }
-
-        var options = OperatingSystem.IsWindows() ? RegexOptions.CultureInvariant | RegexOptions.IgnoreCase : RegexOptions.CultureInvariant;
-
-        // A folder prefix in a different path is not a match (for example, /home/ann vs /home/anna).
-        var pattern = $$"""(?:(?<=file://)|(?<![\w/\\])){{Regex.Escape(path)}}(?![\w-]|\.\w)""";
-        return new Regex(pattern, options, TimeSpan.FromSeconds(1));
-    }
 }
