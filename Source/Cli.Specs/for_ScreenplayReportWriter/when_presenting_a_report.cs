@@ -72,8 +72,8 @@ public class when_presenting_a_report : Specification
         text.ShouldContain(result.Producer.Generation);
         text.ShouldContain(result.Producer.Screenplay);
         text.ShouldContain(_fingerprint.Value);
-        text.ShouldContain($"{_adapter.Id} {_adapter.Version}: {AdapterRunDisposition.Admitted}");
-        text.ShouldContain($"{GenerationReportDisposition.Represented}: 2");
+        text.ShouldContain($"{_adapter.Id} {_adapter.Version}: {nameof(AdapterRunDisposition.Admitted)}");
+        text.ShouldContain($"{nameof(GenerationReportDisposition.Represented)}: 2");
         text.ShouldNotContain(target);
         text.Replace(sibling, "", StringComparison.Ordinal).ShouldNotContain(home);
 

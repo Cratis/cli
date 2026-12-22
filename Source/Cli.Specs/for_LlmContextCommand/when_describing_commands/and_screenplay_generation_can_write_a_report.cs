@@ -15,6 +15,6 @@ public class and_screenplay_generation_can_write_a_report : given.a_command_cata
     [Theory]
     [InlineData("--report-file", "string")]
     [InlineData("--report", "bool")]
-    public void should_describe_the_option(string name, string type) => _options.Single(option => option["name"].GetValue<string>() == name)
-        ["type"].GetValue<string>().ShouldEqual(type);
+    public void should_describe_the_option(string name, string type) =>
+        _options.Single(option => option["name"].GetValue<string>() == name)["type"].GetValue<string>().ShouldEqual(type);
 }
