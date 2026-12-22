@@ -116,51 +116,7 @@ jobs:
         env:
           CRATIS_RELEASE_VERSION: ${{ steps.release.outputs.released-version }}
           RELEASE_COMMIT: ${{ steps.drafts.outputs.commit }}
-          RELEASED_TAG: ${{ steps.release.outputs.released-tag }}
-        run: &confirm-nuget |
-          # Wait for indexing after a push, but fail immediately on an already released rerun.
-          $attempts = if ($env:RELEASED_TAG) { 1 } else { 91 }
-          function Get-NuGetArtifact($uri, $redirects) {
-            for ($attempt = 1; $attempt -le $attempts; $attempt++) {
-              $response = Invoke-WebRequest -Uri $uri -MaximumRedirection $redirects -SkipHttpErrorCheck -ConnectionTimeoutSeconds 20 -OperationTimeoutSeconds 20
-              if ($response.StatusCode -ne 404 -or $attempt -eq $attempts) { return $response }
-              Start-Sleep -Seconds 10
-            }
-          }
-          try {
-            $version = $env:CRATIS_RELEASE_VERSION.ToLowerInvariant()
-            if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z.-]+)?$' -or $env:RELEASE_COMMIT -cnotmatch '^[0-9a-f]{40}$') {
-              throw 'Expected a release version and commit before checking NuGet packages.'
-            }
-            foreach ($package in 'cratis.cli', 'cratis.environments') {
-              $response = Get-NuGetArtifact "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.nuspec" 0
-              if ($response.StatusCode -ne 200) {
-                throw "Could not confirm the repository commit for $package $version on nuget.org (HTTP $($response.StatusCode))."
-              }
-              [xml]$nuspec = $response.Content
-              $repositories = $nuspec.SelectNodes("/*[local-name()='package']/*[local-name()='metadata']/*[local-name()='repository']")
-              if ($repositories.Count -ne 1 -or $repositories[0].GetAttribute('commit') -cne $env:RELEASE_COMMIT) {
-                throw "The repository commit for $package $version on nuget.org does not match $env:RELEASE_COMMIT."
-              }
-              Write-Output "Confirmed $package $version at the release commit."
-
-              # GET follows nuget.org's redirect to the .snupkg on its CDN. HEAD returns 404 even when it exists.
-              $symbols = Get-NuGetArtifact "https://www.nuget.org/api/v2/symbolpackage/$package/$version" 1
-              if ($symbols.StatusCode -ne 200) {
-                throw "Could not confirm symbols for $package $version on nuget.org (HTTP $($symbols.StatusCode))."
-              }
-              $zipHeader = [byte[]]::new(4)
-              if ($symbols.RawContentStream.Read($zipHeader, 0, 4) -ne 4 -or [BitConverter]::ToString($zipHeader) -ne '50-4B-03-04') {
-                throw "The symbol download for $package $version on nuget.org is not a package archive."
-              }
-              Write-Output "Confirmed symbols for $package $version."
-            }
-          } catch {
-            if ($env:RELEASED_TAG) {
-              Write-Output "::error::The GitHub release is already public, but NuGet publication could not be confirmed. Use 'Re-run failed jobs' on the original publish run if it has the release decision. Otherwise, investigate any commit mismatch; if artifacts are missing, build and pack at the exact release tag with the release's notes, push the missing .nupkg and .snupkg files with --skip-duplicate, then re-run this verification."
-            }
-            throw
-          }
+        run: ./.github/scripts/confirm-nuget.ps1 -Mode AlreadyReleased
 
       # Every build embeds the notes of every release up to its own (ReleaseNotes/, see
       # scripts/generate-version-release-notes.mjs), for 'cratis release-notes' and 'cratis update'.
@@ -293,6 +249,16 @@ jobs:
       - name: Create Cratis.Environments package
         run: dotnet pack Source/Environments/Cratis.Environments.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$CRATIS_RELEASE_VERSION"
 
+      # The release commit checked out above can lack the helper that confirms the push, so load it from the
+      # commit of this workflow. Done after packing, so it reaches neither the build nor the packages.
+      - name: Check out this workflow's publication check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .publication-check
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       # Get a short-lived NuGet API key
       - name: NuGet login (OIDC → temp API key)
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
@@ -313,12 +279,13 @@ jobs:
         run: dotnet nuget push --skip-duplicate "$NUGET_OUTPUT/*.snupkg" --timeout 900 --source https://api.nuget.org/v3/index.json
 
       # The SDK's pack targets default RepositoryCommit to the SourceLink revision of the checked-out commit.
-      # A push can succeed via --skip-duplicate. Read both package manifests and symbol packages back.
+      # A push can succeed via --skip-duplicate. Read back whatever nuget.org already lists, without waiting for
+      # indexing; confirm-nuget-publication.yml confirms the rest later.
       - name: Confirm both NuGet packages and symbols were published
         shell: pwsh
         env:
           RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
-        run: *confirm-nuget
+        run: ./.publication-check/.github/scripts/confirm-nuget.ps1 -Mode AfterPush
 
   publish-native:
     if: needs.release.outputs.publish == 'true'

@@ -59,6 +59,14 @@ if ((text.match(/CLI-RENDER-029/g) ?? []).length !== 1) throw new Error('Expecte
 JS
 [[ $? -eq 0 ]] || failed "the experimental diagnostic was missing or repeated"
 [[ -f "$application/mvnw" && -f "$application/pom.xml" ]] || could_not_run "the generated Maven application is absent"
+# mvnw downloads Maven itself in one attempt, without the retries Maven makes for its own downloads.
+# Fetch it here first, so an unavailable download is retried and never reported as a failed application.
+for attempt in 1 2 3 4 5; do
+    (cd "$application" && sh ./mvnw -B --version) && break
+    [[ $attempt -lt 5 ]] || could_not_run "the Maven wrapper could not download or start Maven after $attempt attempts"
+    echo "Maven is not available yet (attempt $attempt); retrying in $((attempt * 15)) seconds" >&2
+    sleep $((attempt * 15))
+done
 (cd "$application" && sh ./mvnw -B verify) || failed "Model A Maven verification failed"
 node --input-type=module - "$application" <<'JS'
 import fs from 'node:fs';

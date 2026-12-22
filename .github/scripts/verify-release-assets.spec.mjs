@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -186,10 +186,6 @@ function workflowSteps(job) {
 
 function stepScript(step) {
     const [, value, body] = step.match(/^ {8}run: ([^\n]+)\n((?: {10}[^\n]*\n|\n)*)/m);
-    if (value.startsWith('*')) {
-        const anchor = workflowSteps('release').find(candidate => candidate.includes(`run: &${value.slice(1)} |`));
-        return stepScript(anchor);
-    }
     return value.endsWith('|') ? body.replace(/^ {10}/gm, '') : value;
 }
 
@@ -216,38 +212,239 @@ test('retry pushes symbols independently of packages already on NuGet', () => {
     assert.equal(results.map(result => result.stdout).join(''), 'symbols uploaded\n');
 });
 
-const nuGetUrls = ['cratis.cli', 'cratis.environments'].flatMap(packageId => [
-    `https://api.nuget.org/v3-flatcontainer/${packageId}/${version}/${packageId}.nuspec`,
-    `https://www.nuget.org/api/v2/symbolpackage/${packageId}/${version}`
+const packageIds = ['cratis.cli', 'cratis.environments'];
+const urlsFor = packageVersion => packageIds.flatMap(packageId => [
+    `https://api.nuget.org/v3-flatcontainer/${packageId}/${packageVersion}/${packageId}.nuspec`,
+    `https://www.nuget.org/api/v2/symbolpackage/${packageId}/${packageVersion}`
 ]);
+const nuGetUrls = urlsFor(version);
+const [cliNuspec, cliSymbols, environmentsNuspec, environmentsSymbols] = nuGetUrls;
+const manifest = ({ id = 'Cratis.Cli', packageVersion = version, commits = [commit] } = {}) =>
+    `<package><metadata><id>${id}</id><version>${packageVersion}</version>${commits.map(sha => `<repository commit='${sha}'/>`).join('')}</metadata></package>`;
+const wrongCommit = { commits: ['b'.repeat(40)] };
+const symbolsWith = (entries) => ({ entries });
+const symbolsManifest = changes => symbolsWith({ 'Cratis.Cli.nuspec': manifest(changes), 'lib/Cratis.Cli.pdb': 'pdb' });
 
-function checkNuGet(step, env, unavailable, responseStatus = 404) {
-    const fixture = `
+// Runs a workflow step's script with nuget.org and the gh CLI replaced. responses overrides what a URL answers;
+// every other package or symbol URL is listed and built from the release commit. Symbol packages are real archives.
+function checkNuGet(step, env, responses = {}, github = {}, cwd = new URL('../../', import.meta.url)) {
+    const fixture = String.raw`
         $ErrorActionPreference = 'Stop'
+        $responses = ConvertFrom-Json -AsHashtable $env:NUGET_RESPONSES
+        $github = ConvertFrom-Json -AsHashtable $env:GITHUB_FIXTURE
+        function New-Archive($entries, $padding) {
+          $stream = [IO.MemoryStream]::new()
+          $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
+          foreach ($name in $entries.Keys) {
+            if (-not $entries[$name]) { $archive.CreateEntry($name).Open().Dispose(); continue }
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry($name).Open(), [Text.UTF8Encoding]::new($true))
+            $writer.Write([string]$entries[$name])
+            if ($name -clike '*.nuspec' -and $padding) { $writer.Write([string]::new(' ', $padding)) }
+            $writer.Dispose()
+          }
+          $archive.Dispose()
+          ,$stream.ToArray()
+        }
         function Invoke-WebRequest($Uri, $MaximumRedirection, [switch]$SkipHttpErrorCheck, $ConnectionTimeoutSeconds, $OperationTimeoutSeconds) {
-          if ($Uri -cnotin @(${nuGetUrls.map(url => `'${url}'`).join(', ')})) { throw "Unexpected URL: $Uri" }
-          Write-Output "READ $Uri" | Out-Host
-          $status = if ($Uri -ceq $env:NUGET_UNAVAILABLE) { ${responseStatus} } else { 200 }
+          if ($Uri -cnotmatch '^https://(api\.nuget\.org/v3-flatcontainer/(cratis\.cli|cratis\.environments)/[^/]+/\2\.nuspec|www\.nuget\.org/api/v2/symbolpackage/(cratis\.cli|cratis\.environments)/[^/]+)$') { throw "Unexpected URL: $Uri" }
+          Write-Host "READ $Uri"
+          $answer = if ($responses.ContainsKey($Uri)) { $responses[$Uri] } else { @{} }
+          if ($answer.throws) { throw (New-Object $answer.throws) }
+          $segments = ([uri]$Uri).Segments.TrimEnd('/')
+          $package, $packageVersion = if ($Uri -clike '*/symbolpackage/*') { $segments[-2], $segments[-1] } else { $segments[-3], $segments[-2] }
+          $id = if ($package -ceq 'cratis.cli') { 'Cratis.Cli' } else { 'Cratis.Environments' }
+          $default = "<package><metadata><id>$id</id><version>$packageVersion</version><repository commit='${commit}'/></metadata></package>"
+          $bytes = if ($answer.bytes) { $answer.bytes } else {
+            New-Archive $(if ($answer.entries) { $answer.entries } else { @{ "$id.nuspec" = $default; "lib/net10.0/$id.pdb" = 'pdb' } }) $answer.padding
+          }
           @{
-            StatusCode = $status
-            Content = "<package><metadata><repository commit='${commit}'/></metadata></package>"
-            RawContentStream = [IO.MemoryStream]::new([byte[]]@(80, 75, 3, 4))
+            StatusCode = if ($answer.status) { $answer.status } else { 200 }
+            Content = if ($answer.content) { $answer.content } else { $default }
+            RawContentStream = [IO.MemoryStream]::new([byte[]]$bytes)
+          }
+        }
+        function gh {
+          $global:LASTEXITCODE = 0
+          if ($args[1] -ceq 'repos/Cratis/cli/releases?per_page=100' -and $args -ccontains '--paginate') {
+            if ($github.listingFails) { $global:LASTEXITCODE = 1 }
+            $github.listing
+          } elseif ($github.tags -and $github.tags.ContainsKey($args[1])) {
+            $github.tags[$args[1]]
+          } else {
+            $global:LASTEXITCODE = 1
           }
         }
         function Start-Sleep { throw 'Unexpected retry.' }
     `;
-    return spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${fixture}\n${stepScript(step)}`], {
-        encoding: 'utf8', env: { ...env, NUGET_UNAVAILABLE: unavailable }
+    return spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${fixture}\ntry {\n${stepScript(step)}\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`], {
+        encoding: 'utf8', cwd,
+        env: { ...env, NUGET_RESPONSES: JSON.stringify(responses), GITHUB_FIXTURE: JSON.stringify(github) }
     });
 }
 
-test('a successful push is not sufficient when NuGet cannot confirm the symbols', context => {
-    const confirmation = workflowSteps('publish').find(step => step.includes('RELEASE_COMMIT: ${{ needs.release.outputs.commit }}'));
-    const result = checkNuGet(confirmation, { ...releaseEnvironment(context), RELEASED_TAG: '' }, nuGetUrls[1], 403);
-    reject(result, /HTTP 403/);
+// The publish job's workspace holds the release commit, which may lack the helper. Only what the job checks out
+// from the workflow's own commit, after packing and before pushing, is there for the confirmation step.
+function publishWorkspace(context) {
+    const dir = mkdtempSync(join(tmpdir(), 'publish-workspace-'));
+    context.after(() => rmSync(dir, { recursive: true, force: true }));
+    const steps = workflowSteps('publish');
+    const lastPack = steps.findLastIndex(step => step.includes('dotnet pack'));
+    const firstPush = steps.findIndex(step => step.includes('dotnet nuget push'));
+    for (const step of steps.slice(lastPack + 1, firstPush).filter(step => step.includes('ref: ${{ github.workflow_sha }}'))) {
+        const [path, sparse] = ['path', 'sparse-checkout'].map(key => step.match(new RegExp(`^ {10}${key}: (.+)$`, 'm'))[1]);
+        cpSync(join(import.meta.dirname, '../..', sparse), join(dir, path, sparse), { recursive: true });
+    }
+    return dir;
+}
+
+function checkAfterPush(context, responses) {
+    const step = workflowSteps('publish').find(step => step.includes('RELEASE_COMMIT: ${{ needs.release.outputs.commit }}'));
+    return checkNuGet(step, releaseEnvironment(context), responses, {}, publishWorkspace(context));
+}
+
+const reads = result => (result.stdout.match(/^READ .*$/gm) ?? []).map(line => line.slice('READ '.length)).sort();
+
+const unlisted = { status: 404 };
+const anyPackage = /Confirmed cratis/;
+const environmentsPackage = /Confirmed cratis\.environments /;
+const environmentsSymbolsConfirmed = /Confirmed symbols for cratis\.environments/;
+
+for (const [scenario, responses, annotation, unconfirmed] of [
+    ['lists nothing yet', Object.fromEntries(nuGetUrls.map(url => [url, unlisted])), /^::notice::/m, /Confirmed/],
+    ['lists the symbols but neither package yet', { [cliNuspec]: unlisted, [environmentsNuspec]: unlisted }, /^::notice::/m, anyPackage],
+    ['lists a package but not its symbols yet', { [environmentsSymbols]: unlisted }, /^::notice::/m, environmentsSymbolsConfirmed],
+    ['answers a package with a server error', { [environmentsNuspec]: { status: 503 } }, /^::warning::/m, environmentsPackage],
+    ['answers symbols with a server error', { [environmentsSymbols]: { status: 500 } }, /^::warning::/m, environmentsSymbolsConfirmed],
+    ['times out', { [environmentsNuspec]: { throws: 'System.Threading.Tasks.TaskCanceledException' } }, /^::warning::/m, environmentsPackage],
+    ['cannot be reached', { [environmentsSymbols]: { throws: 'System.Net.Http.HttpRequestException' } }, /^::warning::/m, environmentsSymbolsConfirmed]
+]) {
+    test(`after a push, the run passes without claiming confirmation when nuget.org ${scenario}`, context => {
+        const result = checkAfterPush(context, responses);
+        accept(result);
+        assert.match(result.stdout, annotation);
+        assert.doesNotMatch(result.stdout, unconfirmed);
+    });
+}
+
+const corruptArchive = { bytes: [80, 75, 3, 4, ...Array(64).fill(7)] };
+
+for (const [scenario, responses, diagnostic] of [
+    ['was built from another commit', { [environmentsNuspec]: { content: manifest({ id: 'Cratis.Environments', ...wrongCommit }) } }, /commit .* does not match/],
+    ['has another id', { [cliNuspec]: { content: manifest({ id: 'Cratis.Other' }) } }, /id .* does not match/],
+    ['has another version', { [cliNuspec]: { content: manifest({ packageVersion: '1.2.2' }) } }, /version .* does not match/],
+    ['has no repository element', { [cliNuspec]: { content: manifest({ commits: [] }) } }, /does not match/],
+    ['has two repository elements', { [cliNuspec]: { content: manifest({ commits: [commit, commit] }) } }, /does not match/],
+    ['has a manifest that is not XML', { [cliNuspec]: { content: '<package>' } }, /XmlDocument/],
+    ['has symbols from another commit', { [cliSymbols]: symbolsManifest(wrongCommit) }, /commit for the symbols .* does not match/],
+    ['has symbols from another commit before the package is listed', { [cliNuspec]: unlisted, [cliSymbols]: symbolsManifest(wrongCommit) }, /commit for the symbols .* does not match/],
+    ['has symbols with another id', { [cliSymbols]: symbolsManifest({ id: 'Cratis.Other' }) }, /id for the symbols .* does not match/],
+    ['has symbols with another version', { [cliSymbols]: symbolsManifest({ packageVersion: '1.2.2' }) }, /version for the symbols .* does not match/],
+    ['has symbols without a root manifest', { [cliSymbols]: symbolsWith({ 'lib/Cratis.Cli.nuspec': manifest() }) }, /exactly one root manifest/],
+    ['has symbols with two root manifests', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest(), 'Other.nuspec': manifest() }) }, /exactly one root manifest/],
+    ['has a symbol package without symbols', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest() }) }, /does not contain cratis\.cli\.pdb/],
+    ['has a symbol package with only other symbols', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest(), 'lib/Other.pdb': 'pdb' }) }, /does not contain cratis\.cli\.pdb/],
+    ['has a symbol package with an empty symbol file', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest(), 'lib/Cratis.Cli.pdb': '' }) }, /does not contain cratis\.cli\.pdb/],
+    ['has symbols with an oversized manifest', { [cliSymbols]: { padding: 1024 * 1024 } }, /larger than expected/],
+    ['serves symbols that are not an archive', { [cliSymbols]: { bytes: [60, 104, 116, 109] } }, /not a package archive/],
+    ['serves a corrupt symbol archive', { [cliSymbols]: corruptArchive }, /not a package archive/],
+    ['refuses the symbols request', { [cliSymbols]: { status: 403 } }, /HTTP 403/],
+    ['redirects the manifest request', { [cliNuspec]: { throws: 'System.InvalidOperationException' } }, /not valid/]
+]) {
+    test(`after a push, the run fails when a listed package ${scenario}`, context => {
+        const result = checkAfterPush(context, responses);
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.match(result.stderr, diagnostic);
+    });
+}
+
+const scheduledStep = readFileSync(new URL('../workflows/confirm-nuget-publication.yml', import.meta.url), 'utf8')
+    .split(/\n {6}- name: /).find(step => step.includes('confirm-nuget.ps1'));
+const hours = 60 * 60 * 1000;
+const release = (tag, age = 4 * hours, changes = {}) => JSON.stringify({
+    tag_name: tag, draft: false, published_at: new Date(Date.now() - age).toISOString(), ...changes
+});
+const tagPath = tag => `repos/Cratis/cli/commits/tags%2F${encodeURIComponent(tag)}`;
+const tags = (...names) => Object.fromEntries(names.map(tag => [tagPath(tag), commit]));
+
+function checkScheduled(context, github, responses) {
+    return checkNuGet(scheduledStep, releaseEnvironment(context), responses, github);
+}
+
+for (const [scenario, response] of [
+    ['a package is missing', { url: cliNuspec, status: 404 }],
+    ['symbols are missing', { url: cliSymbols, status: 404 }],
+    ['a package was built from another commit', { url: cliNuspec, content: manifest(wrongCommit) }],
+    ['symbols were built from another commit', { url: cliSymbols, ...symbolsManifest(wrongCommit) }],
+    ['a symbol package has no symbols', { url: cliSymbols, ...symbolsWith({ 'Cratis.Cli.nuspec': manifest() }) }],
+    ['a symbol archive is corrupt', { url: cliSymbols, ...corruptArchive }],
+    ['nuget.org answers with a server error', { url: cliNuspec, status: 503 }],
+    ['nuget.org times out', { url: cliSymbols, throws: 'System.Threading.Tasks.TaskCanceledException' }]
+]) {
+    test(`the scheduled confirmation checks everything and then fails when ${scenario}`, context => {
+        const { url, ...answer } = response;
+        const result = checkScheduled(context, {
+            listing: [release('v1.2.3'), release('v1.2.2')], tags: tags('v1.2.3', 'v1.2.2')
+        }, { [url]: answer });
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.deepEqual(result.stdout.match(/^::error::\S+ \S+/gm), ['::error::cratis.cli 1.2.3']);
+        for (const other of [environmentsNuspec, environmentsSymbols, ...urlsFor('1.2.2')]) {
+            assert.ok(reads(result).includes(other), `Not checked: ${other}`);
+        }
+    });
+}
+
+test('the scheduled confirmation checks only releases published between 3 hours and 7 days ago', context => {
+    const minute = 60 * 1000;
+    const listing = [
+        release('v1.0.1', 3 * hours - minute),
+        release('v1.0.2', 3 * hours + minute),
+        release('v1.0.3-rc.1', 7 * 24 * hours - minute, { prerelease: true }),
+        release('v1.0.4', 7 * 24 * hours + minute),
+        release('v1.0.5', 4 * hours, { draft: true, published_at: null })
+    ];
+    const result = checkScheduled(context, { listing, tags: tags('v1.0.2', 'v1.0.3-rc.1') });
+    accept(result);
+    assert.deepEqual(reads(result), [...urlsFor('1.0.2'), ...urlsFor('1.0.3-rc.1')].sort());
 });
 
-for (const [scenario, unavailable] of [['both packages and symbols', ''], ['missing package', nuGetUrls[0]], ['missing symbols', nuGetUrls[3]]]) {
+test('the scheduled confirmation compares packages with the commit of the release tag', context => {
+    const result = checkScheduled(context, {
+        listing: [release('v1.2.3', 4 * hours, { target_commitish: commit })], tags: { [tagPath('v1.2.3')]: 'b'.repeat(40) }
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /^::error::cratis\.environments 1\.2\.3 /m);
+});
+
+test('the scheduled confirmation fails on an unresolved tag after checking the other releases', context => {
+    const result = checkScheduled(context, { listing: [release('v1.2.3'), release('v1.2.2')], tags: tags('v1.2.2') });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /^::error::Release v1\.2\.3 /m);
+    assert.deepEqual(reads(result), urlsFor('1.2.2').sort());
+});
+
+for (const [scenario, github] of [
+    ['the listing request fails', { listingFails: true, listing: [] }],
+    ['a later page fails', { listingFails: true, listing: [release('v1.2.3')], tags: tags('v1.2.3') }],
+    ['the listing is empty', { listing: [] }],
+    ['the listing is not JSON', { listing: ['{'] }],
+    ['a release has no draft status', { listing: [release('v1.2.3', 4 * hours, { draft: null })] }],
+    ['a release has no publication time', { listing: [release('v1.2.3', 4 * hours, { published_at: null })] }]
+]) {
+    test(`the scheduled confirmation fails when ${scenario}`, context => {
+        const result = checkScheduled(context, github);
+        assert.equal(result.status, 1, result.stdout + result.stderr);
+        assert.deepEqual(reads(result), []);
+    });
+}
+
+test('the scheduled confirmation reports and passes a history with no release due', context => {
+    const result = checkScheduled(context, { listing: [release('v1.2.3', hours), release('v1.2.2', 8 * 24 * hours)] });
+    accept(result);
+    assert.match(result.stdout, /\b2\b.*\b0\b/);
+    assert.deepEqual(reads(result), []);
+});
+
+for (const [scenario, unavailable] of [['both packages and symbols', ''], ['missing package', cliNuspec], ['missing symbols', environmentsSymbols]]) {
     test(`already-released rerun checks NuGet: ${scenario}`, context => {
         const env = { ...releaseEnvironment(context), RELEASE_FIXTURE: '{}' };
         const steps = workflowSteps('release');
@@ -257,13 +454,13 @@ for (const [scenario, unavailable] of [['both packages and symbols', ''], ['miss
         if (confirmation) assert.equal(confirmation.match(/^ {8}if: (.+)$/m)?.[1], drafts.match(/^ {8}if: (.+)$/m)?.[1]);
         const result = confirmation ? checkNuGet(confirmation, {
             ...env, RELEASE_COMMIT: readFileSync(env.GITHUB_OUTPUT, 'utf8').match(/^commit=([a-f0-9]{40})$/m)?.[1] ?? ''
-        }, unavailable) : { status: 0, stdout: '', stderr: '' };
+        }, unavailable ? { [unavailable]: { status: 404 } } : {}) : { status: 0, stdout: '', stderr: '' };
         if (unavailable) {
             reject(result, /HTTP 404/);
             assert.match(result.stdout, /Re-run failed jobs/);
         } else {
             accept(result);
-            assert.deepEqual(result.stdout.match(/^READ .*$/gm)?.sort(), nuGetUrls.map(uri => `READ ${uri}`).sort());
+            assert.deepEqual(reads(result), [...nuGetUrls].sort());
         }
     });
 }
