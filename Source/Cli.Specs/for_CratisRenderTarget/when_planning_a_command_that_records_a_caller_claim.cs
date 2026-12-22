@@ -9,25 +9,26 @@ namespace Cratis.Cli.for_CratisRenderTarget;
 
 public class when_planning_a_command_that_records_a_caller_claim : given.a_cratis_render_target
 {
-    static readonly string _source = Lines(
-        "identity",
-        "  department String from claim \"department\"",
-        "module Directory",
-        "  feature Registration",
-        "    slice StateChange RegisterRequest",
-        "      command RegisterRequest",
-        "        id String identifier",
-        "        produces RequestRegistered",
-        "          for id",
-        "          department = $identity.department",
-        "      event RequestRegistered",
-        "        department String");
+    const string Source = """
+        identity
+          department String from claim "department"
+        module Directory
+          feature Registration
+            slice StateChange RegisterRequest
+              command RegisterRequest
+                id String identifier
+                produces RequestRegistered
+                  for id
+                  department = $identity.department
+              event RequestRegistered
+                department String
+        """;
 
     SemanticCompilation _compilation = null!;
     SemanticExecutionPlan _executionPlan = null!;
     ArtifactRenderPlan _result = null!;
 
-    void Establish() => (_compilation, _executionPlan) = Compile(_source, "Directory");
+    void Establish() => (_compilation, _executionPlan) = Compile(Source, "Directory");
 
     void Because() => _result = _target.Plan(_compilation, _executionPlan, null, null, [], [], [], [], []);
 
