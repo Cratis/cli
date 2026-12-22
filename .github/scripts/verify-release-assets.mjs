@@ -4,7 +4,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, createReadStream, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, createReadStream, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -109,6 +109,26 @@ function exactAssets(names) {
     });
 }
 
+function hasArchiveSubject(result, name, sha256) {
+    const subjects = result?.verificationResult?.statement?.subject;
+    return Array.isArray(subjects) && subjects.some(subject => subject?.name === name && subject?.digest?.sha256 === sha256);
+}
+
+function verifyAttestation(path, name, sha256) {
+    const output = execFileSync('gh', ['attestation', 'verify', path, '--repo', repo, '--signer-workflow', signer,
+        '--source-digest', commit, '--deny-self-hosted-runners', '--format', 'json'], {
+        encoding: 'utf8', maxBuffer, stdio: ['ignore', 'pipe', 'inherit']
+    });
+    let results;
+    try {
+        results = JSON.parse(output);
+    } catch {
+        throw new Error(`[invalid-attestation-output] Attestation verification for ${name} returned invalid JSON.`);
+    }
+    const matches = Array.isArray(results) && results.some(result => hasArchiveSubject(result, name, sha256));
+    if (!matches) throw new Error(`[attestation-subject-mismatch] Attestation for ${name} does not name that archive.`);
+}
+
 async function downloadDigest({ id: assetId, name, size }, directory, attest) {
     const path = join(directory, name);
     const fd = openSync(path, 'w');
@@ -121,14 +141,12 @@ async function downloadDigest({ id: assetId, name, size }, directory, attest) {
         closeSync(fd);
     }
     if (statSync(path).size !== size) throw new Error(`[asset-changed] Size of ${name} differs from the release listing.`);
-    if (attest) {
-        execFileSync('gh', ['attestation', 'verify', path, '--repo', repo, '--signer-workflow', signer,
-            '--source-digest', commit, '--deny-self-hosted-runners'], { maxBuffer, stdio: 'inherit' });
-    }
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(path)) hash.update(chunk);
+    const sha256 = hash.digest('hex');
+    if (attest) verifyAttestation(path, name, sha256);
     rmSync(path);
-    return `sha256:${hash.digest('hex')}`;
+    return `sha256:${sha256}`;
 }
 
 async function record(assets, directory) {
@@ -153,10 +171,29 @@ async function compare(assets, verified, directory) {
     }
 }
 
-function validateInputs(mode) {
-    if (!['verify', 'recheck', 'public'].includes(mode)) throw new Error('Expected drafts, verify, recheck or public as the release gate mode.');
-    if (!temp) throw new Error('RUNNER_TEMP is required to record verified assets.');
+function diagnoseFinalize() {
+    const failure = `Could not determine whether release ${id} went public after finalization failed. Inspect it before retrying.`;
+    let release;
+    try {
+        release = api(`releases/${id}`);
+    } catch {
+        throw new Error(failure);
+    }
+    if (String(release?.id) !== id || typeof release.draft !== 'boolean') throw new Error(failure);
+    if (!release.draft) {
+        throw new Error(`[release-public-after-failed-finalize] Release ${id} is already public and needs manual intervention. Inspect the release and its assets before retrying.`);
+    }
+    console.log(`Release ${id} is still a draft after finalization failed.`);
+}
+
+function validateReleaseId() {
     if (!/^[1-9][0-9]*$/.test(id ?? '')) throw new Error('Expected a positive release ID before verifying release assets.');
+}
+
+function validateInputs(mode) {
+    if (!['verify', 'recheck', 'public'].includes(mode)) throw new Error('Expected drafts, verify, recheck, public or diagnose as the release gate mode.');
+    if (!temp) throw new Error('RUNNER_TEMP is required to record verified assets.');
+    validateReleaseId();
     if (!commitSha.test(commit ?? '')) throw new Error('Expected a full release commit SHA.');
     if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-zA-Z.-]+)?$/.test(version ?? '') || tag !== `v${version}`) {
         throw new Error('Expected the release version and corresponding v-prefixed tag.');
@@ -167,7 +204,14 @@ async function main(mode) {
     if (mode === 'drafts') {
         const failure = 'Could not confirm the commit for the published release tag.';
         if (!releasedTag) throw new Error(failure);
-        await rejectCompetingDrafts(resolveCommit(`tags/${releasedTag}`, failure));
+        const target = resolveCommit(`tags/${releasedTag}`, failure);
+        await rejectCompetingDrafts(target);
+        if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `commit=${target}\n`);
+        return;
+    }
+    if (mode === 'diagnose') {
+        validateReleaseId();
+        diagnoseFinalize();
         return;
     }
     validateInputs(mode);
