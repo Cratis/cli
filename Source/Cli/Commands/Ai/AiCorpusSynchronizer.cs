@@ -178,7 +178,7 @@ public static class AiCorpusSynchronizer
         var recovery = journal.Recover(ReadManifest(projectPath));
         if (recovery.Conflicts.Count > 0) return new([], DistinctOrdered(recovery.Conflicts));
         var recorded = recovery.Manifest;
-        CompleteRecovery(projectPath, operations, journal, recovery, runningCliVersion);
+        var previousManifest = CompleteRecovery(projectPath, operations, journal, recovery, runningCliVersion);
 
         var moved = AiPluginTags.Moved(recorded.Plugins, plugins.Installed);
         if (moved.Count > 0 && !acceptMovedTags) return new([], [.. moved.Select(tag => tag.Refusal)], Warnings: warnings);
@@ -239,7 +239,7 @@ public static class AiCorpusSynchronizer
             FileHashVersion = AiInstallationManifest.ByteHashVersion,
             Plugins = plugins.Installed.Length == 0 ? null : plugins.Installed
         };
-        WriteManifest(projectPath, manifest, recorded, runningCliVersion, operations);
+        WriteManifest(projectPath, manifest, previousManifest, runningCliVersion, operations);
         journal.Complete();
         return new(installer.Actions, [], mcp.Unsupported, installer.Warnings);
     }
@@ -341,23 +341,31 @@ public static class AiCorpusSynchronizer
         operations.WriteAllTextAtomically(path, document.ToJsonString(_serializerOptions));
     }
 
-    static void CompleteRecovery(string projectPath, AiFileOperations operations, AiSyncJournal journal, AiSyncRecovery recovery, string runningCliVersion)
+    static AiInstallationManifest CompleteRecovery(string projectPath, AiFileOperations operations, AiSyncJournal journal, AiSyncRecovery recovery, string runningCliVersion)
     {
-        if (!journal.Pending) return;
+        var recorded = recovery.Manifest;
+        if (!journal.Pending) return recorded;
 
         // The recovered ownership is made durable before the journal that proves it is removed.
-        if (recovery.Recovered > 0) WriteManifest(projectPath, recovery.Manifest, null, runningCliVersion, operations);
+        if (recovery.Recovered > 0) recorded = WriteManifest(projectPath, recorded, null, runningCliVersion, operations);
         journal.Complete();
+        return recorded;
     }
 
-    static void WriteManifest(string projectPath, AiInstallationManifest manifest, AiInstallationManifest? previous, string runningCliVersion, AiFileOperations operations) =>
-        WriteJson(AiProjectPaths.Within(projectPath, ManifestPath), AiManifestCompatibility.ForWriting(manifest, previous, runningCliVersion), operations);
-
-    static void WriteJson(string path, object value, AiFileOperations operations)
+    static AiInstallationManifest WriteManifest(string projectPath, AiInstallationManifest manifest, AiInstallationManifest? previous, string runningCliVersion, AiFileOperations operations)
     {
+        var path = AiProjectPaths.Within(projectPath, ManifestPath);
+        var written = AiManifestCompatibility.ForWriting(manifest, previous, runningCliVersion);
+        var content = JsonSerializer.Serialize(written, _serializerOptions);
+        if (!operations.DryRun && ManifestMatches(path, content)) return written;
+
         operations.CreateDirectoryFor(path);
-        operations.WriteAllTextAtomically(path, JsonSerializer.Serialize(value, _serializerOptions));
+        operations.WriteAllTextAtomically(path, content);
+        return written;
     }
+
+    static bool ManifestMatches(string path, string content) =>
+        File.Exists(path) && File.ReadAllBytes(path).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(content));
 }
 
 /// <summary>The result of an install, update, or uninstall operation.</summary>
