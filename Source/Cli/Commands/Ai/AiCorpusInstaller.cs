@@ -162,6 +162,8 @@ sealed class AiCorpusInstaller(
         {
             AiHarnessIntegrations.CodexHooksPath => "Kept the repository's '.codex/hooks.json'; the Cratis shell-command guards are NOT active in Codex. Merge the `PreToolUse` entry from `.cratis/ai/harnesses/codex/hooks.json` into it, or remove it and run `cratis ai update`.",
             AiHarnessIntegrations.CopilotHooksPath => "Kept the repository's '.github/hooks/cratis-ai.json'; the Cratis shell-command guards are NOT active in GitHub Copilot. Remove or rename it and run `cratis ai update`.",
+            AiHarnessIntegrations.CursorHooksPath => "Kept the repository's '.cursor/hooks.json'; the Cratis shell-command guards are NOT active in Cursor. Merge the `beforeShellExecution` entry from `.cratis/ai/harnesses/cursor/hooks.json` into it, or remove it and run `cratis ai update`.",
+            AiHarnessIntegrations.OpenCodePluginPath => "Kept the repository's '.opencode/plugins/cratis-ai.js'; the Cratis shell-command guards are NOT active in OpenCode. Remove or rename it and run `cratis ai update`.",
             _ => null
         };
         if (warning is not null && !ownership.Matches(plan)) Warnings.Add(warning);

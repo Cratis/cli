@@ -68,6 +68,17 @@ mode). The hook checks shell commands only and is not enforced on Windows. It ne
 every tool call where the hook runs. If Copilot's 30-second hook timeout expires, it lets the command run. If your repository already
 owns `.github/hooks/cratis-ai.json`, the CLI keeps it and warns that the Cratis shell-command guards are not active.
 
+For Cursor, the CLI links `.cursor/hooks.json` to `.cratis/ai/harnesses/cursor/hooks.json` when the corpus supplies it. Cursor
+runs the hook in trusted workspaces. The hook checks shell commands only and is not enforced on Windows. It needs Node; if Node is
+missing, or the hook fails or times out, Cursor blocks the shell command. If your repository already owns `.cursor/hooks.json`, the
+CLI keeps it and warns that the Cratis shell-command guards are not active.
+
+For OpenCode, the CLI links `.opencode/plugins/cratis-ai.js` to `.cratis/ai/harnesses/opencode/plugins/cratis-ai.js` when the
+corpus supplies it. Your own plugins in that directory are left alone. The plugin checks commands the agent runs with the `bash`
+tool and is not enforced on Windows. Keep a POSIX shell configured in OpenCode: the guards can misread PowerShell commands and allow
+them. If the plugin cannot load, or you start OpenCode with `--pure`, commands run unchecked. If your repository already owns
+`.opencode/plugins/cratis-ai.js`, the CLI keeps it and warns that the Cratis shell-command guards are not active.
+
 When the CLI splits project instructions into separate concerns, it generates an index at
 `.cratis/ai/rules/project.md`. The index directs agents to read `.cratis/ai/rules/general.md` first,
 then the project concerns. Project concerns still override conflicting shared guidance. Run
