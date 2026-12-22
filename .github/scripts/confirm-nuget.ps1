@@ -64,12 +64,13 @@ function Test-NuGetManifest([xml]$manifest, $source, $package, $version, $commit
     }
 }
 
-# Opens the downloaded symbol package in memory and returns its only root manifest.
-function Read-SymbolsManifest($stream, $source) {
+# Opens the downloaded symbol package in memory, requires the package's own symbols and returns its only root manifest.
+function Read-SymbolsManifest($stream, $source, $package) {
     if ($stream.Length -gt $maximumSymbolsBytes) { throw "The symbol download for $source is larger than expected." }
     try {
         $archive = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Read)
         $manifests = @($archive.Entries | Where-Object { $_.FullName -notmatch '[\\/]' -and $_.FullName -like '*.nuspec' })
+        $symbols = @($archive.Entries | Where-Object { $_.Name -eq "$package.pdb" -and $_.Length -gt 0 })
         if ($manifests.Count -eq 1) {
             # Read at most one byte past the limit, whatever size the archive claims.
             $buffer = [byte[]]::new($maximumManifestBytes + 1)
@@ -81,6 +82,7 @@ function Read-SymbolsManifest($stream, $source) {
         throw "The symbol download for $source is not a package archive."
     }
     if ($manifests.Count -ne 1) { throw "The symbol package for $source does not have exactly one root manifest." }
+    if (-not $symbols) { throw "The symbol package for $source does not contain $package.pdb." }
     if ($length -gt $maximumManifestBytes) { throw "The symbol package manifest for $source is larger than expected." }
     $document = [System.Xml.XmlDocument]::new()
     $document.Load([System.IO.MemoryStream]::new($buffer, 0, $length))
@@ -103,7 +105,7 @@ function Confirm-NuGetPackage($package, $version, $commit) {
     # GET follows nuget.org's redirect to the .snupkg on its CDN. HEAD returns 404 even when it exists.
     $symbols = Get-NuGetArtifact "https://www.nuget.org/api/v2/symbolpackage/$package/$version" 1
     if (Test-NuGetResponse $symbols "the symbols for $package $version" "Could not confirm symbols for $source") {
-        $manifest = Read-SymbolsManifest $symbols.RawContentStream $source
+        $manifest = Read-SymbolsManifest $symbols.RawContentStream $source $package
         Test-NuGetManifest $manifest "the symbols of $source" $package $version $commit
         Write-Host "Confirmed symbols for $package $version."
     }

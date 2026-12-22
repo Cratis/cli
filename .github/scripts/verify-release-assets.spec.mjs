@@ -223,7 +223,7 @@ const manifest = ({ id = 'Cratis.Cli', packageVersion = version, commits = [comm
     `<package><metadata><id>${id}</id><version>${packageVersion}</version>${commits.map(sha => `<repository commit='${sha}'/>`).join('')}</metadata></package>`;
 const wrongCommit = { commits: ['b'.repeat(40)] };
 const symbolsWith = (entries) => ({ entries });
-const symbolsManifest = changes => symbolsWith({ 'Cratis.Cli.nuspec': manifest(changes) });
+const symbolsManifest = changes => symbolsWith({ 'Cratis.Cli.nuspec': manifest(changes), 'lib/Cratis.Cli.pdb': 'pdb' });
 
 // Runs a workflow step's script with nuget.org and the gh CLI replaced. responses overrides what a URL answers;
 // every other package or symbol URL is listed and built from the release commit. Symbol packages are real archives.
@@ -236,6 +236,7 @@ function checkNuGet(step, env, responses = {}, github = {}, cwd = new URL('../..
           $stream = [IO.MemoryStream]::new()
           $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
           foreach ($name in $entries.Keys) {
+            if (-not $entries[$name]) { $archive.CreateEntry($name).Open().Dispose(); continue }
             $writer = [IO.StreamWriter]::new($archive.CreateEntry($name).Open(), [Text.UTF8Encoding]::new($true))
             $writer.Write([string]$entries[$name])
             if ($name -clike '*.nuspec' -and $padding) { $writer.Write([string]::new(' ', $padding)) }
@@ -254,7 +255,7 @@ function checkNuGet(step, env, responses = {}, github = {}, cwd = new URL('../..
           $id = if ($package -ceq 'cratis.cli') { 'Cratis.Cli' } else { 'Cratis.Environments' }
           $default = "<package><metadata><id>$id</id><version>$packageVersion</version><repository commit='${commit}'/></metadata></package>"
           $bytes = if ($answer.bytes) { $answer.bytes } else {
-            New-Archive $(if ($answer.entries) { $answer.entries } else { @{ "$id.nuspec" = $default; 'lib/net10.0/symbols.pdb' = 'pdb' } }) $answer.padding
+            New-Archive $(if ($answer.entries) { $answer.entries } else { @{ "$id.nuspec" = $default; "lib/net10.0/$id.pdb" = 'pdb' } }) $answer.padding
           }
           @{
             StatusCode = if ($answer.status) { $answer.status } else { 200 }
@@ -340,6 +341,9 @@ for (const [scenario, responses, diagnostic] of [
     ['has symbols with another version', { [cliSymbols]: symbolsManifest({ packageVersion: '1.2.2' }) }, /version for the symbols .* does not match/],
     ['has symbols without a root manifest', { [cliSymbols]: symbolsWith({ 'lib/Cratis.Cli.nuspec': manifest() }) }, /exactly one root manifest/],
     ['has symbols with two root manifests', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest(), 'Other.nuspec': manifest() }) }, /exactly one root manifest/],
+    ['has a symbol package without symbols', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest() }) }, /does not contain cratis\.cli\.pdb/],
+    ['has a symbol package with only other symbols', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest(), 'lib/Other.pdb': 'pdb' }) }, /does not contain cratis\.cli\.pdb/],
+    ['has a symbol package with an empty symbol file', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest(), 'lib/Cratis.Cli.pdb': '' }) }, /does not contain cratis\.cli\.pdb/],
     ['has symbols with an oversized manifest', { [cliSymbols]: { padding: 1024 * 1024 } }, /larger than expected/],
     ['serves symbols that are not an archive', { [cliSymbols]: { bytes: [60, 104, 116, 109] } }, /not a package archive/],
     ['serves a corrupt symbol archive', { [cliSymbols]: corruptArchive }, /not a package archive/],
@@ -371,6 +375,7 @@ for (const [scenario, response] of [
     ['symbols are missing', { url: cliSymbols, status: 404 }],
     ['a package was built from another commit', { url: cliNuspec, content: manifest(wrongCommit) }],
     ['symbols were built from another commit', { url: cliSymbols, ...symbolsManifest(wrongCommit) }],
+    ['a symbol package has no symbols', { url: cliSymbols, ...symbolsWith({ 'Cratis.Cli.nuspec': manifest() }) }],
     ['a symbol archive is corrupt', { url: cliSymbols, ...corruptArchive }],
     ['nuget.org answers with a server error', { url: cliNuspec, status: 503 }],
     ['nuget.org times out', { url: cliSymbols, throws: 'System.Threading.Tasks.TaskCanceledException' }]
