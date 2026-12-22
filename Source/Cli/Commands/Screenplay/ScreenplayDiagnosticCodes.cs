@@ -100,4 +100,9 @@ public static class ScreenplayDiagnosticCodes
     /// Project source metadata is neither absent for legacy callers nor aligned one-to-one with loaded compilations.
     /// </summary>
     public const string InvalidSourceMetadata = "CLI0018";
+
+    /// <summary>
+    /// The selected provider did not produce the requested generation report.
+    /// </summary>
+    public const string MissingGenerationReport = "CLI0019";
 }

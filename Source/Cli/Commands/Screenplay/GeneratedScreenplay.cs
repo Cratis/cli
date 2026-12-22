@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Screenplay.Generation;
+
 namespace Cratis.Cli.Commands.Screenplay;
 
 /// <summary>
@@ -23,6 +25,11 @@ public record GeneratedScreenplay(string Source, IReadOnlyList<ScreenplayDiagnos
     /// Gets provider, target-framework, resolved-package, assembly-capability, and compatibility provenance.
     /// </summary>
     public ScreenplayGenerationProvenance? Provenance { get; init; }
+
+    /// <summary>
+    /// Gets the requested generation report result, if the provider produced one.
+    /// </summary>
+    public GenerationReportResult? Report { get; init; }
 
     /// <summary>
     /// Gets an outcome carrying no source and a single error diagnostic.

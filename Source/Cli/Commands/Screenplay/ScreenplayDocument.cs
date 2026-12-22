@@ -57,16 +57,8 @@ public static class ScreenplayDocument
     /// <param name="source">The generated <c language="csharp">.play</c> source.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Awaitable task.</returns>
-    public static async Task WriteToFile(string path, string source, CancellationToken cancellationToken)
-    {
-        var folder = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(folder))
-        {
-            Directory.CreateDirectory(folder);
-        }
-
-        await File.WriteAllBytesAsync(path, _encoding.GetBytes(source), cancellationToken);
-    }
+    public static async Task WriteToFile(string path, string source, CancellationToken cancellationToken) =>
+        await WriteToFile(path, _encoding.GetBytes(source), cancellationToken);
 
     /// <summary>
     /// Writes the document to a stream as raw UTF-8.
@@ -83,5 +75,23 @@ public static class ScreenplayDocument
     {
         await stream.WriteAsync(_encoding.GetBytes(source), cancellationToken);
         await stream.FlushAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Writes canonical bytes to a file without re-encoding, creating its parent folder when needed.
+    /// </summary>
+    /// <param name="path">The full path to write to.</param>
+    /// <param name="bytes">The bytes to write unchanged.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Awaitable task.</returns>
+    internal static async Task WriteToFile(string path, ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
+    {
+        var folder = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(folder))
+        {
+            Directory.CreateDirectory(folder);
+        }
+
+        await File.WriteAllBytesAsync(path, bytes, cancellationToken);
     }
 }

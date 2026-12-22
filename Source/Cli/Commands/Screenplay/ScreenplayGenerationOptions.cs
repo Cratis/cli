@@ -35,6 +35,11 @@ public record ScreenplayGenerationOptions(
     public bool AuthoringOnlyConstructs { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether to request a generation report alongside the Screenplay source.
+    /// </summary>
+    public bool IncludeReport { get; init; }
+
+    /// <summary>
     /// Gets the options that leave every choice to the generator.
     /// </summary>
     public static ScreenplayGenerationOptions Default { get; } = new(null, null, null, Provider: ScreenplayProviders.Auto);

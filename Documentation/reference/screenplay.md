@@ -706,6 +706,7 @@ Pass `--file` to write it directly instead. The output is written as raw UTF-8, 
 | Option | Description |
 |---|---|
 | `--file <FILE>` | File to write the generated Screenplay to. Writes to standard output when not given. |
+| `--report-file <PATH>` | Write the canonical JSON generation report for Marten or Critter Stack. Arc does not produce a report. |
 | `--min-severity <SEVERITY>` | Show `error`, `warning`, or `information` and more severe diagnostics (default: `information`). |
 | `--provider <PROVIDER>` | Source provider: `auto`, `arc`, `marten`, or `critter-stack`. Defaults to auto detection. |
 | `--framework <TFM>` | Target framework to load from every multi-targeted application project, such as `net9.0`. Required when any application project targets several frameworks. |
@@ -727,6 +728,16 @@ cratis screenplay generate ./Banking.csproj --provider marten --file Banking.pla
 cratis screenplay generate ./Helpdesk.csproj --provider critter-stack --file Helpdesk.play
 cratis screenplay generate --domain Library --module Lending --file Library.play
 ```
+
+### Writing a generation report
+
+```bash
+cratis screenplay generate ./Banking.csproj --provider marten --report-file reports/Banking.json
+```
+
+The report uses preview schema `0.x`, which can change between minor versions. See the [Generation report guide](https://github.com/Cratis/Screenplay.Generation/blob/v0.45.3/Documentation/guides/read-the-generation-report.md) for how to read it. The command writes the canonical JSON bytes without display messages. `--output` and `--min-severity` do not change the report file.
+
+The command creates missing parent folders and overwrites an existing report. It writes an available report even if generation reports errors, but leaves the report path untouched if emission is refused. `--report-file` does not change where the `.play` source goes; when you also pass `--file`, use a different path for the report.
 
 ### Including authoring-only constructs
 
@@ -903,6 +914,9 @@ The project does **not** have to have been built first. Sources MSBuild generate
 | A multi-targeted project does not offer the requested `--framework` | Validation error (`CLI0016`) naming the project and ordered available targets; provider interpretation does not start and no source or provenance is produced. |
 | No Arc project of the solution can declare a command or event type | Validation error (`CLI0006`). |
 | `--provider` does not name an available bundled provider | Validation error (`CLI0007`) listing the providers in this CLI build. |
+| `--report-file` is used with a provider that does not produce a report, such as Arc | Validation error (`CLI0019`); the report path is left untouched. |
+| The generator refuses to emit a requested report | Validation error with the generator's refusal diagnostics; the report path is left untouched. |
+| `--file` and `--report-file` resolve to the same path | Validation error before generation; neither file is written. |
 | Authored source still has compilation errors after framework-reference repair | Validation error (`CLI0008`); no Screenplay is generated. |
 | A solution contains several deployable hosts for a provider that requires one application | Validation error (`CLI0009`) listing the hosts; target one `.csproj` explicitly. |
 | No bundled provider recognizes the loaded source | Validation error (`CLI0010`) listing the available providers. |
