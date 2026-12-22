@@ -8,14 +8,14 @@ public class and_the_current_community_kitchen_package_set_is_resolved : given.c
     ScreenplayCompatibilityEvaluation _result;
 
     /// <summary>
-    /// Cratis.CritterStack.Screenplay v0.29.3: README.md, Compatibility fixtures, CommunityKitchen.
+    /// Cratis.CritterStack.Screenplay v0.33.2: Directory.Packages.props, used by the CommunityKitchen fixture.
     /// </summary>
     void Because() => _result = ScreenplayCompatibility.Evaluate(
         new CritterStackSourceProvider(),
         LoadedWith(
-            new ResolvedScreenplayPackage("Marten", "9.62.0"),
-            new ResolvedScreenplayPackage("WolverineFx", "6.64.2"),
-            new ResolvedScreenplayPackage("WolverineFx.Marten", "6.64.2")));
+            new ResolvedScreenplayPackage("Marten", "10.1.0"),
+            new ResolvedScreenplayPackage("WolverineFx", "7.1.1"),
+            new ResolvedScreenplayPackage("WolverineFx.Marten", "7.1.1")));
 
     [Fact] void should_admit_generation() => _result.BlockingDiagnostic.ShouldBeNull();
     [Fact] void should_report_canonical_support() => _result.Provenance.Compatibility.SupportTier.ShouldEqual(ScreenplaySupportTier.Canonical);

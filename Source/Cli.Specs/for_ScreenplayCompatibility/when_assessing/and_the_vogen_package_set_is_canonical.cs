@@ -8,14 +8,14 @@ public class and_the_vogen_package_set_is_canonical : given.compatibility_eviden
     ScreenplayCompatibilityEvaluation _result;
 
     /// <summary>
-    /// Cratis.CritterStack.Screenplay v0.33.2: README.md, Compatibility fixtures, VogenConcepts.
+    /// Cratis.CritterStack.Screenplay v0.33.2: Directory.Packages.props, used by the VogenConcepts fixture.
     /// </summary>
     void Because() => _result = ScreenplayCompatibility.Evaluate(
         new CritterStackSourceProvider(),
         LoadedWithVogenEvidence(
-            new ResolvedScreenplayPackage("Marten", "9.62.0"),
+            new ResolvedScreenplayPackage("Marten", "10.1.0"),
             new ResolvedScreenplayPackage("Vogen", "8.0.7"),
-            new ResolvedScreenplayPackage("WolverineFx", "6.64.2")));
+            new ResolvedScreenplayPackage("WolverineFx", "7.1.1")));
 
     [Fact] void should_admit_generation() => _result.BlockingDiagnostic.ShouldBeNull();
     [Fact] void should_report_canonical_support() => _result.Provenance.Compatibility.SupportTier.ShouldEqual(ScreenplaySupportTier.Canonical);
