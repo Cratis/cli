@@ -26,6 +26,13 @@ public class GenerateScreenplaySettings : ScreenplaySourceSettings
     public string? File { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether to write the generation report to standard output.
+    /// </summary>
+    [CommandOption("--report")]
+    [Description("Write the generation report to standard output instead of the summary. Requires --file. Supported by Marten and Critter Stack.")]
+    public bool Report { get; set; }
+
+    /// <summary>
     /// Gets or sets the file to receive the canonical JSON generation report.
     /// </summary>
     [CommandOption("--report-file <PATH>")]
@@ -36,7 +43,33 @@ public class GenerateScreenplaySettings : ScreenplaySourceSettings
     public override ValidationResult Validate()
     {
         var validation = base.Validate();
-        if (!validation.Successful || ReportFile is null)
+        if (!validation.Successful)
+        {
+            return validation;
+        }
+
+        var reportValidation = Report ? ValidateStandardOutputReport() : null;
+        return reportValidation ?? ValidateReportFile(validation);
+    }
+
+    ValidationResult? ValidateStandardOutputReport()
+    {
+        if (string.IsNullOrWhiteSpace(File))
+        {
+            return ValidationResult.Error("--report writes to standard output and needs --file for the Screenplay document. Use --report-file to save the report instead.");
+        }
+
+        if (ResolveOutputFormat() == OutputFormats.Quiet)
+        {
+            return ValidationResult.Error("--report cannot be used with quiet output. Use --report-file to save the report instead.");
+        }
+
+        return null;
+    }
+
+    ValidationResult ValidateReportFile(ValidationResult validation)
+    {
+        if (ReportFile is null)
         {
             return validation;
         }

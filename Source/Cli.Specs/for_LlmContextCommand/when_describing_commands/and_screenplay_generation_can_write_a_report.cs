@@ -8,10 +8,13 @@ namespace Cratis.Cli.for_LlmContextCommand.when_describing_commands;
 
 public class and_screenplay_generation_can_write_a_report : given.a_command_catalog
 {
-    JsonNode _option;
+    JsonArray _options;
 
-    void Because() => _option = CommandAt(LlmContextCommand.BuildDescriptorJson(), "screenplay generate")["options"]
-        .AsArray().Single(_ => _["name"].GetValue<string>() == "--report-file");
+    void Because() => _options = CommandAt(LlmContextCommand.BuildDescriptorJson(), "screenplay generate")["options"].AsArray();
 
-    [Fact] void should_describe_a_string_option() => _option["type"].GetValue<string>().ShouldEqual("string");
+    [Theory]
+    [InlineData("--report-file", "string")]
+    [InlineData("--report", "bool")]
+    public void should_describe_the_option(string name, string type) =>
+        _options.Single(option => option["name"].GetValue<string>() == name)["type"].GetValue<string>().ShouldEqual(type);
 }
