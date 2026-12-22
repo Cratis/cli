@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -191,7 +191,7 @@ function stepScript(step) {
 
 function bash(script, env) {
     return spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
-        encoding: 'utf8', cwd: new URL('../../', import.meta.url), env
+        encoding: 'utf8', cwd, env
     });
 }
 
@@ -224,7 +224,7 @@ const manifest = (...commits) =>
 
 // Runs a workflow step's script with nuget.org and the gh CLI replaced. responses overrides what a URL answers;
 // every other package or symbol URL is listed and built from the release commit.
-function checkNuGet(step, env, responses = {}, github = {}) {
+function checkNuGet(step, env, responses = {}, github = {}, cwd = new URL('../../', import.meta.url)) {
     const fixture = String.raw`
         $ErrorActionPreference = 'Stop'
         $responses = ConvertFrom-Json -AsHashtable $env:NUGET_RESPONSES
@@ -259,9 +259,24 @@ function checkNuGet(step, env, responses = {}, github = {}) {
     });
 }
 
+// The publish job's workspace holds the release commit, which may lack the helper. Only what the job checks out
+// from the workflow's own commit, after packing and before pushing, is there for the confirmation step.
+function publishWorkspace(context) {
+    const dir = mkdtempSync(join(tmpdir(), 'publish-workspace-'));
+    context.after(() => rmSync(dir, { recursive: true, force: true }));
+    const steps = workflowSteps('publish');
+    const lastPack = steps.findLastIndex(step => step.includes('dotnet pack'));
+    const firstPush = steps.findIndex(step => step.includes('dotnet nuget push'));
+    for (const step of steps.slice(lastPack + 1, firstPush).filter(step => step.includes('ref: ${{ github.workflow_sha }}'))) {
+        const [path, sparse] = ['path', 'sparse-checkout'].map(key => step.match(new RegExp(`^ {10}${key}: (.+)$`, 'm'))[1]);
+        cpSync(join(import.meta.dirname, '../..', sparse), join(dir, path, sparse), { recursive: true });
+    }
+    return dir;
+}
+
 function checkAfterPush(context, responses) {
     const step = workflowSteps('publish').find(step => step.includes('RELEASE_COMMIT: ${{ needs.release.outputs.commit }}'));
-    return checkNuGet(step, releaseEnvironment(context), responses);
+    return checkNuGet(step, releaseEnvironment(context), responses, {}, publishWorkspace(context));
 }
 
 const reads = result => (result.stdout.match(/^READ .*$/gm) ?? []).map(line => line.slice('READ '.length)).sort();

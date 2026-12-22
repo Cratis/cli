@@ -249,6 +249,16 @@ jobs:
       - name: Create Cratis.Environments package
         run: dotnet pack Source/Environments/Cratis.Environments.csproj --no-build --configuration Release -o "$NUGET_OUTPUT" -p:PackageVersion="$CRATIS_RELEASE_VERSION"
 
+      # The release commit checked out above can lack the helper that confirms the push, so load it from the
+      # commit of this workflow. Done after packing, so it reaches neither the build nor the packages.
+      - name: Check out this workflow's publication check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .publication-check
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       # Get a short-lived NuGet API key
       - name: NuGet login (OIDC → temp API key)
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
@@ -275,7 +285,7 @@ jobs:
         shell: pwsh
         env:
           RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
-        run: ./.github/scripts/confirm-nuget.ps1 -Mode AfterPush
+        run: ./.publication-check/.github/scripts/confirm-nuget.ps1 -Mode AfterPush
 
   publish-native:
     if: needs.release.outputs.publish == 'true'
