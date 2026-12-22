@@ -84,11 +84,11 @@ public class when_packing_a_sentinel_package : Specification
         RelevantDependencyLibraries().ShouldContainOnly(
         [
             "Cratis.Arc.Screenplay/25.4.0",
-            "Cratis.CritterStack.Screenplay/0.33.3",
-            "Cratis.Screenplay.Generation.Contracts/0.44.0",
-            "Cratis.Screenplay.Generation.DotNet.Vogen/0.44.0",
-            "Cratis.Screenplay.Generation.DotNet/0.44.0",
-            "Cratis.Screenplay.Generation/0.44.0"
+            "Cratis.CritterStack.Screenplay/0.36.0",
+            "Cratis.Screenplay.Generation.Contracts/0.45.3",
+            "Cratis.Screenplay.Generation.DotNet.Vogen/0.45.3",
+            "Cratis.Screenplay.Generation.DotNet/0.45.3",
+            "Cratis.Screenplay.Generation/0.45.3"
         ]);
     }
 

@@ -83,21 +83,24 @@ public sealed class CritterStackScreenplayGeneration : IScreenplayGeneration
                 "The Marten and Critter Stack providers do not support --authoring-only-constructs; the option was not applied",
                 ScreenplayDiagnosticLocations.Target(targetPath)));
         }
-        var result = new CritterStackScreenplayGenerator().Generate(
-            projects,
-            new CritterStackScreenplayOptions
-            {
-                Domain = options.Domain ?? DomainFrom(targetPath, loaded),
-                FeatureRoot = options.FeatureRoot,
-                Module = options.Module,
-                NamespaceSegmentsToSkip = options.SegmentsToSkip ?? 0
-            });
+
+        var generator = new CritterStackScreenplayGenerator();
+        var generatorOptions = new CritterStackScreenplayOptions
+        {
+            Domain = options.Domain ?? DomainFrom(targetPath, loaded),
+            FeatureRoot = options.FeatureRoot,
+            Module = options.Module,
+            NamespaceSegmentsToSkip = options.SegmentsToSkip ?? 0
+        };
+        var report = options.IncludeReport ? generator.GenerateReport(projects, generatorOptions) : null;
+        var result = report?.Definition ?? generator.Generate(projects, generatorOptions);
 
         return new GeneratedScreenplay(
             result.Source,
             [.. loaded.Diagnostics, .. optionDiagnostics, .. result.Diagnostics.Select(Map)])
         {
-            Projects = loaded.ProjectNames
+            Projects = loaded.ProjectNames,
+            Report = report
         };
     }
 

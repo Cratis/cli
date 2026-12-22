@@ -8,7 +8,7 @@ public class and_the_current_community_kitchen_package_set_is_resolved : given.c
     ScreenplayCompatibilityEvaluation _result;
 
     /// <summary>
-    /// Cratis.CritterStack.Screenplay v0.33.3: Directory.Packages.props, used by the CommunityKitchen fixture.
+    /// Cratis.CritterStack.Screenplay v0.36.0: Directory.Packages.props, used by the CommunityKitchen fixture.
     /// </summary>
     void Because() => _result = ScreenplayCompatibility.Evaluate(
         new CritterStackSourceProvider(),

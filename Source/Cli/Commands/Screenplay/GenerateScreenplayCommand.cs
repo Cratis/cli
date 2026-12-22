@@ -12,10 +12,12 @@ namespace Cratis.Cli.Commands.Screenplay;
 [CliCommand("generate", "Generate a Screenplay from application source code", Branch = typeof(ScreenplayBranch))]
 [CliExample("screenplay", "generate")]
 [CliExample("screenplay", "generate", "./MyApp.slnx", "--file", "MyApp.play")]
+[CliExample("screenplay", "generate", "./Banking.csproj", "--provider", "marten", "--report-file", "Banking.report.json")]
 [CliExample("screenplay", "generate", "./Source/MyApp/MyApp.csproj")]
 [CliExample("screenplay", "generate", "--modules-from-namespace-roots", "--skip-segments", "1")]
 [LlmOption("[PATH]", "string", "Solution (.slnx, .sln, .slnf), project (.csproj), or folder to read. Defaults to the current directory, searching upwards for a solution or project.")]
 [LlmOption("--file", "string", "File to write the generated Screenplay to. Writes to standard output when not given.")]
+[LlmOption("--report-file", "string", "File to write the canonical JSON generation report to. Supported by Marten and Critter Stack. Must differ from --file.")]
 [LlmOption("--provider", "string", "Source framework provider: auto, arc, marten, or critter-stack.")]
 [LlmOption("--framework", "string", "Target framework to load from multi-targeted projects. Required when any application project targets several frameworks.")]
 [LlmOption("--domain", "string", "Name of the domain the generated document belongs to.")]
@@ -67,11 +69,16 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
             return ExitCodes.NotFound;
         }
 
+        var options = settings.ToGenerationOptions() with { IncludeReport = settings.ReportFile is not null };
         var generated = await _generation.Generate(
-            target.Path!, settings.ToGenerationOptions(), message => ScreenplayGenerationStage.Write(format, message), cancellationToken);
+            target.Path!, options, message => ScreenplayGenerationStage.Write(format, message), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        generated = WithReportDiagnostics(generated, options.IncludeReport);
         using var diagnostics = settings.Diagnostics(format);
         diagnostics.Write(generated.Diagnostics, generated.Provenance);
+
+        var reportPath = await WriteReport(settings.ReportFile, generated, currentDirectory, cancellationToken);
+        await WriteReportNotice(reportPath, writesDocumentToStandardOutput, format);
 
         var exitCode = ScreenplayDiagnostics.ExitCodeFor(generated.Diagnostics);
 
@@ -129,9 +136,54 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
             return exitCode;
         }
 
-        WriteResult(format, outputPath, target.Path!, generated);
+        WriteResult(format, (outputPath, reportPath), target.Path!, generated);
         return ExitCodes.Success;
     }
+
+    static GeneratedScreenplay WithReportDiagnostics(GeneratedScreenplay generated, bool requested)
+    {
+        if (!requested)
+        {
+            return generated;
+        }
+
+        if (generated.Report is { Refusals.IsDefaultOrEmpty: false } report)
+        {
+            var refusals = report.Refusals.Select(refusal =>
+                CritterStackScreenplayGeneration.Map(refusal) with { Severity = ScreenplayDiagnosticSeverity.Error });
+            return generated with { Diagnostics = [.. generated.Diagnostics, .. refusals] };
+        }
+
+        if (generated.Report is not { CanonicalBytes.IsDefaultOrEmpty: false } &&
+            ScreenplayDiagnostics.ExitCodeFor(generated.Diagnostics) == ExitCodes.Success)
+        {
+            var missing = new ScreenplayDiagnostic(
+                ScreenplayDiagnosticSeverity.Error,
+                ScreenplayDiagnosticCodes.MissingGenerationReport,
+                "The selected provider does not produce a generation report",
+                null);
+            return generated with { Diagnostics = [.. generated.Diagnostics, missing] };
+        }
+
+        return generated;
+    }
+
+    static async Task<string?> WriteReport(string? file, GeneratedScreenplay generated, string currentDirectory, CancellationToken cancellationToken)
+    {
+        if (file is null || generated.Report is not { CanonicalBytes.IsDefaultOrEmpty: false, Refusals.IsDefaultOrEmpty: true } report)
+        {
+            return null;
+        }
+
+        var path = ScreenplayDocument.ResolvePath(file, currentDirectory);
+        await ScreenplayDocument.WriteToFile(path, report.CanonicalBytes.AsMemory(), cancellationToken);
+        return path;
+    }
+
+    static Task WriteReportNotice(string? reportPath, bool writesDocumentToStandardOutput, string format) =>
+        reportPath is not null && writesDocumentToStandardOutput && !ScreenplayDiagnosticsWriter.IsMachineReadable(format)
+            ? Console.Error.WriteLineAsync($"Report written to {reportPath}")
+            : Task.CompletedTask;
 
     static string ErrorFor(GeneratedScreenplay generated) =>
         $"Screenplay generation reported {generated.Diagnostics.Count(diagnostic => diagnostic.Severity == ScreenplayDiagnosticSeverity.Error)} error(s)";
@@ -162,11 +214,11 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
         string.Equals(format, OutputFormats.JsonCompact, StringComparison.Ordinal) ||
         string.Equals(format, OutputFormats.Quiet, StringComparison.Ordinal);
 
-    static void WriteResult(string format, string outputPath, string targetPath, GeneratedScreenplay generated)
+    static void WriteResult(string format, (string Play, string? Report) paths, string targetPath, GeneratedScreenplay generated)
     {
         if (string.Equals(format, OutputFormats.Quiet, StringComparison.Ordinal))
         {
-            Console.WriteLine(outputPath);
+            Console.WriteLine(paths.Play);
             return;
         }
 
@@ -174,14 +226,17 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
             format,
             new
             {
-                Path = outputPath,
+                Path = paths.Play,
                 Source = targetPath,
                 generated.Projects,
                 Lines = CountLines(generated.Source),
-                Diagnostics = generated.Diagnostics.Count
+                Diagnostics = generated.Diagnostics.Count,
+                paths.Report
             },
             result =>
             {
+                var reportLine = result.Report is { } report ? $"\nReport:      {report.EscapeMarkup()}" : string.Empty;
+
                 // Which projects took part is the difference between a document describing the whole application
                 // and one describing part of it, so the panel says so rather than only naming what was read.
                 var content = new Markup(
@@ -189,7 +244,7 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
                     $"Source:      {result.Source.EscapeMarkup()}\n" +
                     $"Projects:    {string.Join(", ", result.Projects).EscapeMarkup()}\n" +
                     $"Lines:       {result.Lines}\n" +
-                    $"Diagnostics: {result.Diagnostics}");
+                    $"Diagnostics: {result.Diagnostics}{reportLine}");
                 var panel = new Panel(content)
                     .Header(" Screenplay generated ")
                     .Border(BoxBorder.Rounded)
