@@ -80,6 +80,7 @@ function Confirm-NuGetPackage($package, $version, $commit) {
 function Get-DueReleaseTag {
     $lines = @(gh api "repos/$repository/releases?per_page=100" --paginate --jq '.[] | {tag_name, draft, published_at}')
     if ($LASTEXITCODE -ne 0) { throw 'Could not list the GitHub releases.' }
+    if (-not $lines) { throw 'The GitHub release listing is empty, although this repository has releases.' }
     $now = [DateTime]::UtcNow
     $due = foreach ($line in $lines) {
         $release = ConvertFrom-Json $line
@@ -91,7 +92,9 @@ function Get-DueReleaseTag {
         $age = $now - $release.published_at.ToUniversalTime()
         if ($age -gt [TimeSpan]::FromHours(3) -and $age -lt [TimeSpan]::FromDays(7)) { $release.tag_name }
     }
-    $due | Select-Object -Unique
+    $due = @($due | Select-Object -Unique)
+    Write-Host "Read $($lines.Count) releases; $($due.Count) due for confirmation."
+    $due
 }
 
 # The commits endpoint follows annotated tags. A release's target_commitish may be a branch that has moved.

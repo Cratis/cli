@@ -363,6 +363,7 @@ test('the scheduled confirmation fails on an unresolved tag after checking the o
 for (const [scenario, github] of [
     ['the listing request fails', { listingFails: true, listing: [] }],
     ['a later page fails', { listingFails: true, listing: [release('v1.2.3')], tags: tags('v1.2.3') }],
+    ['the listing is empty', { listing: [] }],
     ['the listing is not JSON', { listing: ['{'] }],
     ['a release has no draft status', { listing: [release('v1.2.3', 4 * hours, { draft: null })] }],
     ['a release has no publication time', { listing: [release('v1.2.3', 4 * hours, { published_at: null })] }]
@@ -374,9 +375,10 @@ for (const [scenario, github] of [
     });
 }
 
-test('the scheduled confirmation passes when no release is due', context => {
-    const result = checkScheduled(context, { listing: [release('v1.2.3', hours)] });
+test('the scheduled confirmation reports and passes a history with no release due', context => {
+    const result = checkScheduled(context, { listing: [release('v1.2.3', hours), release('v1.2.2', 8 * 24 * hours)] });
     accept(result);
+    assert.match(result.stdout, /\b2\b.*\b0\b/);
     assert.deepEqual(reads(result), []);
 });
 
