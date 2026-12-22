@@ -9,7 +9,7 @@ public class and_marten_is_a_newer_major : given.compatibility_evidence
 
     void Because() => _result = ScreenplayCompatibility.Evaluate(
         new MartenSourceProvider(),
-        LoadedWith(new ResolvedScreenplayPackage("Marten", "10.0.0")));
+        LoadedWith(new ResolvedScreenplayPackage("Marten", "11.0.0")));
 
     [Fact] void should_fail_closed() => _result.BlockingDiagnostic.ShouldNotBeNull();
     [Fact] void should_report_the_unsupported_version_code() => _result.BlockingDiagnostic.Code.ShouldEqual(ScreenplayDiagnosticCodes.UnsupportedFrameworkVersion);
