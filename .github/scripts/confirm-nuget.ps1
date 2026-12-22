@@ -17,6 +17,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $packages = 'cratis.cli', 'cratis.environments'
 $repository = 'Cratis/cli'
+# Far above the real symbol packages (under 1 MB) and manifests (under 2 KB).
+$maximumSymbolsBytes = 50MB
+$maximumManifestBytes = 1MB
 
 # A status of 0 means that no response arrived. Only AfterPush tolerates that.
 function Get-NuGetArtifact($uri, $redirects) {
@@ -48,32 +51,62 @@ function Test-NuGetResponse($response, $artifact, $failure) {
     throw "$failure (HTTP $status)."
 }
 
+# The same check for the package manifest and the one inside the symbol package.
+function Test-NuGetManifest([xml]$manifest, $source, $package, $version, $commit) {
+    $metadata = "/*[local-name()='package']/*[local-name()='metadata']"
+    $ids = $manifest.SelectNodes("$metadata/*[local-name()='id']")
+    if ($ids.Count -ne 1 -or $ids[0].InnerText -ne $package) { throw "The package id for $source does not match $package." }
+    $versions = $manifest.SelectNodes("$metadata/*[local-name()='version']")
+    if ($versions.Count -ne 1 -or $versions[0].InnerText -ne $version) { throw "The package version for $source does not match $version." }
+    $repositories = $manifest.SelectNodes("$metadata/*[local-name()='repository']")
+    if ($repositories.Count -ne 1 -or $repositories[0].GetAttribute('commit') -cne $commit) {
+        throw "The repository commit for $source does not match $commit."
+    }
+}
+
+# Opens the downloaded symbol package in memory and returns its only root manifest.
+function Read-SymbolsManifest($stream, $source) {
+    if ($stream.Length -gt $maximumSymbolsBytes) { throw "The symbol download for $source is larger than expected." }
+    try {
+        $archive = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Read)
+        $manifests = @($archive.Entries | Where-Object { $_.FullName -notmatch '[\\/]' -and $_.FullName -like '*.nuspec' })
+        if ($manifests.Count -eq 1) {
+            # Read at most one byte past the limit, whatever size the archive claims.
+            $buffer = [byte[]]::new($maximumManifestBytes + 1)
+            $content = $manifests[0].Open()
+            $length = 0
+            while (($read = $content.Read($buffer, $length, $buffer.Length - $length)) -gt 0) { $length += $read }
+        }
+    } catch {
+        throw "The symbol download for $source is not a package archive."
+    }
+    if ($manifests.Count -ne 1) { throw "The symbol package for $source does not have exactly one root manifest." }
+    if ($length -gt $maximumManifestBytes) { throw "The symbol package manifest for $source is larger than expected." }
+    $document = [System.Xml.XmlDocument]::new()
+    $document.Load([System.IO.MemoryStream]::new($buffer, 0, $length))
+    $document
+}
+
 function Confirm-NuGetPackage($package, $version, $commit) {
     $version = "$version".ToLowerInvariant()
     if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-z.-]+)?$' -or $commit -cnotmatch '^[0-9a-f]{40}$') {
         throw 'Expected a release version and commit before checking NuGet packages.'
     }
+    $source = "$package $version on nuget.org"
     $response = Get-NuGetArtifact "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.nuspec" 0
-    if (-not (Test-NuGetResponse $response "$package $version" "Could not confirm the repository commit for $package $version on nuget.org")) {
-        return
+    if (Test-NuGetResponse $response "$package $version" "Could not confirm the repository commit for $source") {
+        Test-NuGetManifest $response.Content $source $package $version $commit
+        Write-Host "Confirmed $package $version at the release commit."
     }
-    [xml]$nuspec = $response.Content
-    $repositories = $nuspec.SelectNodes("/*[local-name()='package']/*[local-name()='metadata']/*[local-name()='repository']")
-    if ($repositories.Count -ne 1 -or $repositories[0].GetAttribute('commit') -cne $commit) {
-        throw "The repository commit for $package $version on nuget.org does not match $commit."
-    }
-    Write-Host "Confirmed $package $version at the release commit."
 
+    # AfterPush inspects listed symbols even when the package manifest is not listed yet.
     # GET follows nuget.org's redirect to the .snupkg on its CDN. HEAD returns 404 even when it exists.
     $symbols = Get-NuGetArtifact "https://www.nuget.org/api/v2/symbolpackage/$package/$version" 1
-    if (-not (Test-NuGetResponse $symbols "the symbols for $package $version" "Could not confirm symbols for $package $version on nuget.org")) {
-        return
+    if (Test-NuGetResponse $symbols "the symbols for $package $version" "Could not confirm symbols for $source") {
+        $manifest = Read-SymbolsManifest $symbols.RawContentStream $source
+        Test-NuGetManifest $manifest "the symbols of $source" $package $version $commit
+        Write-Host "Confirmed symbols for $package $version."
     }
-    $zipHeader = [byte[]]::new(4)
-    if ($symbols.RawContentStream.Read($zipHeader, 0, 4) -ne 4 -or [BitConverter]::ToString($zipHeader) -ne '50-4B-03-04') {
-        throw "The symbol download for $package $version on nuget.org is not a package archive."
-    }
-    Write-Host "Confirmed symbols for $package $version."
 }
 
 # The tags of the releases that are due. Every page is read: the listing is not ordered by publication time.

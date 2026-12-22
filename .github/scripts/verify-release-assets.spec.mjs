@@ -191,7 +191,7 @@ function stepScript(step) {
 
 function bash(script, env) {
     return spawnSync('bash', ['-eo', 'pipefail', '-c', script], {
-        encoding: 'utf8', cwd, env
+        encoding: 'utf8', cwd: new URL('../../', import.meta.url), env
     });
 }
 
@@ -219,25 +219,47 @@ const urlsFor = packageVersion => packageIds.flatMap(packageId => [
 ]);
 const nuGetUrls = urlsFor(version);
 const [cliNuspec, cliSymbols, environmentsNuspec, environmentsSymbols] = nuGetUrls;
-const manifest = (...commits) =>
-    `<package><metadata>${commits.map(sha => `<repository commit='${sha}'/>`).join('')}</metadata></package>`;
+const manifest = ({ id = 'Cratis.Cli', packageVersion = version, commits = [commit] } = {}) =>
+    `<package><metadata><id>${id}</id><version>${packageVersion}</version>${commits.map(sha => `<repository commit='${sha}'/>`).join('')}</metadata></package>`;
+const wrongCommit = { commits: ['b'.repeat(40)] };
+const symbolsWith = (entries) => ({ entries });
+const symbolsManifest = changes => symbolsWith({ 'Cratis.Cli.nuspec': manifest(changes) });
 
 // Runs a workflow step's script with nuget.org and the gh CLI replaced. responses overrides what a URL answers;
-// every other package or symbol URL is listed and built from the release commit.
+// every other package or symbol URL is listed and built from the release commit. Symbol packages are real archives.
 function checkNuGet(step, env, responses = {}, github = {}, cwd = new URL('../../', import.meta.url)) {
     const fixture = String.raw`
         $ErrorActionPreference = 'Stop'
         $responses = ConvertFrom-Json -AsHashtable $env:NUGET_RESPONSES
         $github = ConvertFrom-Json -AsHashtable $env:GITHUB_FIXTURE
+        function New-Archive($entries, $padding) {
+          $stream = [IO.MemoryStream]::new()
+          $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Create, $true)
+          foreach ($name in $entries.Keys) {
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry($name).Open(), [Text.UTF8Encoding]::new($true))
+            $writer.Write([string]$entries[$name])
+            if ($name -clike '*.nuspec' -and $padding) { $writer.Write([string]::new(' ', $padding)) }
+            $writer.Dispose()
+          }
+          $archive.Dispose()
+          ,$stream.ToArray()
+        }
         function Invoke-WebRequest($Uri, $MaximumRedirection, [switch]$SkipHttpErrorCheck, $ConnectionTimeoutSeconds, $OperationTimeoutSeconds) {
           if ($Uri -cnotmatch '^https://(api\.nuget\.org/v3-flatcontainer/(cratis\.cli|cratis\.environments)/[^/]+/\2\.nuspec|www\.nuget\.org/api/v2/symbolpackage/(cratis\.cli|cratis\.environments)/[^/]+)$') { throw "Unexpected URL: $Uri" }
           Write-Host "READ $Uri"
           $answer = if ($responses.ContainsKey($Uri)) { $responses[$Uri] } else { @{} }
           if ($answer.throws) { throw (New-Object $answer.throws) }
+          $segments = ([uri]$Uri).Segments.TrimEnd('/')
+          $package, $packageVersion = if ($Uri -clike '*/symbolpackage/*') { $segments[-2], $segments[-1] } else { $segments[-3], $segments[-2] }
+          $id = if ($package -ceq 'cratis.cli') { 'Cratis.Cli' } else { 'Cratis.Environments' }
+          $default = "<package><metadata><id>$id</id><version>$packageVersion</version><repository commit='${commit}'/></metadata></package>"
+          $bytes = if ($answer.bytes) { $answer.bytes } else {
+            New-Archive $(if ($answer.entries) { $answer.entries } else { @{ "$id.nuspec" = $default; 'lib/net10.0/symbols.pdb' = 'pdb' } }) $answer.padding
+          }
           @{
             StatusCode = if ($answer.status) { $answer.status } else { 200 }
-            Content = if ($answer.content) { $answer.content } else { "<package><metadata><repository commit='${commit}'/></metadata></package>" }
-            RawContentStream = [IO.MemoryStream]::new([byte[]]$(if ($answer.bytes) { $answer.bytes } else { 80, 75, 3, 4 }))
+            Content = if ($answer.content) { $answer.content } else { $default }
+            RawContentStream = [IO.MemoryStream]::new([byte[]]$bytes)
           }
         }
         function gh {
@@ -254,7 +276,7 @@ function checkNuGet(step, env, responses = {}, github = {}, cwd = new URL('../..
         function Start-Sleep { throw 'Unexpected retry.' }
     `;
     return spawnSync('pwsh', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${fixture}\ntry {\n${stepScript(step)}\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`], {
-        encoding: 'utf8', cwd: new URL('../../', import.meta.url),
+        encoding: 'utf8', cwd,
         env: { ...env, NUGET_RESPONSES: JSON.stringify(responses), GITHUB_FIXTURE: JSON.stringify(github) }
     });
 }
@@ -281,28 +303,46 @@ function checkAfterPush(context, responses) {
 
 const reads = result => (result.stdout.match(/^READ .*$/gm) ?? []).map(line => line.slice('READ '.length)).sort();
 
-for (const [scenario, responses, annotation] of [
-    ['lists neither package yet', { [cliNuspec]: { status: 404 }, [environmentsNuspec]: { status: 404 } }, /^::notice::/m],
-    ['lists a package but not its symbols yet', { [environmentsSymbols]: { status: 404 } }, /^::notice::/m],
-    ['answers a package with a server error', { [environmentsNuspec]: { status: 503 } }, /^::warning::/m],
-    ['answers symbols with a server error', { [environmentsSymbols]: { status: 500 } }, /^::warning::/m],
-    ['times out', { [environmentsNuspec]: { throws: 'System.Threading.Tasks.TaskCanceledException' } }, /^::warning::/m],
-    ['cannot be reached', { [environmentsSymbols]: { throws: 'System.Net.Http.HttpRequestException' } }, /^::warning::/m]
+const unlisted = { status: 404 };
+const anyPackage = /Confirmed cratis/;
+const environmentsPackage = /Confirmed cratis\.environments /;
+const environmentsSymbolsConfirmed = /Confirmed symbols for cratis\.environments/;
+
+for (const [scenario, responses, annotation, unconfirmed] of [
+    ['lists nothing yet', Object.fromEntries(nuGetUrls.map(url => [url, unlisted])), /^::notice::/m, /Confirmed/],
+    ['lists the symbols but neither package yet', { [cliNuspec]: unlisted, [environmentsNuspec]: unlisted }, /^::notice::/m, anyPackage],
+    ['lists a package but not its symbols yet', { [environmentsSymbols]: unlisted }, /^::notice::/m, environmentsSymbolsConfirmed],
+    ['answers a package with a server error', { [environmentsNuspec]: { status: 503 } }, /^::warning::/m, environmentsPackage],
+    ['answers symbols with a server error', { [environmentsSymbols]: { status: 500 } }, /^::warning::/m, environmentsSymbolsConfirmed],
+    ['times out', { [environmentsNuspec]: { throws: 'System.Threading.Tasks.TaskCanceledException' } }, /^::warning::/m, environmentsPackage],
+    ['cannot be reached', { [environmentsSymbols]: { throws: 'System.Net.Http.HttpRequestException' } }, /^::warning::/m, environmentsSymbolsConfirmed]
 ]) {
     test(`after a push, the run passes without claiming confirmation when nuget.org ${scenario}`, context => {
         const result = checkAfterPush(context, responses);
         accept(result);
         assert.match(result.stdout, annotation);
-        assert.doesNotMatch(result.stdout, /Confirmed symbols for cratis\.environments/);
+        assert.doesNotMatch(result.stdout, unconfirmed);
     });
 }
 
+const corruptArchive = { bytes: [80, 75, 3, 4, ...Array(64).fill(7)] };
+
 for (const [scenario, responses, diagnostic] of [
-    ['was built from another commit', { [environmentsNuspec]: { content: manifest('b'.repeat(40)) } }, /does not match/],
-    ['has no repository element', { [cliNuspec]: { content: manifest() } }, /does not match/],
-    ['has two repository elements', { [cliNuspec]: { content: manifest(commit, commit) } }, /does not match/],
+    ['was built from another commit', { [environmentsNuspec]: { content: manifest({ id: 'Cratis.Environments', ...wrongCommit }) } }, /commit .* does not match/],
+    ['has another id', { [cliNuspec]: { content: manifest({ id: 'Cratis.Other' }) } }, /id .* does not match/],
+    ['has another version', { [cliNuspec]: { content: manifest({ packageVersion: '1.2.2' }) } }, /version .* does not match/],
+    ['has no repository element', { [cliNuspec]: { content: manifest({ commits: [] }) } }, /does not match/],
+    ['has two repository elements', { [cliNuspec]: { content: manifest({ commits: [commit, commit] }) } }, /does not match/],
     ['has a manifest that is not XML', { [cliNuspec]: { content: '<package>' } }, /XmlDocument/],
+    ['has symbols from another commit', { [cliSymbols]: symbolsManifest(wrongCommit) }, /commit for the symbols .* does not match/],
+    ['has symbols from another commit before the package is listed', { [cliNuspec]: unlisted, [cliSymbols]: symbolsManifest(wrongCommit) }, /commit for the symbols .* does not match/],
+    ['has symbols with another id', { [cliSymbols]: symbolsManifest({ id: 'Cratis.Other' }) }, /id for the symbols .* does not match/],
+    ['has symbols with another version', { [cliSymbols]: symbolsManifest({ packageVersion: '1.2.2' }) }, /version for the symbols .* does not match/],
+    ['has symbols without a root manifest', { [cliSymbols]: symbolsWith({ 'lib/Cratis.Cli.nuspec': manifest() }) }, /exactly one root manifest/],
+    ['has symbols with two root manifests', { [cliSymbols]: symbolsWith({ 'Cratis.Cli.nuspec': manifest(), 'Other.nuspec': manifest() }) }, /exactly one root manifest/],
+    ['has symbols with an oversized manifest', { [cliSymbols]: { padding: 1024 * 1024 } }, /larger than expected/],
     ['serves symbols that are not an archive', { [cliSymbols]: { bytes: [60, 104, 116, 109] } }, /not a package archive/],
+    ['serves a corrupt symbol archive', { [cliSymbols]: corruptArchive }, /not a package archive/],
     ['refuses the symbols request', { [cliSymbols]: { status: 403 } }, /HTTP 403/],
     ['redirects the manifest request', { [cliNuspec]: { throws: 'System.InvalidOperationException' } }, /not valid/]
 ]) {
@@ -329,7 +369,9 @@ function checkScheduled(context, github, responses) {
 for (const [scenario, response] of [
     ['a package is missing', { url: cliNuspec, status: 404 }],
     ['symbols are missing', { url: cliSymbols, status: 404 }],
-    ['a package was built from another commit', { url: cliNuspec, content: manifest('b'.repeat(40)) }],
+    ['a package was built from another commit', { url: cliNuspec, content: manifest(wrongCommit) }],
+    ['symbols were built from another commit', { url: cliSymbols, ...symbolsManifest(wrongCommit) }],
+    ['a symbol archive is corrupt', { url: cliSymbols, ...corruptArchive }],
     ['nuget.org answers with a server error', { url: cliNuspec, status: 503 }],
     ['nuget.org times out', { url: cliSymbols, throws: 'System.Threading.Tasks.TaskCanceledException' }]
 ]) {
