@@ -8,6 +8,8 @@ static class AiHarnessIntegrations
 {
     internal const string CodexHooksPath = ".codex/hooks.json";
     internal const string CopilotHooksPath = ".github/hooks/cratis-ai.json";
+    internal const string CursorHooksPath = ".cursor/hooks.json";
+    internal const string OpenCodePluginPath = ".opencode/plugins/cratis-ai.js";
 
     /// <summary>
     /// Producer conditionals have emitted both layouts. Before 3.1.3, nested Claude
@@ -159,6 +161,7 @@ static class AiHarnessIntegrations
         planner.Add(".cursor/rules", "../.cratis/ai/harnesses/cursor/rules", true);
         planner.AddSkills(".cursor/skills");
         planner.AddCommands(".cursor/commands");
+        planner.AddShippedFile(CursorHooksPath, "../.cratis/ai/harnesses/cursor/hooks.json", "harnesses/cursor/hooks.json");
     }
 
     static void PlanOpenCode(Planner planner)
@@ -172,6 +175,7 @@ static class AiHarnessIntegrations
         planner.Add(".opencode/agents", hasOpenCodeAgents ? "../.cratis/ai/harnesses/opencode/agents" : "../.cratis/ai/agents", true);
         planner.AddSkills(".opencode/skills");
         planner.AddCommands(".opencode/commands");
+        planner.AddShippedFile(OpenCodePluginPath, "../../.cratis/ai/harnesses/opencode/plugins/cratis-ai.js", "harnesses/opencode/plugins/cratis-ai.js");
     }
 
     sealed class Planner(IReadOnlyCollection<string> files, bool hasProjectInstructions, bool includeAbsentTargets, AiSkillLayout skills)
