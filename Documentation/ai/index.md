@@ -79,6 +79,9 @@ tool and is not enforced on Windows. Keep a POSIX shell configured in OpenCode: 
 them. If the plugin cannot load, or you start OpenCode with `--pure`, commands run unchecked. If your repository already owns
 `.opencode/plugins/cratis-ai.js`, the CLI keeps it and warns that the Cratis shell-command guards are not active.
 
+In every harness, the shell-command guards protect against mistakes. They are not a security boundary that a determined agent
+cannot pass.
+
 When the CLI splits project instructions into separate concerns, it generates an index at
 `.cratis/ai/rules/project.md`. The index directs agents to read `.cratis/ai/rules/general.md` first,
 then the project concerns. Project concerns still override conflicting shared guidance. Run
