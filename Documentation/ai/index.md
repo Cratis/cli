@@ -56,30 +56,34 @@ AGENTS.md, CLAUDE.md        links to the project instruction index or shared rul
 
 Guidance adapters are symbolic links into `.cratis/ai/`, not copies. Copilot's `.github/instructions` links to `.cratis/ai/harnesses/copilot/instructions` when the selected corpus supplies native `*.instructions.md` files; older corpora fall back to `.cratis/ai/rules`. In the same way, pi's `.pi/agents` links to `.cratis/ai/harnesses/pi/agents` when the corpus supplies pi-native agent adapters, whose tool names any pi agent loader understands; older corpora fall back to the canonical `.cratis/ai/agents`, whose Claude-style tool names only Cratis' own pi subagent loader translates. OpenCode's `.opencode/agents` follows the same pattern with `.cratis/ai/harnesses/opencode/agents`. `cratis ai update` relinks an unchanged Cratis-owned link when its target changes. A harness is linked only to what the selected corpus carries: when a corpus no longer ships a directory such as agents or prompts, `cratis ai update` removes the unchanged links Cratis created into it along with the files, and reports a managed file you edited as a conflict instead of removing it. Directories that removal leaves empty, inside `.cratis/ai` and the harness directories that held Cratis links, are removed too; a directory that still holds any file of yours is kept. A user-owned file already sitting at one of those paths is left exactly as it is — install never replaces your own content.
 
+The hooks below check shell commands and file edits made with the harness's own tools. File edits are checked from corpus 8.58.0;
+with an older corpus, the hooks check shell commands only. No hook runs the quality gate at the end of a turn, and none checks files
+that an MCP tool writes.
+
 When the corpus supplies a Codex hook adapter, `cratis ai install` and `cratis ai update` link `.codex/hooks.json` to
-`.cratis/ai/harnesses/codex/hooks.json`. Codex asks you to review and trust the hook before it runs. The hook checks shell commands only;
-it does not check patches or direct file writes, and there is no end-of-turn gate. It needs Node and Git and must run in a Git working tree.
-If Codex cannot launch the hook, it does not block the command. If your repository already owns `.codex/hooks.json`, the CLI keeps it and
+`.cratis/ai/harnesses/codex/hooks.json`. Codex asks you to review and trust the hook before it runs, and again when an update adds a
+hook. The hooks check shell commands and every file an `apply_patch` call touches. They need Node and Git and must run in a Git working
+tree. If Codex cannot launch a hook, it does not block the command or patch. If your repository already owns `.codex/hooks.json`, the CLI keeps it and
 warns on each install or update that the Cratis shell-command guards are not active.
 
 When the corpus supplies a Copilot hook adapter, `cratis ai install` and `cratis ai update` link `.github/hooks/cratis-ai.json` to
 `.cratis/ai/harnesses/copilot/hooks.json`. Trust the repository folder in GitHub Copilot CLI to load the hook (`--trust-folder` in prompt
-mode). The hook checks shell commands only and is not enforced on Windows. It needs Node and Git; if either is missing, Copilot denies
-every tool call where the hook runs. If Copilot's 30-second hook timeout expires, it lets the command run. If your repository already
+mode). The hook checks shell commands and the `create`, `edit` and `apply_patch` file tools. It is not enforced on Windows. It needs Node and Git; if either is missing, Copilot denies
+every tool call where the hook runs. If Copilot's 30-second hook timeout expires, it lets the call run. If your repository already
 owns `.github/hooks/cratis-ai.json`, the CLI keeps it and warns that the Cratis shell-command guards are not active.
 
 For Cursor, the CLI links `.cursor/hooks.json` to `.cratis/ai/harnesses/cursor/hooks.json` when the corpus supplies it. Cursor
-runs the hook in trusted workspaces. The hook checks shell commands only and is not enforced on Windows. It needs Node; if Node is
-missing, or the hook fails or times out, Cursor blocks the shell command. If your repository already owns `.cursor/hooks.json`, the
+runs the hooks in trusted workspaces. The hooks check shell commands, file writes and file deletions. They are not enforced on Windows. They need
+Node; if Node is missing, or a hook fails or times out, Cursor blocks the command or file edit. If your repository already owns `.cursor/hooks.json`, the
 CLI keeps it and warns that the Cratis shell-command guards are not active.
 
 For OpenCode, the CLI links `.opencode/plugins/cratis-ai.js` to `.cratis/ai/harnesses/opencode/plugins/cratis-ai.js` when the
-corpus supplies it. Your own plugins in that directory are left alone. The plugin checks commands the agent runs with the `bash`
-tool and is not enforced on Windows. Keep a POSIX shell configured in OpenCode: the guards can misread PowerShell commands and allow
-them. If the plugin cannot load, or you start OpenCode with `--pure`, commands run unchecked. If your repository already owns
+corpus supplies it. Your own plugins in that directory are left alone. The plugin checks the shell commands the agent runs and
+its file edits, writes and patches. It is not enforced on Windows. Keep a POSIX shell configured in OpenCode: the guards can misread PowerShell commands and allow
+them. If the plugin cannot load, or you start OpenCode with `--pure`, commands and file edits run unchecked. If your repository already owns
 `.opencode/plugins/cratis-ai.js`, the CLI keeps it and warns that the Cratis shell-command guards are not active.
 
-In every harness, the shell-command guards protect against mistakes. They are not a security boundary that a determined agent
+In every harness, the guards protect against mistakes. They are not a security boundary that a determined agent
 cannot pass.
 
 When the CLI splits project instructions into separate concerns, it generates an index at
