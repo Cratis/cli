@@ -16,7 +16,9 @@ internal sealed class LocalPathRedaction(string targetDirectory, string homeDire
 {
     const string MacPrivatePrefix = "/private";
 
-    // The folder can follow a file URI or a compiler option (-I/home/ann), but not the rest of another path.
+    /// <summary>
+    /// The folder can follow a file URI or a compiler option (-I/home/ann), but not the rest of another path.
+    /// </summary>
     const string Start = @"(?:(?<=(?i:file://(?:localhost)?)/?)|(?<=(?<![\w/\\-])--?[A-Za-z]+)|(?<![\w/\\]))";
 
     readonly Regex? _target = PatternFor(targetDirectory, platform);
@@ -25,10 +27,18 @@ internal sealed class LocalPathRedaction(string targetDirectory, string homeDire
     /// <summary>
     /// Gets the platform the CLI runs on.
     /// </summary>
-    internal static OSPlatform CurrentPlatform =>
-        OperatingSystem.IsWindows() ? OSPlatform.Windows :
-        OperatingSystem.IsMacOS() ? OSPlatform.OSX :
-        OSPlatform.Linux;
+    internal static OSPlatform CurrentPlatform
+    {
+        get
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return OSPlatform.Windows;
+            }
+
+            return OperatingSystem.IsMacOS() ? OSPlatform.OSX : OSPlatform.Linux;
+        }
+    }
 
     /// <summary>
     /// Replaces the folders in a text.
