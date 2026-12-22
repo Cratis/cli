@@ -745,6 +745,21 @@ The command creates missing parent folders and overwrites an existing report. It
 
 With `--report`, `-o plain` and `-o table` show the producer versions, adapter outcomes, fact counts, and observations with display messages. Review the text before sharing it. JSON output formats write the canonical bytes without adding a newline. The CLI can select JSON automatically when standard output is redirected. You can combine `--quiet` with `--report` only if you also specify `-o json` or `-o json-compact`.
 
+The text has this layout:
+
+```text
+Generation report (schema <version>)
+Generation: <version>; Screenplay: <version>
+Report digest: <algorithm> v<version>: <digest>
+Adapters:
+  <adapter> <version>: <outcome>
+Facts by disposition:
+  <disposition>: <count>
+Observations:
+  <severity> <code> <disposition> <project>/<path>:<line>
+    <message>
+```
+
 Use `--report` and `--report-file` together to display the report and save its canonical JSON. An available report is shown even when generation reports errors. Diagnostics stay on standard error.
 
 ### Including authoring-only constructs

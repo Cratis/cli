@@ -80,7 +80,6 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
 
         var reportPath = await WriteReport(settings.ReportFile, generated, currentDirectory, cancellationToken);
         await WriteReportNotice(reportPath, writesDocumentToStandardOutput, format);
-        await WriteReportToStandardOutput(settings.Report, format, generated, target.Path!, cancellationToken);
 
         var exitCode = ScreenplayDiagnostics.ExitCodeFor(generated.Diagnostics);
 
@@ -109,6 +108,7 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
 
         if (exitCode != ExitCodes.Success && string.IsNullOrEmpty(generated.Source))
         {
+            await WriteReportToStandardOutput(settings.Report, format, generated, target.Path!, cancellationToken);
             if (!ScreenplayDiagnosticsWriter.IsMachineReadable(format))
             {
                 WriteError(
@@ -123,6 +123,7 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
 
         var outputPath = ScreenplayDocument.ResolvePath(settings.File!, currentDirectory);
         await ScreenplayDocument.WriteToFile(outputPath, generated.Source, cancellationToken);
+        await WriteReportToStandardOutput(settings.Report, format, generated, target.Path!, cancellationToken);
 
         if (exitCode != ExitCodes.Success)
         {
