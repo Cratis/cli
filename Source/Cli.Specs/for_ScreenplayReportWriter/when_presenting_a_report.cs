@@ -59,7 +59,7 @@ public class when_presenting_a_report : Specification
             Presentation =
             [
                 new() { ObservationId = "GEN0001", Message = "Warning detail" },
-                new() { ObservationId = "GEN0002", Message = $"[Detail] {target}{separator}Code.cs (root: {target})\nsem1:{InternalId}" },
+                new() { ObservationId = "GEN0002", Message = $"[Detail] {target}{separator}Code.cs (root: {target}) <{target}>|{target}|\nsem1:{InternalId}" },
                 new() { ObservationId = "GEN0002", Message = $"Read {home}{separator}config (root: {home}), not {sibling}{separator}config" }
             ]
         };

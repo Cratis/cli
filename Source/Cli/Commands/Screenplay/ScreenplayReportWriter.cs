@@ -76,7 +76,7 @@ internal static class ScreenplayReportWriter
         var options = OperatingSystem.IsWindows() ? RegexOptions.CultureInvariant | RegexOptions.IgnoreCase : RegexOptions.CultureInvariant;
 
         // A folder prefix in a different path is not a match (for example, /home/ann vs /home/anna).
-        var pattern = $$"""(?:(?<=file://)|(?<![\w/\\])){{Regex.Escape(path)}}(?=$|[/\\\s"'`\]}),;:]|\.(?=$|\s))""";
+        var pattern = $$"""(?:(?<=file://)|(?<![\w/\\])){{Regex.Escape(path)}}(?![\w-]|\.\w)""";
         return new Regex(pattern, options, TimeSpan.FromSeconds(1));
     }
 }
