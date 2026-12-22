@@ -27,7 +27,7 @@ static class ScreenplayCompatibility
         // Cratis.CritterStack.Screenplay v0.29.3: README.md, Compatibility fixtures, CommunityKitchen (WolverineFx.Marten matches WolverineFx).
         _previousFixturePins,
 
-        // Cratis.CritterStack.Screenplay v0.36.0: Directory.Packages.props, used by the CommunityKitchen fixture.
+        // Cratis.CritterStack.Screenplay v0.37.1: Directory.Packages.props, used by the CommunityKitchen fixture.
         _currentFixturePins
     ];
 
