@@ -9,8 +9,13 @@ namespace Cratis.Cli.for_ValidateScreenplayCommand.when_validating;
 [Collection(CliSpecsCollection.Name)]
 public class and_a_diagnostic_has_no_guidance : given.a_reporting_validate_screenplay_command
 {
-    // A code the compiler does not know never gains guidance, unlike a real one.
+    /// <summary>
+    /// A code the compiler does not know never gains guidance, unlike a real one.
+    /// </summary>
     static readonly Diagnostic _compilerDiagnostic = Diagnostic.Error("TEST0001", "an error", new SourceLocation(3, 5));
+
+    JsonElement _diagnostics;
+    string _text;
 
     void Establish() =>
         _validation.Validate(Arg.Any<string>()).Returns(new ValidatedScreenplay(
@@ -22,26 +27,22 @@ public class and_a_diagnostic_has_no_guidance : given.a_reporting_validate_scree
                 }
             ]));
 
-    [Fact]
-    async Task should_leave_the_json_diagnostic_without_a_guidance_field()
+    async Task Because()
     {
         await Execute();
+        _diagnostics = JsonSerializer.Deserialize<JsonElement>(FirstLine(_error.ToString())).GetProperty("diagnostics");
 
-        var diagnostics = JsonSerializer.Deserialize<JsonElement>(FirstLine(_error.ToString())).GetProperty("diagnostics");
-        diagnostics.GetArrayLength().ShouldEqual(1);
-        diagnostics[0].TryGetProperty("guidance", out _).ShouldBeFalse();
-    }
-
-    [Fact]
-    async Task should_print_only_the_message_line_in_text()
-    {
+        _error.GetStringBuilder().Clear();
         _settings.Output = OutputFormats.Plain;
         await Execute();
-
-        _error.ToString().ShouldContain("error TEST0001");
-        _error.ToString().ShouldNotContain("hint:");
-        _error.ToString().ShouldNotContain("example:");
+        _text = _error.ToString();
     }
+
+    [Fact] void should_report_the_diagnostic_in_json() => _diagnostics.GetArrayLength().ShouldEqual(1);
+    [Fact] void should_leave_the_json_diagnostic_without_a_guidance_field() => _diagnostics[0].TryGetProperty("guidance", out _).ShouldBeFalse();
+    [Fact] void should_print_the_message_in_text() => _text.ShouldContain("error TEST0001");
+    [Fact] void should_print_no_hint_in_text() => _text.ShouldNotContain("hint:");
+    [Fact] void should_print_no_example_in_text() => _text.ShouldNotContain("example:");
 
     static string FirstLine(string text) => text.ReplaceLineEndings("\n").Split('\n')[0];
 }
