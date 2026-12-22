@@ -8,7 +8,14 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// </summary>
 static class ScreenplayCompatibility
 {
-    static readonly (string Marten, string Wolverine) _currentFixturePins = ("9.62.0", "6.64.2");
+    /// <summary>
+    /// The Vogen version the VogenConcepts fixture uses with both the previous and the current fixture pins.
+    /// </summary>
+    const string CanonicalVogen = "8.0.7";
+
+    static readonly (string Marten, string Wolverine) _currentFixturePins = ("10.1.0", "7.1.1");
+
+    static readonly (string Marten, string Wolverine) _previousFixturePins = ("9.62.0", "6.64.2");
 
     static readonly HashSet<(string Marten, string Wolverine)> _canonicalCritterStack =
     [
@@ -18,6 +25,9 @@ static class ScreenplayCompatibility
         ("9.23.0", "6.29.1"),
 
         // Cratis.CritterStack.Screenplay v0.29.3: README.md, Compatibility fixtures, CommunityKitchen (WolverineFx.Marten matches WolverineFx).
+        _previousFixturePins,
+
+        // Cratis.CritterStack.Screenplay v0.33.3: Directory.Packages.props, used by the CommunityKitchen fixture.
         _currentFixturePins
     ];
 
@@ -33,15 +43,13 @@ with(StringComparer.Ordinal),         "9.20.1"
         ("9.45.0", "6.45.0", "8.0.7");
 
     /// <summary>
-    /// Cratis.CritterStack.Screenplay v0.29.3: README.md, Compatibility fixtures, VogenConcepts.
+    /// The first provider whose tagged fixtures carry each set of pins; v0.27.2 pinned Marten 9.58.0 with WolverineFx 6.63.0, and v0.30.0 still pinned Marten 9.62.0.
     /// </summary>
-    static readonly (string Marten, string Wolverine, string Vogen) _canonicalVogenCritterStack =
-        (_currentFixturePins.Marten, _currentFixturePins.Wolverine, "8.0.7");
-
-    /// <summary>
-    /// The first provider whose tagged fixtures carry the current pins; v0.27.2 pinned Marten 9.58.0 and WolverineFx 6.63.0.
-    /// </summary>
-    static readonly System.Version _currentFixtureProvider = new(0, 28, 0);
+    static readonly Dictionary<(string Marten, string Wolverine), System.Version> _fixtureProviders = new()
+    {
+        [_previousFixturePins] = new(0, 28, 0),
+        [_currentFixturePins] = new(0, 31, 0)
+    };
 
     /// <summary>
     /// Creates provider and compatibility provenance before source interpretation starts.
@@ -201,13 +209,13 @@ with(StringComparer.Ordinal),         "9.20.1"
             : $"WolverineFx.Marten {wolverineMarten} does not match WolverineFx {wolverine}";
 
     static string? NewerMajorReason(PackageVersions versions) =>
-        NewerThan("Marten", versions.MartenVersion, 9)
-        ?? (versions.IsCritterStack ? NewerThan("WolverineFx", versions.WolverineVersion!, 6) : null)
+        NewerThan("Marten", versions.MartenVersion, 10)
+        ?? (versions.IsCritterStack ? NewerThan("WolverineFx", versions.WolverineVersion!, 7) : null)
         ?? (versions.Vogen.Length == 1 ? NewerThan("Vogen", versions.Vogen[0], 8) : null);
 
     static string? UnreviewedMajorReason(PackageVersions versions) =>
-        Unreviewed("Marten", versions.MartenVersion, [6, 9])
-        ?? (versions.IsCritterStack ? Unreviewed("WolverineFx", versions.WolverineVersion!, [1, 6]) : null)
+        Unreviewed("Marten", versions.MartenVersion, [6, 9, 10])
+        ?? (versions.IsCritterStack ? Unreviewed("WolverineFx", versions.WolverineVersion!, [1, 6, 7]) : null)
         ?? (versions.Vogen.Length == 1 ? Unreviewed("Vogen", versions.Vogen[0], [8]) : null);
 
     static string? NewerThan(string package, string version, int highestReviewedMajor) =>
@@ -238,21 +246,22 @@ with(StringComparer.Ordinal),         "9.20.1"
 
     static System.Version CanonicalProviderFor(PackageVersions versions)
     {
-        if (HasCurrentFixturePins(versions))
+        if (FixtureProviderFor(versions) is { } fixtureProvider)
         {
-            return _currentFixtureProvider;
+            return fixtureProvider;
         }
 
         return versions.Vogen.Length == 0 ? new System.Version(0, 3, 0) : new System.Version(0, 15, 0);
     }
 
-    static bool HasCurrentFixturePins(PackageVersions versions) =>
-        versions.IsCritterStack && (versions.MartenVersion, versions.WolverineVersion) == _currentFixturePins;
+    static System.Version? FixtureProviderFor(PackageVersions versions) =>
+        versions.IsCritterStack ? _fixtureProviders.GetValueOrDefault((versions.MartenVersion, versions.WolverineVersion!)) : null;
 
     static bool IsCanonicalVogenSet(PackageVersions versions)
     {
         var vogenSet = (versions.MartenVersion, versions.WolverineVersion, versions.Vogen[0]);
-        return vogenSet == _canonicalVogenCritterStack || vogenSet == _previousVogenCritterStack;
+        return vogenSet == _previousVogenCritterStack ||
+               (versions.Vogen[0] == CanonicalVogen && FixtureProviderFor(versions) is not null);
     }
 
     static bool IsCanonicalPackageSet(PackageVersions versions)
