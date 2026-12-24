@@ -87,13 +87,19 @@ internal sealed class CratisRenderTarget(IArtifactRenderPlanner planner) : IRend
         string? modelRoot = null,
         string? profileVersion = null,
         string? destination = null,
-        ImmutableArray<SemanticExclusion> exclusions = default)
+        ImmutableArray<SemanticExclusion> exclusions = default,
+        ImmutableArray<OriginContractsImport> originContracts = default)
     {
         var model = compilation.Model;
         var options = CratisRenderAdmission.RenderingOptions(model.Application.Name, projectName, rootNamespace, fileHeader) with { Strict = strict, RepositoryRoot = repositoryRoot };
         var profile = WithAuthoringMetadata(CreateProfile(model.Application.Name, options, scene, warnings, approvedPackages, renderingInput, migrations, strings, profileVersion), compilation, warnings);
         profile = CratisRendering.WithRealization(profile, compilation, modelRoot);
         profile = RenderSourceLineMapping.Apply(profile, compilation, modelRoot, destination);
+        if (!originContracts.IsDefaultOrEmpty)
+        {
+            profile = CratisRendering.WithOriginContracts(profile, originContracts);
+        }
+
         var scope = selection?.Scopes[0] ?? new ArtifactRenderScope(ArtifactRenderScopeKind.Application, model.Application.Id);
         return planner.Plan(new ArtifactRenderRequest(model, executionPlan, profile, scope)
         {

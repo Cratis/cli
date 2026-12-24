@@ -45,6 +45,7 @@ internal sealed partial class ScreenplayPlanning
             MigrateReducers = request.MigrateReducers,
             AttachmentDiagnostics = workspace.AttachmentDiagnostics,
             ApprovedPackages = request.ApprovedPackages,
+            OriginContracts = request.OriginContracts,
             ReleaseBaseline = request.ReleaseBaseline,
             FileHeader = request.FileHeader,
             Strings = RenderStringsCatalog.Read(root),

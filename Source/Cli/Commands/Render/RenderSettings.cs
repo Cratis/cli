@@ -56,6 +56,14 @@ public class RenderSettings : ScreenplayDiagnosticSettings
     public string[] MigrateReducer { get; set; } = [];
 
     /// <summary>
+    /// Gets or sets the repeatable origin contracts projects with their manifests.
+    /// </summary>
+    [CommandOption("--origin-contracts <PROJECT=MANIFEST>")]
+    [Description("Use the event types of another application's rendered event contracts project instead of generating local copies: its .csproj, an equals sign, and its .json manifest. Repeat for several origins and pass the same values on every later render. Cratis target only.")]
+    [SuppressMessage("Performance", "CA1819:Properties should not return arrays", Justification = "Spectre.Console.Cli uses arrays for repeatable options.")]
+    public string[] OriginContracts { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets the directory to publish into.
     /// </summary>
     [CommandOption("--destination <DIRECTORY>")]
