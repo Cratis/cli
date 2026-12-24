@@ -163,6 +163,10 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
                     if (stopped)
                     {
                         Volatile.Write(ref hung, 1);
+                    }
+
+                    if (Volatile.Read(ref hung) != 0)
+                    {
                         break;
                     }
                 }
