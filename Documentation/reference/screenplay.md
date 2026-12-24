@@ -259,7 +259,7 @@ When your application consumes public events from another application (the origi
 
 Repeat the option for each origin, up to 16. For the rules an origin's events must match, see [Matching rules](/stage/reference/plan-from-sources/#matching-rules) in the Stage documentation.
 
-- **Paths:** relative paths start from the current directory. Quote the whole value when a path contains spaces. Shells do not reliably expand a `~` after the `=`, so write that path in full.
+- **Paths:** relative paths start from the current directory. Quote the whole value when a path contains spaces. Shells do not reliably expand a `~` after the `=`, so write that path in full. The CLI does not resolve symbolic links when it computes the project reference, so give both paths through the same link, or neither.
 - **Limits:** a manifest can be at most 1 MiB. On Windows, the origin project must be on the same drive as `--destination`.
 - **Scoped renders:** `--scope` uses the origin's types but does not add the project reference. If the consumer's project file does not exist yet, the CLI warns with `CLI-RENDER-041`. Render the whole application once, or add the reference in `Customizations/Dependencies.props`, but not both.
 - **Other targets and commands:** the Axon target refuses the option. `cratis run` does not have it.
@@ -271,6 +271,8 @@ The CLI checks the values before it recovers an interrupted publication or chang
 | `CLI-RENDER-040` | A value is not `PROJECT=MANIFEST`, a file is missing or cannot be used, or the target does not support the option. Exits with 1 for a missing file, otherwise 5. |
 | `CLI-RENDER-041` | A scoped render creates a consumer project without the project reference. Warning. |
 | `STAGE-PLAN-035` | Stage refuses an import, such as an invalid manifest, a project that does not match its manifest, or two manifests for the same event store. Exits with 5. |
+
+An origin event that does not match what the consumer expects is only found when the render is planned, after any recovery. It is refused with `STAGE-IMPORT-001`, and the render publishes nothing.
 
 ### Canonical workspace input
 
