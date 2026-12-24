@@ -75,6 +75,7 @@ internal interface IRenderTarget
     /// <param name="profileVersion">The scaffold profile version to render with, or null for the target default.</param>
     /// <param name="destination">The physical publication destination, or null when source line mapping cannot be resolved.</param>
     /// <param name="exclusions">Compiler exclusions for the selected authored subtree.</param>
+    /// <param name="originContracts">The checked event contracts projects of other applications, or default for none.</param>
     /// <returns>The immutable artifact plan.</returns>
     ArtifactRenderPlan Plan(
         SemanticCompilation compilation,
@@ -99,5 +100,6 @@ internal interface IRenderTarget
         string? modelRoot = null,
         string? profileVersion = null,
         string? destination = null,
-        ImmutableArray<SemanticExclusion> exclusions = default);
+        ImmutableArray<SemanticExclusion> exclusions = default,
+        ImmutableArray<OriginContractsImport> originContracts = default);
 }

@@ -20,6 +20,7 @@ namespace Cratis.Cli.Commands.Render;
 [CliExample("render", "--workspace", "./application.workspace.json", "--destination", "./out")]
 [CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--check")]
 [CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--check", "--summary")]
+[CliExample("render", "./billing", "--name", "Billing", "--destination", "./Billing", "--origin-contracts", "./Shipping/Shipping.Events.Contracts/Shipping.Events.Contracts.csproj=./Shipping/Shipping.Events.Contracts/Shipping.Events.Contracts.json")]
 [CliExample("render", "./Model", "--name", "App", "--destination", "./src/App", "--file-header", "Copyright (c) Acme {year}. All rights reserved.")]
 [LlmOption("[PATH]", "string", "Screenplay (.play) file, or folder representing one logical application. If the model root has .screenplay/identities.json, renders its complete persisted workspace with Studio/MCP identities; a typed root-open failure reports CLI-RENDER-017, never temporary-identity fallback. Defaults to the current directory only without --workspace; mutually exclusive with --workspace.")]
 [LlmOption("--workspace", "string", "Canonical Screenplay workspace envelope file, at most 32 MiB of actual input bytes. Preserves authoritative application name, identity catalog and documents; no archive extraction.")]
@@ -27,6 +28,7 @@ namespace Cratis.Cli.Commands.Render;
 [LlmOption("--target", "string", "Statically bundled renderer target (default: cratis).")]
 [LlmOption("--scope", "string[]", "Repeatable authored module, feature or slice address: Module.Feature.Slice. Unselected managed output is preserved; release-baseline warnings cover the whole application.")]
 [LlmOption("--migrate-reducer", "string[]", "Repeatable read model to migrate from its classic IReducerFor<T> reducer to a self-reducing read model keeping the same observer id: Module.Feature.Slice.ReadModel or its semantic id. Needs an application-scope render of an existing destination and is refused with --scope (CLI-RENDER-026); deletes the old reducer file atomically with the writes and persists version 2 .cratis/stage/rendering.json. With --check, reports the migration as pending (exit 6). One way; already migrated read models are skipped.")]
+[LlmOption("--origin-contracts", "string[]", "Repeatable PROJECT=MANIFEST: the .csproj and .json manifest of another application's rendered event contracts project. Uses its event types instead of local copies. Pass the same values on every later render; omitting them on a full render brings the local copies back. At most 16, each manifest at most 1 MiB. Problems are refused before recovery or planning (CLI-RENDER-040 or STAGE-PLAN-035; exit 5, or 1 for a missing file). Cratis target only.")]
 [LlmOption("--destination", "string", "Managed artifact destination (default: ./out).")]
 [LlmOption("--name", "string", "Required destination-independent application identity for plain source without persisted identities. For a persisted root, PATH still requires it and it must equal the saved application name (otherwise CLI-RENDER-018); the saved identities are authoritative. Optional with --workspace, where it must exactly match the supplied application name, never rename it.")]
 [LlmOption("--project-name", "string", "Generated project and solution name (default: application name); does not change application identity.")]
@@ -196,6 +198,29 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             return fileHeader.NotFound ? ExitCodes.NotFound : ExitCodes.ValidationError;
         }
 
+        // Checked before recovery and planning, so a mistyped option leaves a pending publication exactly as it was.
+        var originContracts = await ReadOriginContracts(settings, target, currentDirectory, destination, cancellationToken);
+        if (!originContracts.Diagnostics.IsEmpty)
+        {
+            diagnostics.Write(originContracts.Diagnostics);
+            OutputFormatter.WriteError(
+                format,
+                $"{(settings.Check ? "Nothing was checked or written" : "Nothing was published")} — --origin-contracts was refused with {originContracts.Diagnostics.Length} error(s)",
+                OriginContractsFiles.Hint,
+                originContracts.NotFound ? ExitCodes.NotFoundCode : ExitCodes.ValidationErrorCode);
+            return originContracts.NotFound ? ExitCodes.NotFound : ExitCodes.ValidationError;
+        }
+
+        var projectName = settings.ProjectName ?? workspace?.ApplicationName ?? settings.Name;
+        if (!originContracts.Imports.IsEmpty && settings.Scope.Length > 0 && !File.Exists(Path.Combine(destination, $"{projectName}.csproj")))
+        {
+            diagnostics.Write([new(
+                ScreenplayDiagnosticSeverity.Warning,
+                "CLI-RENDER-041",
+                "A scoped render does not add the reference to the --origin-contracts project. Render the whole application once, or add the reference in Customizations/Dependencies.props.",
+                null)]);
+        }
+
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -208,7 +233,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             ScreenplayRenderPlan planned;
             if (workspace is null)
             {
-                planned = await _planning.Plan(new(sourcePath!, settings.Name!, target, settings.ProjectName, settings.RootNamespace) { Destination = destination, Strict = settings.Strict, RepositoryRoot = settings.RepositoryRoot, UpgradeProfile = settings.UpgradeProfile, Scope = settings.Scope, MigrateReducers = settings.MigrateReducer, ApprovedPackages = approvedPackages, FileHeader = fileHeader.Lines }, cancellationToken);
+                planned = await _planning.Plan(new(sourcePath!, settings.Name!, target, settings.ProjectName, settings.RootNamespace) { Destination = destination, Strict = settings.Strict, RepositoryRoot = settings.RepositoryRoot, UpgradeProfile = settings.UpgradeProfile, Scope = settings.Scope, MigrateReducers = settings.MigrateReducer, ApprovedPackages = approvedPackages, OriginContracts = originContracts.Imports, FileHeader = fileHeader.Lines }, cancellationToken);
             }
             else
             {
@@ -216,6 +241,7 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 {
                     Destination = destination,
                     ApprovedPackages = approvedPackages,
+                    OriginContracts = originContracts.Imports,
                     FileHeader = fileHeader.Lines,
                     ReleaseBaseline = new FileReleaseBaseline(ReleaseBaselineFile.Read(
                         settings.Baseline ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settings.Workspace!, currentDirectory))!, ".screenplay", "release-baseline.json"),
@@ -282,6 +308,19 @@ public class RenderCommand : AsyncCommand<RenderSettings>
                 ExitCodes.ValidationErrorCode);
             return ExitCodes.ValidationError;
         }
+    }
+
+    static async Task<OriginContractsReadResult> ReadOriginContracts(RenderSettings settings, string target, string currentDirectory, string destination, CancellationToken cancellationToken)
+    {
+        if (settings.OriginContracts.Length == 0)
+        {
+            return OriginContractsReadResult.None;
+        }
+
+        // An unknown target is reported by planning, as it is without the option.
+        return new RenderTargetRoster().TryGet(target, out var renderTarget) && !renderTarget!.UsesCratisConventions
+            ? OriginContractsReadResult.Refused("The selected target does not support --origin-contracts; use the 'cratis' target.")
+            : await OriginContractsFiles.Read(settings.OriginContracts, currentDirectory, destination, cancellationToken);
     }
 
     static bool IsValidApplicationName(string? name) => !string.IsNullOrWhiteSpace(name) &&

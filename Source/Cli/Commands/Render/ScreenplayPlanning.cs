@@ -96,6 +96,7 @@ internal sealed partial class ScreenplayPlanning(
             MigrateReducers = request.MigrateReducers,
             AttachmentDiagnostics = attachments.Diagnostics,
             ApprovedPackages = request.ApprovedPackages,
+            OriginContracts = request.OriginContracts,
             ReleaseBaseline = request.ReleaseBaseline ?? new UnpersistedModelRootReleaseBaseline(root),
             FileHeader = request.FileHeader,
             Strings = RenderStringsCatalog.Read(root),
@@ -196,7 +197,7 @@ internal sealed partial class ScreenplayPlanning(
             var contents = RenderImplementationBodies.Resolve(request.Documents, compilation.ImplementationRequirements);
             var releaseBaseline = AssessReleaseBaseline(request, compilation.Value, workspace, baseline);
             var selectedExclusions = SelectedExclusions(selection, exclusions, addresses);
-            var artifacts = target!.Plan(compilation.Value, execution.Plan!, request.ProjectName, request.RootNamespace, compilation.ImplementationRequirements, contents, compilation.TypedContextDescriptors, request.AttachmentDiagnostics, diagnostics, scene, selection, request.ApprovedPackages, releaseBaseline, inputs.Input, inputs.Migrations, request.FileHeader, request.Strings, request.Strict, request.RepositoryRoot, request.ModelRoot, inputs.ProfileVersion, request.Destination, selectedExclusions);
+            var artifacts = target!.Plan(compilation.Value, execution.Plan!, request.ProjectName, request.RootNamespace, compilation.ImplementationRequirements, contents, compilation.TypedContextDescriptors, request.AttachmentDiagnostics, diagnostics, scene, selection, request.ApprovedPackages, releaseBaseline, inputs.Input, inputs.Migrations, request.FileHeader, request.Strings, request.Strict, request.RepositoryRoot, request.ModelRoot, inputs.ProfileVersion, request.Destination, selectedExclusions, request.OriginContracts);
             cancellationToken.ThrowIfCancellationRequested();
             diagnostics.AddRange(RenderExclusionDiagnostics.Describe(selectedExclusions, addresses.Slices.Count()));
             return RenderedPlan(count, diagnostics, artifacts, compilation.Value, selectedExclusions) with
@@ -337,6 +338,8 @@ internal sealed partial class ScreenplayPlanning(
 
     static CratisPlanOptions ScaffoldOptionsFor(CratisPlanOptions options, ScreenplayDocumentRenderRequest request, ArtifactRenderInput? renderingInput, SceneApplication? scene)
     {
+        // Origin contracts are left out of the scaffold options on purpose: Stage refuses them in a scaffold-only plan, and a refused
+        // scaffold plan counts as having no scaffold files, which would silently disable --keep-scaffold-edits.
         var applicationName = options.ApplicationName;
         var profileVersion = options.ProfileVersion;
         var usesPrimeReact = CratisRenderTarget.UsesPrimeReact(scene);

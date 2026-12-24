@@ -77,7 +77,8 @@ internal sealed class AxonRenderTarget(IAxonRendering rendering) : IRenderTarget
         string? modelRoot = null,
         string? profileVersion = null,
         string? destination = null,
-        ImmutableArray<SemanticExclusion> exclusions = default)
+        ImmutableArray<SemanticExclusion> exclusions = default,
+        ImmutableArray<OriginContractsImport> originContracts = default)
     {
         AddIgnoredOptionWarnings(renderingInput, migrations, approvedPackages, warnings);
         return AxonRenderingGuard.Plan(rendering, new(

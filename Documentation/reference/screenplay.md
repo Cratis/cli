@@ -242,6 +242,36 @@ Before replacing shared policies in a scoped render, both render and `--check` v
 
 For incremental adoption, render an admitted feature into a fresh destination, render its admitted dependencies or additional disjoint scopes as they become available, and use `--check --scope` to detect drift without writing. Once the whole model is admitted, a full render accepts all scoped artifacts as managed. A successful scoped publication still requires the same generated-application build and test verification as a full publication.
 
+### Use another application's event contracts
+
+When your application consumes public events from another application (the origin), use `--origin-contracts` to compile against the origin's event types instead of generating local copies.
+
+1. Render the whole origin application, without `--scope`. When it has public events, the render writes a contracts project and its manifest, `<ProjectName>.Events.Contracts.csproj` and `<ProjectName>.Events.Contracts.json`, in a `<ProjectName>.Events.Contracts` folder.
+2. Render the whole consumer application with the project and the manifest, joined by `=`:
+
+   ```bash
+   cratis render ./billing --name Billing --destination ./Billing \
+     --origin-contracts ./Shipping/Shipping.Events.Contracts/Shipping.Events.Contracts.csproj=./Shipping/Shipping.Events.Contracts/Shipping.Events.Contracts.json
+   ```
+
+   The consumer's project file gets a relative `ProjectReference` to the origin's project, so that project must be present wherever you build the consumer.
+3. Pass the same option on every later render, scoped or not. A full render without it generates the local copies again and removes the project reference.
+
+Repeat the option for each origin, up to 16. For the rules an origin's events must match, see [Matching rules](/stage/reference/plan-from-sources/#matching-rules) in the Stage documentation.
+
+- **Paths:** relative paths start from the current directory. Quote the whole value when a path contains spaces. Shells do not reliably expand a `~` after the `=`, so write that path in full.
+- **Limits:** a manifest can be at most 1 MiB. On Windows, the origin project must be on the same drive as `--destination`.
+- **Scoped renders:** `--scope` uses the origin's types but does not add the project reference. If the consumer's project file does not exist yet, the CLI warns with `CLI-RENDER-041`. Render the whole application once, or add the reference in `Customizations/Dependencies.props`, but not both.
+- **Other targets and commands:** the Axon target refuses the option. `cratis run` does not have it.
+
+The CLI checks the values before it recovers an interrupted publication or changes any files, also with `--check`:
+
+| Code | Meaning |
+|---|---|
+| `CLI-RENDER-040` | A value is not `PROJECT=MANIFEST`, a file is missing or cannot be used, or the target does not support the option. Exits with 1 for a missing file, otherwise 5. |
+| `CLI-RENDER-041` | A scoped render creates a consumer project without the project reference. Warning. |
+| `STAGE-PLAN-035` | Stage refuses an import, such as an invalid manifest, a project that does not match its manifest, or two manifests for the same event store. Exits with 5. |
+
 ### Canonical workspace input
 
 ```bash
@@ -275,6 +305,7 @@ Revision verification detects content inconsistency, not authenticity. Import do
 | `--baseline <FILE>` | Release-baseline file for `--workspace` only. Overrides `.screenplay/release-baseline.json` beside the workspace file. An explicitly missing file warns; an absent discovered baseline does not. With PATH input, exits with 5. |
 | `--scope <ADDRESS>` | Repeatable exact authored module, feature or slice address (`Module.Feature.Slice`). Omit to render the whole application. Works with `--check` and `--workspace`; release-baseline warnings still cover the whole application. |
 | `--migrate-reducer <READMODEL>` | Repeatable read model (`Module.Feature.Slice.ReadModel` or semantic id) to migrate from a classic `IReducerFor<T>` reducer to a self-reducing read model; deletes the old reducer file with the render. Needs a whole-application render of an existing destination; cannot be combined with `--scope`. See [Migrate a classic reducer](#migrate-a-classic-reducer). |
+| `--origin-contracts <PROJECT=MANIFEST>` | Repeatable `.csproj` and `.json` manifest of another application's rendered event contracts project. Uses its event types instead of generating local copies. Cratis target only. See [Use another application's event contracts](#use-another-applications-event-contracts). |
 | `--target <TARGET>` | Statically bundled renderer target: `cratis` (default) or `axon`. Axon uses the bundled Java renderer; arbitrary plugins cannot add executable targets. |
 | `--destination <DIRECTORY>` | Managed artifact destination. Defaults to `./out`. |
 | `--name <NAME>` | Required for plain source; optional with `--workspace`, where it must exactly match the supplied name. Defaults the project name and root namespace. |

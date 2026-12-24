@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using Cratis.Scene.Engine.Packages;
+using Cratis.Stage.Rendering.Cratis;
 
 namespace Cratis.Cli.Commands.Render;
 
@@ -65,4 +66,9 @@ internal sealed record ScreenplayRenderRequest(
     /// Gets the plain-text lines every generated code file starts with, or an empty array for no header.
     /// </summary>
     public ImmutableArray<string> FileHeader { get; init; } = [];
+
+    /// <summary>
+    /// Gets the event contracts projects of other applications to use instead of local event copies, or an empty array for none.
+    /// </summary>
+    public ImmutableArray<OriginContractsImport> OriginContracts { get; init; } = [];
 }
