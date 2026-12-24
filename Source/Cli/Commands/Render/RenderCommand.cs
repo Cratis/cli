@@ -28,7 +28,7 @@ namespace Cratis.Cli.Commands.Render;
 [LlmOption("--target", "string", "Statically bundled renderer target (default: cratis).")]
 [LlmOption("--scope", "string[]", "Repeatable authored module, feature or slice address: Module.Feature.Slice. Unselected managed output is preserved; release-baseline warnings cover the whole application.")]
 [LlmOption("--migrate-reducer", "string[]", "Repeatable read model to migrate from its classic IReducerFor<T> reducer to a self-reducing read model keeping the same observer id: Module.Feature.Slice.ReadModel or its semantic id. Needs an application-scope render of an existing destination and is refused with --scope (CLI-RENDER-026); deletes the old reducer file atomically with the writes and persists version 2 .cratis/stage/rendering.json. With --check, reports the migration as pending (exit 6). One way; already migrated read models are skipped.")]
-[LlmOption("--origin-contracts", "string[]", "Repeatable PROJECT=MANIFEST: the .csproj and .json manifest of another application's rendered event contracts project. Uses its event types instead of local copies. Pass the same values on every later render; omitting them on a full render brings the local copies back. At most 16, each manifest at most 1 MiB. Problems are refused before recovery or planning (CLI-RENDER-040 or STAGE-PLAN-035; exit 5, or 1 for a missing file). Cratis target only.")]
+[LlmOption("--origin-contracts", "string[]", "Repeatable PROJECT=MANIFEST: the .csproj and .json manifest of another application's rendered event contracts project. Uses its event types instead of local copies. Pass the same values on every later render; omitting them on a full render brings the local copies back and warns with CLI-RENDER-042. At most 16, each manifest at most 1 MiB. Problems are refused before recovery or planning (CLI-RENDER-040 or STAGE-PLAN-035; exit 5, or 1 for a missing file). Cratis target only.")]
 [LlmOption("--destination", "string", "Managed artifact destination (default: ./out).")]
 [LlmOption("--name", "string", "Required destination-independent application identity for plain source without persisted identities. For a persisted root, PATH still requires it and it must equal the saved application name (otherwise CLI-RENDER-018); the saved identities are authoritative. Optional with --workspace, where it must exactly match the supplied application name, never rename it.")]
 [LlmOption("--project-name", "string", "Generated project and solution name (default: application name); does not change application identity.")]
@@ -230,6 +230,13 @@ public class RenderCommand : AsyncCommand<RenderSettings>
             }
 
             var recovered = !settings.Check && !settings.KeepScaffoldEdits && await _publication.Recover(destination, cancellationToken);
+
+            // After recovery, which may restore the project file.
+            if (string.Equals(target, CratisRendering.TargetId, StringComparison.OrdinalIgnoreCase))
+            {
+                diagnostics.Write(await OmittedOriginContracts.Check(destination, projectName!, originContracts.Imports, cancellationToken));
+            }
+
             ScreenplayRenderPlan planned;
             if (workspace is null)
             {
