@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using System.Globalization;
+
 namespace Cratis.Affected;
 
 /// <summary>
@@ -13,6 +15,8 @@ namespace Cratis.Affected;
 /// <param name="parallelism">How many coverage runs may run at once. coverlet rewrites the assemblies it measures, so it always runs one.</param>
 public class CoverageAttributor(ITestRunner runner, IGitRepository git, string collector = "dotnet-coverage", int parallelism = 1)
 {
+    bool IsCoverlet => Path.GetFileNameWithoutExtension(collector).StartsWith("coverlet", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Groups the units of a project into coverage runs.
     /// </summary>
@@ -114,45 +118,57 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
             unit => FilterLength(runner.CreateUnitFilter(unit, granularity)),
             maxFilterLength);
 
-        var isCoverlet = Path.GetFileNameWithoutExtension(collector).StartsWith("coverlet", StringComparison.OrdinalIgnoreCase);
-        var degree = isCoverlet ? 1 : Math.Max(1, parallelism);
+        var degree = IsCoverlet ? 1 : Math.Max(1, parallelism);
+        var watched = await CanWatchAsync(assembly, cancellationToken);
         var covered = new IReadOnlySet<string>[groups.Count];
         var passed = new bool[groups.Count];
+        var hung = 0;
+        var skipped = 0;
 
         await Parallel.ForEachAsync(
             Enumerable.Range(0, groups.Count),
             new ParallelOptions { MaxDegreeOfParallelism = degree, CancellationToken = cancellationToken },
             async (index, token) =>
             {
+                if (Volatile.Read(ref hung) != 0)
+                {
+                    // The map is not written after a hang, and every further run could wait for the same time limit.
+                    Interlocked.Increment(ref skipped);
+                    covered[index] = new HashSet<string>(StringComparer.Ordinal);
+                    return;
+                }
+
                 var report = Path.Combine(workDirectory, $"group-{index}.cobertura.xml");
                 File.Delete(report);
                 var filter = groups[index].SelectMany(unit => runner.CreateUnitFilter(unit, granularity)).ToList();
-                var command = CollectorArguments(assembly, runner.GetCommand(assembly, filter), report);
                 var exit = 0;
                 for (var attempt = 1; attempt <= 2; attempt++)
                 {
-                    if (degree == 1)
+                    // Output of concurrent runs would interleave, so it is kept and shown only for a run that failed.
+                    var (result, stopped) = await RunGroupAsync(assembly, filter, report, watched, degree > 1, token);
+                    exit = result.ExitCode;
+                    if (exit != 0 && degree > 1)
                     {
-                        exit = await ProcessRunner.RunInheritedAsync(collector, command, git.Root, token);
-                    }
-                    else
-                    {
-                        // Output of concurrent runs would interleave, so it is kept and shown only for a run that failed.
-                        var result = await Task.Run(() => ProcessRunner.Run(collector, command, git.Root), token);
-                        exit = result.ExitCode;
-                        if (exit != 0)
-                        {
-                            await Console.Out.WriteLineAsync($"::group::{groups[index][0]} (and {groups[index].Count - 1} more) exited with {exit} on attempt {attempt}\n{result.Output}\n{result.Error}\n::endgroup::");
-                        }
+                        await Console.Out.WriteLineAsync($"::group::{groups[index][0]} (and {groups[index].Count - 1} more) exited with {exit} on attempt {attempt}\n{result.Output}\n{result.Error}\n::endgroup::");
                     }
 
-                    // A run that failed may have stopped early, so its coverage is partial; one retry absorbs a flake.
                     if (exit == 0)
                     {
                         break;
                     }
 
+                    // A run that failed may have stopped early, so its coverage is partial; one retry absorbs a flake.
+                    // A hang is not retried, because the retry could wait for the whole time limit again.
                     File.Delete(report);
+                    if (stopped)
+                    {
+                        Volatile.Write(ref hung, 1);
+                    }
+
+                    if (Volatile.Read(ref hung) != 0)
+                    {
+                        break;
+                    }
                 }
 
                 passed[index] = exit == 0;
@@ -161,6 +177,11 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
                     : new HashSet<string>(StringComparer.Ordinal);
                 File.Delete(report);
             });
+
+        if (hung != 0)
+        {
+            await Console.Error.WriteLineAsync($"{project.Path}: a spec class hung; the coverage map is not updated. Coverage runs not started: {skipped} of {groups.Count}.");
+        }
 
         var collected = new List<(string, IEnumerable<string>, IEnumerable<string>)>();
         for (var index = 0; index < groups.Count; index++)
@@ -213,10 +234,44 @@ public class CoverageAttributor(ITestRunner runner, IGitRepository git, string c
             ? argument
             : "\"" + argument.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
+    async Task<bool> CanWatchAsync(TestAssembly assembly, CancellationToken cancellationToken)
+    {
+        if (!await runner.CanWatchAsync(assembly, cancellationToken))
+        {
+            return false;
+        }
+
+        if (!IsCoverlet)
+        {
+            return true;
+        }
+
+        // coverlet restores the assemblies it rewrote when it exits, so stopping it would leave them instrumented.
+        await Console.Error.WriteLineAsync($"{assembly.Project}: running without the spec hang watchdog; it cannot stop coverlet safely.");
+        return false;
+    }
+
+    async Task<(ProcessResult Result, bool Hung)> RunGroupAsync(TestAssembly assembly, IReadOnlyList<string> filter, string report, bool watched, bool capture, CancellationToken cancellationToken)
+    {
+        if (watched)
+        {
+            await using var output = new StringWriter(CultureInfo.InvariantCulture);
+            await using var error = new StringWriter(CultureInfo.InvariantCulture);
+            var run = new WatchedRun(assembly, filter, command => [collector, .. CollectorArguments(assembly, command, report)], git.Root);
+            var (exitCode, hung) = await runner.RunWatchedAsync(run, capture ? output : Console.Out, capture ? error : Console.Error, cancellationToken);
+            return (new ProcessResult(exitCode, output.ToString(), error.ToString()), hung);
+        }
+
+        var arguments = CollectorArguments(assembly, runner.GetCommand(assembly, filter), report);
+        return capture
+            ? (await Task.Run(() => ProcessRunner.Run(collector, arguments, git.Root), cancellationToken), false)
+            : (new ProcessResult(await ProcessRunner.RunInheritedAsync(collector, arguments, git.Root, cancellationToken), string.Empty, string.Empty), false);
+    }
+
     IReadOnlyList<string> CollectorArguments(TestAssembly assembly, IReadOnlyList<string> command, string report)
     {
         // coverlet instruments the assemblies next to the test assembly and then runs the target; dotnet-coverage attaches a profiler to the command.
-        if (Path.GetFileNameWithoutExtension(collector).StartsWith("coverlet", StringComparison.OrdinalIgnoreCase))
+        if (IsCoverlet)
         {
             return [assembly.AssemblyPath, "--target", command[0], "--targetargs", string.Join(' ', command.Skip(1).Select(Quote)), "--format", "cobertura", "--output", report];
         }

@@ -69,4 +69,22 @@ public interface ITestRunner
     /// <param name="arguments">The filter arguments.</param>
     /// <returns>The executable followed by its arguments.</returns>
     IReadOnlyList<string> GetCommand(TestAssembly assembly, IReadOnlyList<string> arguments);
+
+    /// <summary>
+    /// Checks whether the specs of an assembly can be watched for hangs, and says so when they should be but cannot.
+    /// </summary>
+    /// <param name="assembly">The built assembly.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    /// <returns>Whether <see cref="RunWatchedAsync"/> can be used for the assembly.</returns>
+    Task<bool> CanWatchAsync(TestAssembly assembly, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Runs tests through another command and stops its process tree when a spec class hangs.
+    /// </summary>
+    /// <param name="run">What to run.</param>
+    /// <param name="output">Receives the progress.</param>
+    /// <param name="error">Receives the failures and what was open when the run was stopped.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <returns>How the run ended.</returns>
+    Task<WatchedRunResult> RunWatchedAsync(WatchedRun run, TextWriter output, TextWriter error, CancellationToken cancellationToken);
 }
