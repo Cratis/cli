@@ -111,6 +111,21 @@ internal static class OriginContractsFiles
         }
     }
 
+    /// <summary>
+    /// Reads a regular file of at most <see cref="MaximumBytes"/>.
+    /// </summary>
+    /// <param name="path">The full path.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The bytes, or null when the file is larger.</returns>
+    internal static async Task<byte[]?> ReadBounded(string path, CancellationToken cancellationToken)
+    {
+        using var handle = WorkspaceFile.Open(path, cancellationToken);
+
+        // As for workspace input, nothing may reopen the path after the opened handle passed the regular-file check.
+        await using var stream = new FileStream(handle, FileAccess.Read, 65536, isAsync: OperatingSystem.IsWindows());
+        return await Read(stream, cancellationToken);
+    }
+
     static async Task<(OriginContractsImport? Import, string? Error, bool NotFound)> ReadImport(string value, string currentDirectory, string destination, CancellationToken cancellationToken)
     {
         if (!TrySplit(value, out var typedProject, out var typedManifest))
@@ -135,7 +150,7 @@ internal static class OriginContractsFiles
                 return (null, "the origin project file was not found.", true);
             }
 
-            var bytes = await ReadManifest(Path.GetFullPath(typedManifest, currentDirectory), cancellationToken);
+            var bytes = await ReadBounded(Path.GetFullPath(typedManifest, currentDirectory), cancellationToken);
 
             // A backslash is an ordinary file name character outside Windows, so it is left there for Stage to refuse.
             return bytes is null
@@ -154,15 +169,6 @@ internal static class OriginContractsFiles
         {
             return (null, "the manifest is not a readable regular file, or a path is not valid.", false);
         }
-    }
-
-    static async Task<byte[]?> ReadManifest(string path, CancellationToken cancellationToken)
-    {
-        using var handle = WorkspaceFile.Open(path, cancellationToken);
-
-        // As for workspace input, nothing may reopen the path after the opened handle passed the regular-file check.
-        await using var stream = new FileStream(handle, FileAccess.Read, 65536, isAsync: OperatingSystem.IsWindows());
-        return await Read(stream, cancellationToken);
     }
 
     static string Decode(byte[] bytes)

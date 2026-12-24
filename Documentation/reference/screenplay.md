@@ -255,7 +255,9 @@ When your application consumes public events from another application (the origi
    ```
 
    The consumer's project file gets a relative `ProjectReference` to the origin's project, so that project must be present wherever you build the consumer.
-3. Pass the same option on every later render, scoped or not. A full render without it generates the local copies again and removes the project reference.
+3. Pass the same option on every later render, scoped or not. A full render without it generates the local copies again and removes the project reference. When the consumer's project file still references an origin you did not pass, the CLI warns with `CLI-RENDER-042` and names the project, also with `--check`.
+
+To go back to local copies on purpose, render the whole application once without the option. That render gives the warning, and later ones do not, because the reference is gone. If you keep an edited project file with `--keep-scaffold-edits`, remove the reference yourself.
 
 Repeat the option for each origin, up to 16. For the rules an origin's events must match, see [Matching rules](/stage/reference/plan-from-sources/#matching-rules) in the Stage documentation.
 
@@ -270,6 +272,7 @@ The CLI checks the values before it recovers an interrupted publication or chang
 |---|---|
 | `CLI-RENDER-040` | A value is not `PROJECT=MANIFEST`, a file is missing or cannot be used, or the target does not support the option. Exits with 1 for a missing file, otherwise 5. |
 | `CLI-RENDER-041` | A scoped render creates a consumer project without the project reference. Warning. |
+| `CLI-RENDER-042` | The consumer's project file references an origin contracts project that this render was not given. The render continues with local copies. Reported after any recovery. Warning. |
 | `STAGE-PLAN-035` | Stage refuses an import, such as an invalid manifest, a project that does not match its manifest, or two manifests for the same event store. Exits with 5. |
 
 An origin event that does not match what the consumer expects is only found when the render is planned, after any recovery. It is refused with `STAGE-IMPORT-001`, and the render publishes nothing.
