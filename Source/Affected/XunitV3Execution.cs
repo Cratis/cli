@@ -7,18 +7,70 @@ namespace Cratis.Affected;
 
 internal sealed class XunitV3Execution(SpecHangLimits limits, TimeProvider clock, TextWriter output, TextWriter error)
 {
-    const int HangExitCode = 125;
+    internal const int HangExitCode = 125;
+
+    static readonly string[] _jsonReporter = ["-reporter", "json"];
+
+    internal static IReadOnlyList<string> WithJsonReporter(IReadOnlyList<string> command) => [.. command, .. _jsonReporter];
 
     internal async Task<int> RunAsync(TestAssembly assembly, IReadOnlyList<string> command, CancellationToken cancellationToken)
     {
         var workingDirectory = Path.GetDirectoryName(assembly.AssemblyPath)!;
-        if (!await OffersJsonReporterAsync(command[0], assembly.AssemblyPath, workingDirectory, cancellationToken))
+        return await CanWatchAsync(assembly, command[0], cancellationToken)
+            ? await RunWatchedAsync(assembly, WithJsonReporter(command), workingDirectory, cancellationToken)
+            : await ProcessRunner.RunInheritedAsync(command[0], command.Skip(1), workingDirectory, cancellationToken);
+    }
+
+    internal async Task<bool> CanWatchAsync(TestAssembly assembly, string executable, CancellationToken cancellationToken)
+    {
+        if (await OffersJsonReporterAsync(executable, assembly.AssemblyPath, Path.GetDirectoryName(assembly.AssemblyPath)!, cancellationToken))
         {
-            await WriteFallbackNoticeAsync(assembly.Project, cancellationToken);
-            return await ProcessRunner.RunInheritedAsync(command[0], command.Skip(1), workingDirectory, cancellationToken);
+            return true;
         }
 
-        return await RunWatchedAsync(assembly, [.. command, "-reporter", "json"], cancellationToken);
+        await WriteFallbackNoticeAsync(assembly.Project, cancellationToken);
+        return false;
+    }
+
+    internal async Task<int> RunWatchedAsync(TestAssembly assembly, IReadOnlyList<string> command, string workingDirectory, CancellationToken cancellationToken)
+    {
+        var watchdog = new SpecHangWatchdog(assembly.Project, limits, clock);
+        using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var checking = new CancellationTokenSource();
+        using var forwarding = new CancellationTokenSource();
+        var stdout = new ForwardedOutput(output, clock, forwarding.Token);
+        var stderr = new ForwardedOutput(error, clock, forwarding.Token);
+        var reporter = new XunitV3Reporter(assembly.AssemblyPath, watchdog, stdout.Write, stderr.Write);
+#pragma warning disable CA2025 // The monitor is canceled and awaited in finally before its token source is disposed.
+        var monitor = MonitorAsync(watchdog, stderr.Write, running, checking.Token);
+#pragma warning restore CA2025
+        try
+        {
+            return await ProcessRunner.RunRedirectedAsync(
+                command, workingDirectory, (reporter.Consume, stderr.Write), running.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && running.IsCancellationRequested)
+        {
+            if (await monitor is { } failure)
+            {
+                stderr.Write(failure);
+            }
+
+            return HangExitCode;
+        }
+        finally
+        {
+            await checking.CancelAsync();
+            await monitor;
+            try
+            {
+                await Task.WhenAll(stdout.FinishAsync(cancellationToken), stderr.FinishAsync(cancellationToken));
+            }
+            finally
+            {
+                await forwarding.CancelAsync();
+            }
+        }
     }
 
     static async Task<bool> OffersJsonReporterAsync(string executable, string assembly, string workingDirectory, CancellationToken cancellationToken)
@@ -50,47 +102,6 @@ internal sealed class XunitV3Execution(SpecHangLimits limits, TimeProvider clock
         catch (Exception exception) when (exception is IOException or TimeoutException)
         {
             // The notice must not prevent a fallback run if the caller is not reading the output.
-        }
-    }
-
-    async Task<int> RunWatchedAsync(TestAssembly assembly, IReadOnlyList<string> command, CancellationToken cancellationToken)
-    {
-        var watchdog = new SpecHangWatchdog(assembly.Project, limits, clock);
-        using var running = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        using var checking = new CancellationTokenSource();
-        using var forwarding = new CancellationTokenSource();
-        var stdout = new ForwardedOutput(output, clock, forwarding.Token);
-        var stderr = new ForwardedOutput(error, clock, forwarding.Token);
-        var reporter = new XunitV3Reporter(assembly.AssemblyPath, watchdog, stdout.Write, stderr.Write);
-#pragma warning disable CA2025 // The monitor is canceled and awaited in finally before its token source is disposed.
-        var monitor = MonitorAsync(watchdog, stderr.Write, running, checking.Token);
-#pragma warning restore CA2025
-        try
-        {
-            return await ProcessRunner.RunRedirectedAsync(
-                command, Path.GetDirectoryName(assembly.AssemblyPath)!, (reporter.Consume, stderr.Write), running.Token);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && running.IsCancellationRequested)
-        {
-            if (await monitor is { } failure)
-            {
-                stderr.Write(failure);
-            }
-
-            return HangExitCode;
-        }
-        finally
-        {
-            await checking.CancelAsync();
-            await monitor;
-            try
-            {
-                await Task.WhenAll(stdout.FinishAsync(cancellationToken), stderr.FinishAsync(cancellationToken));
-            }
-            finally
-            {
-                await forwarding.CancelAsync();
-            }
         }
     }
 

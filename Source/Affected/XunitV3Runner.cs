@@ -97,12 +97,29 @@ public partial class XunitV3Runner(string repositoryRoot, string configuration =
         }
 
         return HangLimits is { } limits
-            ? new XunitV3Execution(limits, TimeProvider.System, Console.Out, Console.Error).RunAsync(assembly, command, cancellationToken)
+            ? Execution(limits, Console.Out, Console.Error).RunAsync(assembly, command, cancellationToken)
             : ProcessRunner.RunInheritedAsync(command[0], command.Skip(1), Path.GetDirectoryName(assembly.AssemblyPath)!, cancellationToken);
     }
 
     /// <inheritdoc/>
     public IReadOnlyList<string> GetCommand(TestAssembly assembly, IReadOnlyList<string> arguments) => ["dotnet", assembly.AssemblyPath, .. arguments];
+
+    /// <inheritdoc/>
+    public Task<bool> CanWatchAsync(TestAssembly assembly, CancellationToken cancellationToken) =>
+        HangLimits is { } limits
+            ? Execution(limits, Console.Out, Console.Error).CanWatchAsync(assembly, GetCommand(assembly, [])[0], cancellationToken)
+            : Task.FromResult(false);
+
+    /// <inheritdoc/>
+    public async Task<WatchedRunResult> RunWatchedAsync(WatchedRun run, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    {
+        var limits = HangLimits ?? throw new AffectedException("A watched run needs inactivity limits.");
+        var command = run.Wrap(XunitV3Execution.WithJsonReporter(GetCommand(run.Assembly, run.Arguments)));
+        var exitCode = await Execution(limits, output, error).RunWatchedAsync(run.Assembly, command, run.WorkingDirectory, cancellationToken);
+        return new WatchedRunResult(exitCode, exitCode == XunitV3Execution.HangExitCode);
+    }
+
+    static XunitV3Execution Execution(SpecHangLimits limits, TextWriter output, TextWriter error) => new(limits, TimeProvider.System, output, error);
 
     static string ParseTargetPath(string output)
     {

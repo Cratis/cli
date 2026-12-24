@@ -171,8 +171,13 @@ with stack traces, and an assembly summary in place of xUnit's own banner and su
 output is still forwarded, but live captured test output is not streamed. The runner still writes
 the TRX files and returns its usual exit code unless the watchdog stops it. If the
 runner does not offer a compatible reporter or uses its own reporter, the CLI reports that it is
-running without the watchdog and keeps the original output. The watchdog does not apply to the
-coverage runs that write maps in merge mode.
+running without the watchdog and keeps the original output.
+
+The coverage runs of `--mode merge` are watched in the same way. When one is stopped, the CLI does not
+retry it or start the remaining coverage runs of that test project, and it leaves the project's existing map
+unchanged. With `--parallelism` above `1`, the output of a run, including which classes and tests were open, is
+shown after the run fails. Runs that use `coverlet` as the collector are not watched, because stopping it
+would leave rewritten assemblies in the build output; the CLI says so when it starts them.
 
 ## Reports
 
