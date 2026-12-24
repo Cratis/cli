@@ -86,7 +86,7 @@ jobs:
 
       - name: Release
         id: release
-        uses: cratis/release-action@5908711718b18d045eadc98fe754a29cd94ff5f0 # v1.10.0
+        uses: cratis/release-action@38e46958d240fc02304ba33120fbddd3b520b13b # v1.10.3
         with:
           version: ${{ github.event.inputs.version }}
           release-notes: ${{ github.event.inputs.release-notes }}
@@ -172,7 +172,7 @@ jobs:
     steps:
       - name: Create or reuse the draft
         id: finalize
-        uses: cratis/release-action/finalize@5908711718b18d045eadc98fe754a29cd94ff5f0 # v1.10.0
+        uses: cratis/release-action/finalize@38e46958d240fc02304ba33120fbddd3b520b13b # v1.10.3
         with:
           release-decision: ${{ needs.release.outputs.release-decision }}
           draft: 'true'
@@ -345,7 +345,7 @@ jobs:
 
       - name: Publish the verified draft
         id: finalize
-        uses: cratis/release-action/finalize@5908711718b18d045eadc98fe754a29cd94ff5f0 # v1.10.0
+        uses: cratis/release-action/finalize@38e46958d240fc02304ba33120fbddd3b520b13b # v1.10.3
         with:
           release-decision: ${{ needs.release.outputs.release-decision }}
           release-id: ${{ needs.draft-release.outputs.id }}
