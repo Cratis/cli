@@ -19,7 +19,7 @@ internal sealed class XunitV3Reporter(string assembly, SpecHangWatchdog watchdog
         "test-case-discovered", "test-case-starting", "test-case-finished",
         "test-collection-starting", "test-collection-finished", "test-method-starting", "test-method-finished", "test-output",
         "before-test-starting", "before-test-finished", "after-test-starting", "after-test-finished",
-        "test-class-construction-starting", "test-class-construction-finished", "test-class-dispose-starting", "test-class-dispose-finished"
+        "test-class-construction-finished", "test-class-dispose-starting", "test-class-dispose-finished"
     }.ToFrozenSet(StringComparer.Ordinal);
 
     readonly string _name = Path.GetFileNameWithoutExtension(assembly);
@@ -64,6 +64,10 @@ internal sealed class XunitV3Reporter(string assembly, SpecHangWatchdog watchdog
                 return true;
             case { Type: "test-starting", TestUniqueID: { } id, TestDisplayName: { } name }:
                 watchdog.TestStarted(message.TestClassUniqueID, id, name);
+                return true;
+            case { Type: "test-class-construction-starting", TestUniqueID: { } id }:
+                // xUnit reports test-starting before the test gets a scheduler slot, and this message after.
+                watchdog.TestRunning(message.TestClassUniqueID, id);
                 return true;
             case { Type: "test-finished", TestUniqueID: { } id }:
                 watchdog.TestFinished(message.TestClassUniqueID, id);

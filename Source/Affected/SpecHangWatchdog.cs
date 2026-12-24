@@ -41,6 +41,18 @@ internal sealed class SpecHangWatchdog(string project, SpecHangLimits limits, Ti
         }
     }
 
+    internal void TestRunning(string? classId, string id)
+    {
+        lock (_gate)
+        {
+            RecordProgress(classId);
+            if (_tests.TryGetValue(id, out var test))
+            {
+                _tests[id] = test with { Running = true };
+            }
+        }
+    }
+
     internal void TestFinished(string? classId, string id)
     {
         lock (_gate)
@@ -64,7 +76,7 @@ internal sealed class SpecHangWatchdog(string project, SpecHangLimits limits, Ti
         {
             var now = clock.GetTimestamp();
             var assemblyIdle = clock.GetElapsedTime(_lastAssemblyProgress, now) >= limits.Failure;
-            var classesWithTests = _tests.Values.Select(test => test.ClassId).ToHashSet(StringComparer.Ordinal);
+            var classesWithRunningTests = _tests.Values.Where(test => test.Running).Select(test => test.ClassId).ToHashSet(StringComparer.Ordinal);
             var warnings = new List<string>();
             var timedOut = false;
             foreach (var (id, active) in _classes)
@@ -76,8 +88,8 @@ internal sealed class SpecHangWatchdog(string project, SpecHangLimits limits, Ti
                     _classes[id] = active with { Warned = true };
                 }
 
-                // In parallel mode a class can open while its first test waits for a scheduler slot.
-                timedOut |= elapsed >= limits.Failure && (assemblyIdle || classesWithTests.Contains(id));
+                // In parallel mode a class and its tests can open while they wait for a scheduler slot.
+                timedOut |= elapsed >= limits.Failure && (assemblyIdle || classesWithRunningTests.Contains(id));
             }
 
             return (warnings, timedOut ? DescribeHang() : null);
@@ -102,5 +114,5 @@ internal sealed class SpecHangWatchdog(string project, SpecHangLimits limits, Ti
 
     sealed record OpenClass(string Name, long LastProgress, bool Warned = false);
 
-    sealed record OpenTest(string? ClassId, string Name);
+    sealed record OpenTest(string? ClassId, string Name, bool Running = false);
 }

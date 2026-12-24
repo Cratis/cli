@@ -23,6 +23,8 @@ public class when_the_caller_cancels : given.a_script_runner
 #pragma warning restore MA0136
         var running = RunAsync(script, cancellationToken: cancellation.Token);
         var pidFile = Path.Combine(DirectoryPath, "child.pid");
+
+        // The script is a separate process, so its file is the only signal that the child has started.
         while (!File.Exists(pidFile) && !running.IsCompleted)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(10), cancellation.Token);

@@ -11,7 +11,7 @@ public class when_classes_stop_making_progress : given.a_script_runner
     int _exitCode;
     bool _childGone;
 
-    protected override SpecHangLimits HangLimits => new(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(350));
+    protected override SpecHangLimits HangLimits => new(TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(2));
 
     async Task Because()
     {
@@ -22,6 +22,7 @@ public class when_classes_stop_making_progress : given.a_script_runner
             printf '\033[0m\033[37m%s\033[0m\n' '{"$type":"test-class-starting","TestClassUniqueID":"a","TestClassName":"StuckFixture"}'
             printf '\033[0m\033[37m%s\033[0m\n' '{"$type":"test-class-starting","TestClassUniqueID":"b","TestClassName":"RunningSpecs"}'
             printf '\033[0m\033[37m%s\033[0m\n' '{"$type":"test-starting","TestClassUniqueID":"b","TestUniqueID":"test","TestDisplayName":"RunningSpecs.SlowTest"}'
+            printf '\033[0m\033[37m%s\033[0m\n' '{"$type":"test-class-construction-starting","TestClassUniqueID":"b","TestUniqueID":"test"}'
             wait
             """);
 #pragma warning restore MA0136
@@ -29,7 +30,7 @@ public class when_classes_stop_making_progress : given.a_script_runner
         _childGone = await ChildWentAway(pid);
     }
 
-    [Fact(Skip = "Requires a Unix shell.", SkipUnless = nameof(NonWindows))] void should_fail_the_run() => _exitCode.ShouldNotEqual(0);
+    [Fact(Skip = "Requires a Unix shell.", SkipUnless = nameof(NonWindows))] void should_fail_the_run() => _exitCode.ShouldEqual(125);
     [Fact(Skip = "Requires a Unix shell.", SkipUnless = nameof(NonWindows))] void should_name_the_project() => Error.ShouldContain("Fixture.csproj");
     [Fact(Skip = "Requires a Unix shell.", SkipUnless = nameof(NonWindows))] void should_name_the_class_that_stuck_in_setup() => Error.ShouldContain("StuckFixture");
     [Fact(Skip = "Requires a Unix shell.", SkipUnless = nameof(NonWindows))] void should_name_the_open_test() => Error.ShouldContain("RunningSpecs.SlowTest");

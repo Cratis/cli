@@ -10,6 +10,7 @@ public class and_its_first_test_gets_stuck_while_the_assembly_makes_progress : g
     void Because()
     {
         _watchdog.TestStarted("waiting", "stuck-test", "WaitingSpecs.StuckTest");
+        _watchdog.TestRunning("waiting", "stuck-test");
         _clock.Advance(TimeSpan.FromMinutes(4));
         _watchdog.TestStarted("working", "working-test", "WorkingSpecs.Test");
         _clock.Advance(TimeSpan.FromMinutes(2));

@@ -154,9 +154,10 @@ with the computed selection. A difference runs the whole project and says why.
 `cratis affected run` warns once when an open xUnit spec class makes no progress for two minutes.
 After five minutes without progress, it terminates the test process tree, lists the project and the
 open classes and tests, and returns a non-zero exit code. Other selected projects still run.
-Starting or finishing a test resets the inactivity clock for its class. A class with no test open
-only triggers a timeout when the assembly also stops making progress. This covers class setup, but
-not hangs in collection or assembly fixtures outside an open class, or hangs after the last class.
+Starting or finishing a test resets the inactivity clock for its class. A class with no running
+test, such as one whose tests are queued behind others, only triggers a timeout when the assembly also
+stops making progress. This covers class setup, but not hangs in collection or assembly fixtures
+outside an open class, or hangs after the last class.
 Pressing Ctrl+C stops running child processes and returns exit code `130`.
 
 | Option | Default | What it does |
