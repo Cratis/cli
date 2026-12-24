@@ -13,7 +13,7 @@ namespace Cratis.Cli.Commands.Affected;
 [CliCommand("run", "Select and run the tests a change can reach", Branch = typeof(AffectedBranch))]
 [CliExample("affected", "run", "--from", "origin/main")]
 [CliExample("affected", "run", "--mode", "merge")]
-[LlmOutputAdvice("plain", "The test runner's own output, followed by the selection table.")]
+[LlmOutputAdvice("plain", "The selection table and readable test progress and failures.")]
 [LlmOption("--from", "string", "Ref the change is measured against (default origin/main)")]
 [LlmOption("--to", "string", "Ref being tested (default HEAD)")]
 [LlmOption("--mode", "string", "pr, merge or nightly (default pr)")]
@@ -23,28 +23,41 @@ namespace Cratis.Cli.Commands.Affected;
 [LlmOption("--collector", "string", "Coverage collector for merge mode (default dotnet-coverage)")]
 [LlmOption("--projects", "string", "Comma separated test projects whose maps a merge run builds (default all)")]
 [LlmOption("--parallelism", "int", "How many coverage runs run at once in merge mode (default 1)")]
+[LlmOption("--spec-hang-warn-seconds", "int", "Seconds without progress in a spec class before warning (default 120)")]
+[LlmOption("--spec-hang-timeout-seconds", "int", "Seconds without progress in a spec class before stopping the process (default 300)")]
+[LlmOption("--no-spec-hang-watchdog", "bool", "Run without the spec hang watchdog")]
 public sealed class AffectedRunCommand : AsyncCommand<AffectedRunSettings>
 {
     /// <inheritdoc/>
     public override async Task<int> ExecuteAsync(CommandContext context, AffectedRunSettings settings, CancellationToken cancellationToken)
     {
         var format = settings.ResolveOutputFormat();
+        using var interrupt = ShutdownSignal.LinkedTo(cancellationToken);
         try
         {
+            interrupt.Token.ThrowIfCancellationRequested();
             var options = settings.ToPlanOptions();
             var git = GitRepository.Open(Directory.GetCurrentDirectory());
             var affectedConfiguration = AffectedConfiguration.Load(git.Root);
-            var runner = new XunitV3Runner(git.Root, settings.Configuration, settings.Framework, affectedConfiguration.BuildArguments, affectedConfiguration.ImplicitReferencesOf);
-            var report = await new AffectedPlanner(git, runner).PlanAsync(options, cancellationToken);
+            var runner = new XunitV3Runner(git.Root, settings.Configuration, settings.Framework, affectedConfiguration.BuildArguments, affectedConfiguration.ImplicitReferencesOf)
+            {
+                HangLimits = settings.NoSpecHangWatchdog
+                    ? null
+                    : new SpecHangLimits(TimeSpan.FromSeconds(settings.SpecHangWarnSeconds), TimeSpan.FromSeconds(settings.SpecHangTimeoutSeconds))
+            };
+            var report = await new AffectedPlanner(git, runner).PlanAsync(options, interrupt.Token);
             AffectedReports.Write(report, settings.ReportDirectory);
             AffectedReports.WriteConsole(format, report);
 
-            if (options.Mode == PlanMode.Merge && !options.ForceAll)
-            {
-                return await UpdateMapsAsync(git, runner, settings, format, cancellationToken);
-            }
-
-            return await new AffectedRunner(runner).RunAsync(report, settings.ResultsDirectory, cancellationToken);
+            var exitCode = options.Mode == PlanMode.Merge && !options.ForceAll
+                ? await UpdateMapsAsync(git, runner, settings, format, interrupt.Token)
+                : await new AffectedRunner(runner).RunAsync(report, settings.ResultsDirectory, interrupt.Token);
+            interrupt.Token.ThrowIfCancellationRequested();
+            return exitCode;
+        }
+        catch (OperationCanceledException) when (interrupt.Token.IsCancellationRequested)
+        {
+            return 130; // 128 + SIGINT
         }
         catch (Exception exception) when (exception is AffectedException or ArgumentException)
         {

@@ -149,6 +149,31 @@ prefix. Long selections are split into batches of at most `maxFilterLength` char
 Before anything runs, the command asks the runner which tests the generated filter matches and compares that
 with the computed selection. A difference runs the whole project and says why.
 
+## When specs stop making progress
+
+`cratis affected run` warns once when an open xUnit spec class makes no progress for two minutes.
+After five minutes without progress, it terminates the test process tree, lists the project and the
+open classes and tests, and returns a non-zero exit code. Other selected projects still run.
+Starting or finishing a test resets the inactivity clock for its class. A class with no running
+test, such as one whose tests are queued behind others, only triggers a timeout when the assembly also
+stops making progress. This covers class setup, but not hangs in collection or assembly fixtures
+outside an open class, or hangs after the last class.
+Pressing Ctrl+C stops running child processes and returns exit code `130`.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--spec-hang-warn-seconds <SECONDS>` | `120` | Positive number of seconds without class progress before warning. |
+| `--spec-hang-timeout-seconds <SECONDS>` | `300` | Number of seconds without class progress before terminating the process. Must exceed the warning limit. |
+| `--no-spec-hang-watchdog` | Off | Use the runner's original output without the watchdog. |
+
+When the watchdog is on, the CLI uses xUnit's JSON reporter and displays plain-text progress, failures
+with stack traces, and an assembly summary in place of xUnit's own banner and summary. Direct console
+output is still forwarded, but live captured test output is not streamed. The runner still writes
+the TRX files and returns its usual exit code unless the watchdog stops it. If the
+runner does not offer a compatible reporter or uses its own reporter, the CLI reports that it is
+running without the watchdog and keeps the original output. The watchdog does not apply to the
+coverage runs that write maps in merge mode.
+
 ## Reports
 
 `select` and `run` write `selection.json` and `selection.md` to `--report-directory` and append the Markdown to

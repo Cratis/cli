@@ -38,4 +38,43 @@ public sealed class AffectedRunSettings : AffectedSelectSettings
     [CommandOption("--projects <PATHS>")]
     [Description("Comma separated repository relative test project paths whose coverage maps a merge run builds. Default: all of them")]
     public string? Projects { get; set; }
+
+    /// <summary>
+    /// Gets or sets how many seconds of inactivity in a spec class are allowed before a warning.
+    /// </summary>
+    [CommandOption("--spec-hang-warn-seconds <SECONDS>")]
+    [Description("Warn once after this many seconds without progress in a spec class. Default: 120")]
+    [DefaultValue(120)]
+    public int SpecHangWarnSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// Gets or sets how many seconds of inactivity in a spec class are allowed before stopping its test process.
+    /// </summary>
+    [CommandOption("--spec-hang-timeout-seconds <SECONDS>")]
+    [Description("Stop a test process after this many seconds without progress in a spec class. Default: 300")]
+    [DefaultValue(300)]
+    public int SpecHangTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether to run without a spec hang watchdog.
+    /// </summary>
+    [CommandOption("--no-spec-hang-watchdog")]
+    [Description("Run with the test runner's original output and without the spec hang watchdog.")]
+    public bool NoSpecHangWatchdog { get; set; }
+
+    /// <inheritdoc/>
+    public override ValidationResult Validate()
+    {
+        if (SpecHangWarnSeconds <= 0)
+        {
+            return ValidationResult.Error("--spec-hang-warn-seconds must be positive.");
+        }
+
+        if (SpecHangTimeoutSeconds <= SpecHangWarnSeconds)
+        {
+            return ValidationResult.Error("--spec-hang-timeout-seconds must be greater than --spec-hang-warn-seconds.");
+        }
+
+        return base.Validate();
+    }
 }

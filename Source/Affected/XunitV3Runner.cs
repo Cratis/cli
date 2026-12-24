@@ -16,6 +16,11 @@ namespace Cratis.Affected;
 /// <param name="companionsOf">The projects to build before a test project because it uses their output without referencing them.</param>
 public partial class XunitV3Runner(string repositoryRoot, string configuration = "Release", string? framework = null, IReadOnlyList<string>? buildArguments = null, Func<string, IReadOnlyList<string>>? companionsOf = null) : ITestRunner
 {
+    /// <summary>
+    /// Gets the inactivity limits for this runner, or null to use the runner's original output without a watchdog.
+    /// </summary>
+    public SpecHangLimits? HangLimits { get; init; }
+
     [GeneratedRegex(@"^[\p{L}_][\w.+`<>,]*$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TypeNamePattern { get; }
 
@@ -91,7 +96,9 @@ public partial class XunitV3Runner(string repositoryRoot, string configuration =
             command.AddRange(["-result-trx", fullPath]);
         }
 
-        return ProcessRunner.RunInheritedAsync(command[0], command.Skip(1), Path.GetDirectoryName(assembly.AssemblyPath)!, cancellationToken);
+        return HangLimits is { } limits
+            ? new XunitV3Execution(limits, TimeProvider.System, Console.Out, Console.Error).RunAsync(assembly, command, cancellationToken)
+            : ProcessRunner.RunInheritedAsync(command[0], command.Skip(1), Path.GetDirectoryName(assembly.AssemblyPath)!, cancellationToken);
     }
 
     /// <inheritdoc/>
