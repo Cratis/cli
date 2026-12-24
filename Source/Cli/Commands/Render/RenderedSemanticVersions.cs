@@ -40,7 +40,7 @@ namespace Cratis.Cli.Commands.Render;
 /// Stage 4.214.0 builds on Screenplay 5.1.0 and refuses ESM v36 state machines and workflows with STAGE-ESM-016.
 /// Stage 4.216.1, on the same Screenplay 5.1.0, refuses a production that names no event source, on neither the
 /// production nor its command, with STAGE-ESM-053 instead of STAGE-ESM-006.
-/// Stage 6.86.0, built on Screenplay 7.44.0, audits v33 through v38, v40, v41, v43 through v49 and v53 through v85,
+/// Stage 6.93.0, built on Screenplay 7.44.0, audits v33 through v38, v40, v41, v43 through v49 and v53 through v85,
 /// its newest audited version. v39, v42 and v50 through v52 stay outside Stage's audit and are refused.
 /// Above v32 only those exact versions are admitted; a minor version such as v37.1 is refused until audited.
 /// The renderer still diagnoses unsupported constructs within those versions, for example v84 screen-dialog
