@@ -18,7 +18,9 @@ first.
 :::caution
 Replay discards the observer's accumulated read-model state and rebuilds it from sequence zero. The
 event log is untouched, but the read model is unavailable or incomplete while it catches up. If state
-needs rebuilding for only one event source, use [`replay-partition`](./fix-a-stuck-observer.md).
+is wrong for only one event source, still replay the whole observer:
+[`replay-partition`](../chronicle/observers.md#replay-partition) does not reset a projection's stored
+read model.
 :::
 
 ## 1. Find the observer

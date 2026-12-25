@@ -91,7 +91,7 @@ cratis chronicle observers show my-observer-id -o json
 
 Replays an observer from sequence number zero, re-processing every event it subscribes to. This is a destructive operation: the observer discards all accumulated state and rebuilds it from scratch.
 
-Use replay only as a last resort — for example, when an observer's read model is known to be corrupt and cannot be recovered by a partition retry.
+Use replay to repair a projection's or reducer's read model, even when only one partition is wrong. When the stored state is correct and processing only needs to resume, use [`retry-partition`](#retry-partition) instead.
 
 ```bash
 cratis chronicle observers replay <OBSERVER_ID>
@@ -157,7 +157,9 @@ cratis chronicle observers list -q | xargs -I {} cratis chronicle observers repl
 
 ## replay-partition
 
-Replays a single partition of an observer from sequence number zero for that partition only. This is less disruptive than a full replay because it leaves all other partitions intact.
+Replays a single partition of an observer from sequence number zero for that partition only. Use it to have a reactor handle all of that partition's events again. Its side effects can repeat.
+
+Do not use it to repair a read model; [replay the whole observer](#replay) instead. A partition replay does not reset a projection's stored read model, so wrong values can remain and events can be applied twice. The same is true for a reducer before Chronicle 19.276.1. Later versions rebuild a reducer partition's read model only when certain conditions are met, and the command does not report whether that happened.
 
 ```bash
 cratis chronicle observers replay-partition <OBSERVER_ID> <PARTITION>
@@ -358,14 +360,14 @@ Use this sequence when an observer appears stuck, behind, or failing:
    cratis chronicle observers retry-partition my-observer-id user-42
    ```
 
-6. If the read model state is known to be corrupt and cannot be recovered by retry, replay the partition:
-
-   ```bash
-   cratis chronicle observers replay-partition my-observer-id user-42
-   ```
-
-7. Only as a final resort — if all partitions are corrupt or the observer schema changed incompatibly — replay the entire observer:
+6. If a projection's or reducer's read model is wrong, even for one partition, or its schema changed incompatibly, replay the entire observer:
 
    ```bash
    cratis chronicle observers replay my-observer-id
+   ```
+
+7. If a reactor must handle all of one partition's events again, replay the partition. Its side effects can repeat, and this does not reset a read model:
+
+   ```bash
+   cratis chronicle observers replay-partition my-observer-id user-42
    ```

@@ -108,7 +108,13 @@ After reviewing a failed partition:
   cratis chronicle observers clear-partition-quarantine my-observer-id user-42
   ```
 
-- If the partition state is corrupt and must be rebuilt, use `observers replay-partition`:
+- If a projection's or reducer's read model is wrong and must be rebuilt, replay the whole observer with `observers replay`, even when only one partition is wrong:
+
+  ```bash
+  cratis chronicle observers replay my-observer-id
+  ```
+
+- If a reactor must handle all of one partition's events again, use [`observers replay-partition`](observers.md#replay-partition). Its side effects can repeat, and it does not reset a read model:
 
   ```bash
   cratis chronicle observers replay-partition my-observer-id user-42

@@ -271,7 +271,7 @@ Fast forwards an observer to the end of its event sequence. Every event the obse
 cratis chronicle observers replay-partition <OBSERVER_ID> <PARTITION> [options]
 ```
 
-Replays a single partition of an observer from its beginning.
+Replays a single partition of an observer from its beginning. Use it to have a reactor handle that partition's events again; its side effects can repeat. It is not a way to repair a read model: use `replay` for that.
 
 | Argument / Option | Description | Default |
 |-------------------|-------------|---------|
