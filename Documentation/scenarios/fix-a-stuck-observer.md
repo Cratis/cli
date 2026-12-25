@@ -86,14 +86,16 @@ or later. The retry runs the handler again, so account for side effects it may a
 ## 4. If the state is corrupt, replay instead
 
 Retry does not repair data the handler already wrote. If a bug left the partition's read-model state
-incorrect before failing, rebuild that partition from sequence zero:
+incorrect before failing, replay the whole observer, even if only one partition is wrong. This
+rebuilds a projection's or reducer's read model from history, for every partition:
 
 ```bash
-cratis chronicle observers replay-partition <OBSERVER_ID> <PARTITION>
+cratis chronicle observers replay <OBSERVER_ID>
 ```
 
-This discards the partition's accumulated state and rebuilds it from history. Other partitions are
-untouched.
+To have a reactor handle one partition's events again, use
+[`replay-partition`](../chronicle/observers.md#replay-partition). Its side effects can repeat, and it
+does not reset a read model.
 
 ## Done when
 
