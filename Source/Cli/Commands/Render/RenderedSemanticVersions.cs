@@ -40,8 +40,8 @@ namespace Cratis.Cli.Commands.Render;
 /// Stage 4.214.0 builds on Screenplay 5.1.0 and refuses ESM v36 state machines and workflows with STAGE-ESM-016.
 /// Stage 4.216.1, on the same Screenplay 5.1.0, refuses a production that names no event source, on neither the
 /// production nor its command, with STAGE-ESM-053 instead of STAGE-ESM-006.
-/// Stage 6.93.0, built on Screenplay 7.44.0, audits v33 through v38, v40, v41, v43 through v49 and v53 through v85,
-/// its newest audited version. v39, v42 and v50 through v52 stay outside Stage's audit and are refused.
+/// Stage 6.102.4, built on Screenplay 7.59.0, audits v33 through v38, v40, v41, v43 through v49, v53 through v85,
+/// and v87 through v88. v39, v42, v50 through v52 and v86 stay outside Stage's audit and are refused.
 /// Above v32 only those exact versions are admitted; a minor version such as v37.1 is refused until audited.
 /// The renderer still diagnoses unsupported constructs within those versions, for example v84 screen-dialog
 /// navigation (STAGE-ESM-094) and v82 update-only projection handlers below the root of a projection
@@ -59,13 +59,14 @@ public static class RenderedSemanticVersions
         (SemanticVersion.V1, SemanticVersion.V38),
         (SemanticVersion.V40, SemanticVersion.V41),
         (SemanticVersion.V43, SemanticVersion.V49),
-        (SemanticVersion.V53, SemanticVersion.V85)
+        (SemanticVersion.V53, SemanticVersion.V85),
+        (SemanticVersion.V87, SemanticVersion.V88)
     ];
 
     /// <summary>
     /// Gets the newest model version <c language="shell">cratis render</c> admits.
     /// </summary>
-    public static SemanticVersion Newest { get; } = SemanticVersion.V85;
+    public static SemanticVersion Newest { get; } = SemanticVersion.V88;
 
     /// <summary>
     /// Reports a model version <c language="shell">cratis render</c> does not admit.
