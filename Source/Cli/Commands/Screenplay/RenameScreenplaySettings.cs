@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for the Screenplay rename command.
 /// </summary>
-public sealed class RenameScreenplaySettings : GlobalSettings
+public sealed class RenameScreenplaySettings : GlobalSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Gets or sets the address selection.

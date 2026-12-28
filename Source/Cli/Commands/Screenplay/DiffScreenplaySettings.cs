@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for the Screenplay diff command.
 /// </summary>
-public sealed class DiffScreenplaySettings : CommandSettings
+public sealed class DiffScreenplaySettings : CommandSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Gets or sets the before selection.

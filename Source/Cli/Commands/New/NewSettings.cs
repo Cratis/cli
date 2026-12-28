@@ -8,7 +8,7 @@ namespace Cratis.Cli.Commands.New;
 /// <c language="csharp">-o/--output</c> is the output directory with dotnet-new semantics, and machine-readable output
 /// uses <c language="csharp">--format</c> instead of the CLI-wide output-format flag.
 /// </summary>
-public class NewSettings : CommandSettings
+public class NewSettings : CommandSettings, IHandlesRemainingArguments
 {
     static readonly string[] _scriptPolicies = ["yes", "no", "prompt"];
     static readonly string[] _formats = ["table", "plain", "json"];

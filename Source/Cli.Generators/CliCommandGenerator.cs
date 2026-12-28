@@ -363,10 +363,10 @@ public class CliCommandGenerator : IIncrementalGenerator
 
         var topBranches = GetOrEmpty(subBranches, "(root)");
         foreach (var branch in topBranches.OrderBy(b => b.CliName))
-            EmitBranchNode(sb, branch, "config", cmdsByBranch, subBranches, 2);
+            EmitBranchNode(sb, branch, "config", branchByFullName, cmdsByBranch, subBranches, 2);
 
         foreach (var cmd in GetOrEmpty(cmdsByBranch, "(root)").OrderBy(c => c.LeafName))
-            EmitCommandLine(sb, cmd, "config", 2);
+            EmitCommandLine(sb, cmd, "config", BuildCommandPath(cmd, branchByFullName), 2);
 
         sb.AppendLine("    }");
         sb.AppendLine("}");
@@ -378,6 +378,7 @@ public class CliCommandGenerator : IIncrementalGenerator
         StringBuilder sb,
         BranchInfo branch,
         string parentVar,
+        Dictionary<string, BranchInfo> branchByFullName,
         Dictionary<string, List<CommandReg>> cmdsByBranch,
         Dictionary<string, List<BranchInfo>> subBranches,
         int depth)
@@ -390,14 +391,14 @@ public class CliCommandGenerator : IIncrementalGenerator
 
         var children = GetOrEmpty(subBranches, branch.FullName);
         foreach (var child in children.OrderBy(b => b.CliName))
-            EmitBranchNode(sb, child, varName, cmdsByBranch, subBranches, depth + 1);
+            EmitBranchNode(sb, child, varName, branchByFullName, cmdsByBranch, subBranches, depth + 1);
 
         var cmds = GetOrEmpty(cmdsByBranch, branch.FullName);
         foreach (var cmd in cmds.Where(c => c.IsBranchDefault))
             sb.AppendLine($"{pad}    {varName}.SetDefaultCommand<{cmd.TypeFullName}>();");
         foreach (var cmd in cmds.Where(c => !c.IsBranchDefault).OrderBy(c => c.LeafName))
         {
-            EmitCommandLine(sb, cmd, varName, depth + 1);
+            EmitCommandLine(sb, cmd, varName, BuildCommandPath(cmd, branchByFullName), depth + 1);
             if (cmd.IsDefault)
                 sb.AppendLine($"{pad}    {varName}.SetDefaultCommand<{cmd.TypeFullName}>();");
         }
@@ -405,7 +406,7 @@ public class CliCommandGenerator : IIncrementalGenerator
         sb.AppendLine($"{pad}}});");
     }
 
-    static void EmitCommandLine(StringBuilder sb, CommandReg cmd, string parentVar, int depth)
+    static void EmitCommandLine(StringBuilder sb, CommandReg cmd, string parentVar, string path, int depth)
     {
         var pad = Pad(depth);
         var typeName = cmd.TypeFullName;
@@ -418,7 +419,8 @@ public class CliCommandGenerator : IIncrementalGenerator
 
         // Always chain description on next line for readability
         sb.AppendLine();
-        sb.Append($"{pad}    .WithDescription(\"{Escape(cmd.Description)}\")");
+        sb.AppendLine($"{pad}    .WithDescription(\"{Escape(cmd.Description)}\")");
+        sb.Append($"{pad}    .WithData(\"{Escape(path)}\")");
 
         foreach (var ex in relevantExamples)
         {

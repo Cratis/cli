@@ -359,7 +359,7 @@ public class SelfUpdateCommand : AsyncCommand<SelfUpdateSettings>
         }
     }
 
-    static string ResolveFormat(string output)
+    internal static string ResolveFormat(string output)
     {
         if (string.Equals(output, OutputFormats.JsonCompact, StringComparison.OrdinalIgnoreCase))
         {

@@ -25,7 +25,8 @@ public static class NewCommandArguments
     /// <summary>
     /// Partitions arguments for the new command: known and reserved options are forwarded to the
     /// CLI framework, every other option token — plus the non-option token following it as its
-    /// value — is captured for the template parameter binder.
+    /// value — is captured for the template parameter binder. Everything after a <c language="csharp">--</c> separator
+    /// is captured as it stands.
     /// </summary>
     /// <param name="args">The raw command line arguments.</param>
     /// <returns>The arguments to forward to the CLI framework.</returns>
@@ -36,6 +37,14 @@ public static class NewCommandArguments
         for (var index = 0; index < args.Count; index++)
         {
             var token = args[index];
+
+            // Everything after the separator belongs to the template, and the separator itself to neither side.
+            if (token == "--")
+            {
+                captured.AddRange(args.Skip(index + 1));
+                break;
+            }
+
             if (IsOption(token) && !IsKnown(token))
             {
                 captured.Add(token);

@@ -22,7 +22,7 @@ public class with_a_dry_run_as_json : given.a_local_template
     [Fact] void should_name_the_creation() => _result.GetProperty("name").GetString().ShouldEqual("Demo");
     [Fact] void should_report_the_output() => _result.GetProperty("output").GetString().ShouldEqual(Path.GetFullPath(_output));
     [Fact] void should_report_a_dry_run() => _result.GetProperty("dryRun").GetBoolean().ShouldBeTrue();
-    [Fact] void should_list_the_files_relative_to_the_output() => _result.GetProperty("files")[0].GetString().ShouldEqual("Demo.txt");
+    [Fact] void should_list_the_files_relative_to_the_output() => _result.GetProperty("files")[0].GetString().ShouldEqual("Demo-Hi.txt");
     [Fact] void should_report_the_post_action_as_skipped() => _result.GetProperty("postActions")[0].GetProperty("outcome").GetString().ShouldEqual("skipped");
     [Fact] void should_describe_the_post_action() => _result.GetProperty("postActions")[0].GetProperty("description").GetString().ShouldEqual("Follow up");
     [Fact] void should_skip_the_ai_update() => _result.GetProperty("aiUpdate").GetProperty("status").GetString().ShouldEqual("skipped");

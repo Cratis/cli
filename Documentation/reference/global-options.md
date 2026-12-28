@@ -3,7 +3,9 @@ title: Global options in the Cratis CLI
 description: The Cratis CLI shares output, quiet, confirmation, and debug options across most commands; cratis new uses --format for output formatting.
 ---
 
-Every `cratis` command accepts the following options regardless of which subcommand you run.
+Most `cratis` commands accept the following options; run `cratis <command> --help` to see the options for a particular command.
+
+An unrecognized option is a usage error and prevents the command from running.
 
 ## --output / -o
 
