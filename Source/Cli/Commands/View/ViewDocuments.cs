@@ -50,7 +50,8 @@ public sealed record ViewDocuments(
             var embedded = EmbeddedEventModels.From(output.TargetPath);
             if (embedded.Any)
             {
-                return new(ViewOrigin.Embedded, embedded.Resources, [], embedded);
+                var warnings = EmbeddedWarnings(options.MarkedValues);
+                return new(ViewOrigin.Embedded, embedded.Resources, warnings, embedded);
             }
 
             embedded.Dispose();
@@ -59,4 +60,9 @@ public sealed record ViewDocuments(
         var (resources, diagnostics) = await GeneratedEventModels.Generate(projectFile, output, options.MarkedValues, cancellationToken);
         return new(ViewOrigin.Generated, resources is null ? [] : [resources], diagnostics);
     }
+
+    static ViewDiagnostic[] EmbeddedWarnings(MarkedScenarioValues? markedValues) => markedValues.HasValue
+        ? [new(false, Screenplay.ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
+            "--marked-scenario-values was not applied because the documents were embedded at build time. Use --from-source to generate them with the option.", null)]
+        : [];
 }

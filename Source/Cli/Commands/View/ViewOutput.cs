@@ -71,7 +71,8 @@ public static class ViewOutput
                 url = address.ToString(),
                 origin = documents.Origin.ToString().ToLowerInvariant(),
                 projects = catalog.Projects.Select(_ => _.Name).ToArray(),
-                documents = count
+                documents = count,
+                diagnostics = documents.Origin == ViewOrigin.Embedded && documents.Diagnostics.Count > 0 ? documents.Diagnostics : null
             });
             return;
         }
