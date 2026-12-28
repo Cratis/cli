@@ -4,7 +4,7 @@
 namespace Cratis.Cli.Commands.Direct;
 
 /// <summary>Options for the Direct MCP bridge.</summary>
-public sealed class DirectMcpSettings : CommandSettings
+public sealed class DirectMcpSettings : CommandSettings, IHandlesRemainingArguments
 {
     /// <summary>Gets or sets the Direct origin to pin instead of the active login's.</summary>
     [CommandOption("--url <ORIGIN>")]

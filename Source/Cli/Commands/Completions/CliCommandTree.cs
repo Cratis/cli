@@ -13,11 +13,10 @@ namespace Cratis.Cli.Commands.Completions;
 public static class CliCommandTree
 {
     /// <summary>
-    /// Global options available on all commands.
+    /// Shared options suggested for commands that derive from <see cref="GlobalSettings"/>.
     /// </summary>
     public static readonly IReadOnlyList<string> GlobalOptions =
     [
-        "--server",
         "-o", "--output",
         "-q", "--quiet",
         "-y", "--yes",

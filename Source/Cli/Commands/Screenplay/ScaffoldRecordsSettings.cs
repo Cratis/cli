@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for the Screenplay record scaffold command.
 /// </summary>
-public sealed class ScaffoldRecordsSettings : GlobalSettings
+public sealed class ScaffoldRecordsSettings : GlobalSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Gets or sets the record name.

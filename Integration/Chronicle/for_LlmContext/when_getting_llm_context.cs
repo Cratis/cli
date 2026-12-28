@@ -12,7 +12,7 @@ public class when_getting_llm_context(context context) : CliGiven<context>(conte
     {
         public CliCommandResult Result = null!;
 
-        async Task Because() => Result = await RunCliAsync("llm-context");
+        async Task Because() => Result = await CliCommandRunner.RunAsync("llm-context", "--output", "json");
     }
 
     [Fact] void should_return_success_exit_code() => Context.Result.ExitCode.ShouldEqual(ExitCodes.Success);

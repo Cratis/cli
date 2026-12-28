@@ -35,8 +35,6 @@ The run itself is the Screenplay library's own reference evaluator, reached thro
 | `--format <FORMAT>` | `text` (the default, even when redirected) or `json`, case-sensitive. `--format json` writes the report as one compact line. |
 | `-o/--output <FORMAT>` | `plain` writes one line per specification; `table` keeps the default full text detail. `json` indents the report; `json-compact` writes one line. If both this and `--format` are given, they must agree. |
 
-Global options such as `-o/--output` are also accepted — see [Global Options](global-options.md).
-
 ## Which specifications run
 
 Every specification the model declares is discovered, whichever kind it is — the slice specifications written inside a slice, and the specifications a state machine, workflow or graph declares. `discovered` counts all of them, and each is reported by its own address. A slice specification's address is `Module[.Feature…].Slice.Specification`.

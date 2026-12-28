@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for the embedded Screenplay MCP server over standard input and output.
 /// </summary>
-public sealed class ScreenplayMcpSettings : CommandSettings
+public sealed class ScreenplayMcpSettings : CommandSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Gets or sets an explicit model directory instead of locating the model in the project.

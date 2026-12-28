@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for the Screenplay export command.
 /// </summary>
-public sealed class ExportScreenplaySettings : CommandSettings
+public sealed class ExportScreenplaySettings : CommandSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Gets or sets the path selection.

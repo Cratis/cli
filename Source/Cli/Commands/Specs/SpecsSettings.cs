@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Specs;
 /// <summary>
 /// Settings for the specs command.
 /// </summary>
-public sealed class SpecsSettings : CommandSettings
+public sealed class SpecsSettings : CommandSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Gets or sets the model selection.

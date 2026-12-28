@@ -21,13 +21,22 @@ internal static class UnexpectedErrorHandler
                 : HandleCommandError(commandException, args, console);
         }
 
-        var settings = GlobalSettings.FromArguments(args);
-        var format = settings.ResolveOutputFormat();
         var previousConsole = AnsiConsole.Console;
         try
         {
             AnsiConsole.Console = console;
-            WriteUnexpectedError(exception, format);
+            if (exception is UnknownOption unknownOption)
+            {
+                OutputFormatter.WriteError(
+                    unknownOption.Format,
+                    unknownOption.Message,
+                    $"Run 'cratis {unknownOption.CommandPath} --help' for usage.",
+                    ExitCodes.ValidationErrorCode);
+                return ExitCodes.ValidationError;
+            }
+
+            var settings = GlobalSettings.FromArguments(args);
+            WriteUnexpectedError(exception, settings.ResolveOutputFormat());
             if (settings.Debug) console.WriteException(exception);
         }
         finally

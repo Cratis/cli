@@ -23,8 +23,11 @@ public class a_local_template : Specification
     /// </summary>
     /// <param name="arguments">The arguments after the command name.</param>
     /// <returns>The exit code.</returns>
-    protected Task<int> New(params string[] arguments) =>
-        CliApp.Create().RunAsync(["new", "--template-path", _templates, .. arguments], TestContext.Current.CancellationToken);
+    protected Task<int> New(params string[] arguments)
+    {
+        string[] args = ["new", "--template-path", _templates, .. arguments];
+        return CliApp.Create(args: args).RunAsync(NewCommandArguments.Partition(args), TestContext.Current.CancellationToken);
+    }
 
     void Establish()
     {
@@ -38,12 +41,11 @@ public class a_local_template : Specification
             "  \"name\": \"Sample\",",
             "  \"shortName\": \"sample\",",
             "  \"sourceName\": \"Sample.App\",",
-            "  \"symbols\": { \"Greeting\": { \"type\": \"parameter\", \"datatype\": \"text\", \"defaultValue\": \"Hello\", \"replaces\": \"GREETING\" } },",
+            "  \"symbols\": { \"Greeting\": { \"type\": \"parameter\", \"datatype\": \"text\", \"defaultValue\": \"Hello\", \"replaces\": \"GREETING\", \"fileRename\": \"GREETING\" } },",
             "  \"postActions\": [ { \"actionId\": \"00000000-0000-0000-0000-000000000001\", \"description\": \"Follow up\" } ]",
             "}"]));
-        File.WriteAllText(Path.Combine(template.FullName, "Sample.App.txt"), "GREETING from Sample.App\n");
+        File.WriteAllText(Path.Combine(template.FullName, "Sample.App-GREETING.txt"), "GREETING from Sample.App\n");
 
-        NewCommandArguments.Partition([]);
         _previousOutput = Console.Out;
         _previousConsole = AnsiConsole.Console;
         _console = new StringWriter();
@@ -54,6 +56,7 @@ public class a_local_template : Specification
 
     void Destroy()
     {
+        NewCommandArguments.Partition([]);
         AnsiConsole.Console = _previousConsole;
         Console.SetOut(_previousOutput);
         _console.Dispose();

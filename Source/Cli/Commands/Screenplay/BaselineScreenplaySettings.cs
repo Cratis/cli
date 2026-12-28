@@ -6,7 +6,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for checking a Screenplay release baseline.
 /// </summary>
-public class BaselineScreenplaySettings : GlobalSettings
+public class BaselineScreenplaySettings : GlobalSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="BaselineScreenplaySettings"/> class.

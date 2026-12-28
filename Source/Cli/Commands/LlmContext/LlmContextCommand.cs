@@ -156,7 +156,7 @@ public partial class LlmContextCommand : AsyncCommand<LlmContextSettings>
         Description = "Cratis CLI: model applications in Screenplay (start with `cratis screenplay guide`), validate, render and run them on Stage, and operate Chronicle event stores over gRPC.",
         GlobalOptions =
         [
-            new OptionDescriptor("--server", "string", "Chronicle server connection string (e.g. chronicle://localhost:35000)"),
+            new OptionDescriptor("--server", "string", "Chronicle server connection string (e.g. chronicle://localhost:35000). Only commands that connect to Chronicle accept it; other commands refuse it."),
             new OptionDescriptor("-o, --output", "string", "Output format: table (rich terminal table), plain (tab-separated), json (indented), or json-compact (compact JSON). Current auto-detection uses table in interactive terminals, json for redirected output, plain with NO_COLOR, and json-compact for recognized tool-environment markers. Select a format explicitly for automation."),
             new OptionDescriptor("-q, --quiet", "bool", "Quiet mode: output only key identifiers, one per line. Use for bounded selection or inspection; review scope before passing an identifier to a state-changing command."),
             new OptionDescriptor("-y, --yes", "bool", "Skip confirmation prompts (assume yes). Required for non-interactive state-changing commands; use only with a bounded target, authorization, current state, and recovery procedure."),

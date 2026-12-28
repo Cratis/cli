@@ -8,7 +8,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 /// <summary>
 /// Settings for inspecting the Screenplay desktop MCP distribution.
 /// </summary>
-public class DesktopMcpSettings : CommandSettings
+public class DesktopMcpSettings : CommandSettings, IHandlesRemainingArguments
 {
     /// <summary>
     /// Gets or sets the desktop clients to manage.
