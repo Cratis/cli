@@ -13,7 +13,7 @@ static class MarkedScenarioValuesOption
     /// <summary>
     /// Describes the accepted values and the generator's default.
     /// </summary>
-    public const string Description = "With Arc source generation, leave-out omits scenarios that state marked values; keep retains those values when the scenario can otherwise be stated faithfully. By default, values marked with PII, Encrypted or NotAudited can appear.";
+    public const string Description = "With Arc, leave-out omits scenarios that state marked values. Some marked values appear by default; keep can include more, such as certain marked UUIDs.";
 
     /// <summary>
     /// Resolves a supplied value, leaving the generator's default unset when omitted.

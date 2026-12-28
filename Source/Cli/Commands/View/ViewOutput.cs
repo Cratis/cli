@@ -2,6 +2,7 @@
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
 using Cratis.Arc.Screenplay.Embedded.Hosting.Catalog;
+using Cratis.Cli.Commands.Screenplay;
 
 namespace Cratis.Cli.Commands.View;
 
@@ -61,6 +62,19 @@ public static class ViewOutput
     /// <param name="catalog">The documents being shown.</param>
     public static void WriteServing(string format, Uri address, ViewDocuments documents, EventModelCatalog catalog)
     {
+        if (string.Equals(format, OutputFormats.Quiet, StringComparison.Ordinal))
+        {
+            if (documents.Origin == ViewOrigin.Embedded)
+            {
+                var warnings = documents.Diagnostics
+                    .Where(diagnostic => !diagnostic.IsError && diagnostic.Code == ScreenplayDiagnosticCodes.UnsupportedGenerationOption)
+                    .Select(diagnostic => new ScreenplayDiagnostic(ScreenplayDiagnosticSeverity.Warning, diagnostic.Code, diagnostic.Message, diagnostic.Location));
+                ScreenplayDiagnosticsWriter.Write(format, warnings);
+            }
+
+            return;
+        }
+
         var count = catalog.Projects.Sum(_ => _.Documents.Count);
         var origin = documents.Origin == ViewOrigin.Embedded ? "embedded" : "generated from source";
 

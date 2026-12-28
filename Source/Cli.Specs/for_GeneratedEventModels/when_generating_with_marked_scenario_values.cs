@@ -10,24 +10,28 @@ namespace Cratis.Cli.for_GeneratedEventModels;
 public class when_generating_with_marked_scenario_values : Specification
 {
     [Theory]
-    [InlineData(null, null, true)]
-    [InlineData("keep", MarkedScenarioValues.Keep, true)]
-    [InlineData("leave-out", MarkedScenarioValues.LeaveOut, false)]
-    public void should_generate_documents_with_the_selected_policy(string? value, MarkedScenarioValues? expected, bool includesMarkedValue)
+    [InlineData(null, null, false, true)]
+    [InlineData("keep", MarkedScenarioValues.Keep, false, true)]
+    [InlineData("leave-out", MarkedScenarioValues.LeaveOut, false, false)]
+    [InlineData(null, null, true, false)]
+    [InlineData("keep", MarkedScenarioValues.Keep, true, true)]
+    [InlineData("leave-out", MarkedScenarioValues.LeaveOut, true, false)]
+    public void should_generate_documents_with_the_selected_policy(string? value, MarkedScenarioValues? expected, bool useUuid, bool includesMarkedValue)
     {
         var settings = new ViewSettings { MarkedScenarioValues = value };
         settings.Validate().Successful.ShouldBeTrue();
         settings.MarkedValues.ShouldEqual(expected);
 
         var output = new ProjectOutput(AnApplicationWithAMarkedScenario.Name, AnApplicationWithAMarkedScenario.Name, "net11.0", "Library.dll");
-        var (resources, _) = GeneratedEventModels.GenerateFrom(AnApplicationWithAMarkedScenario.Load(), output, settings.MarkedValues);
+        var (resources, _) = GeneratedEventModels.GenerateFrom(AnApplicationWithAMarkedScenario.Load(useUuid), output, settings.MarkedValues);
 
         var catalog = EventModelCatalog.For([resources!]);
         var project = catalog.Projects.Single();
         project.Documents.ShouldNotBeEmpty();
+        var markedValue = useUuid ? AnApplicationWithAMarkedScenario.MarkedUuid : AnApplicationWithAMarkedScenario.MarkedValue;
         var statesMarkedValue = project.Documents.Any(document =>
             catalog.TryGetSource(project.Id, document.Id, out var source) &&
-            source.Contains(AnApplicationWithAMarkedScenario.MarkedValue, StringComparison.Ordinal));
+            source.Contains(markedValue, StringComparison.OrdinalIgnoreCase));
         statesMarkedValue.ShouldEqual(includesMarkedValue);
     }
 
