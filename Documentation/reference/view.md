@@ -45,9 +45,10 @@ Generating reports the same diagnostics as [Screenplay generation](screenplay.md
 | `-f, --framework <FRAMEWORK>` | The target framework to read, for a project that targets several. Default: the first one the project lists. |
 | `--port <PORT>` | The local port to serve the viewer on. Default: `0`, which picks a free port. |
 | `--from-source` | Generate the documents from source even when the output assembly embeds some. |
+| `--marked-scenario-values leave-out\|keep` | Applies only when generating from source. `leave-out` omits the whole scenario if it states a marked value; `keep` includes marked values when the scenario can otherwise be stated faithfully. If the option is omitted, values marked `[PII]`, `[Encrypted]` or `[NotAudited]` can appear, but the default leaves out some marked values, such as certain marked UUIDs that `keep` can include. If the viewer serves documents embedded at build time, it warns that the option was not applied. Use `--from-source` to generate the documents with the option. |
 | `--no-browser` | Serve the viewer without opening a browser window. |
 
-Global options such as `-o/--output` are also accepted - see [Global Options](global-options.md). With a JSON output format, the command writes the viewer's address, where the documents came from and how many there are, then keeps serving.
+Global options such as `-o/--output` are also accepted - see [Global Options](global-options.md). With a JSON output format, the command writes the viewer's address, where the documents came from, how many there are, and any warning about serving embedded documents, then keeps serving.
 
 ## How it runs
 

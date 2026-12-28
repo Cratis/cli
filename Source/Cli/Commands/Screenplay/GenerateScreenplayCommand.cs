@@ -27,6 +27,7 @@ namespace Cratis.Cli.Commands.Screenplay;
 [LlmOption("--skip-segments", "int", "Number of leading namespace segments to skip when inferring features and slices.")]
 [LlmOption("--modules-from-namespace-roots", "bool", "Name the module of each feature after the outermost segment of its namespace, instead of placing every feature in one module. Combine with --skip-segments when every slice shares a root namespace.")]
 [LlmOption("--authoring-only-constructs", "bool", "With Arc, emit constructs not yet executable (operations, routes, reads). The document then has no executable model (PLAY0800); intended for extraction and review. Defaults to false.")]
+[LlmOption("--marked-scenario-values", "string", MarkedScenarioValuesOption.Description)]
 [LlmOutputAdvice("json-compact", "Without --file, the .play document goes to standard output verbatim. With --file and --report, standard output is the generation report instead of the summary (canonical JSON bytes in JSON formats). json-compact makes the diagnostics machine-readable on standard error.")]
 [LlmOption("--min-severity", "string", ScreenplayDiagnosticSettings.SeverityDescription)]
 public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings>
@@ -70,7 +71,7 @@ public class GenerateScreenplayCommand : AsyncCommand<GenerateScreenplaySettings
             return ExitCodes.NotFound;
         }
 
-        var options = settings.ToGenerationOptions() with { IncludeReport = settings.Report || settings.ReportFile is not null };
+        var options = settings.ToGenerateOptions();
         var generated = await _generation.Generate(
             target.Path!, options, message => ScreenplayGenerationStage.Write(format, message), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();

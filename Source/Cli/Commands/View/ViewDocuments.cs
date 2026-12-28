@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Arc.Screenplay;
 using Cratis.Arc.Screenplay.Embedded.Hosting.Catalog;
 
 namespace Cratis.Cli.Commands.View;
@@ -35,20 +36,36 @@ public sealed record ViewDocuments(
     /// Generating is the fallback for an application that does not embed them - or has not been built at all,
     /// since generating reads the source rather than the output.
     /// </remarks>
-    public static async Task<ViewDocuments> For(string projectFile, ProjectOutput output, bool fromSource, CancellationToken cancellationToken)
+    public static Task<ViewDocuments> For(string projectFile, ProjectOutput output, bool fromSource, CancellationToken cancellationToken) =>
+        For(projectFile, output, (fromSource, null), cancellationToken);
+
+    internal static async Task<ViewDocuments> For(
+        string projectFile,
+        ProjectOutput output,
+        (bool FromSource, MarkedScenarioValues? MarkedValues) options,
+        CancellationToken cancellationToken)
     {
-        if (!fromSource && output.IsBuilt)
+        if (!options.FromSource && output.IsBuilt)
         {
             var embedded = EmbeddedEventModels.From(output.TargetPath);
             if (embedded.Any)
             {
-                return new(ViewOrigin.Embedded, embedded.Resources, [], embedded);
+                var warnings = EmbeddedWarnings(options.MarkedValues);
+                return new(ViewOrigin.Embedded, embedded.Resources, warnings, embedded);
             }
 
             embedded.Dispose();
         }
 
-        var (resources, diagnostics) = await GeneratedEventModels.Generate(projectFile, output, cancellationToken);
+        var (resources, diagnostics) = await GeneratedEventModels.Generate(projectFile, output, options.MarkedValues, cancellationToken);
         return new(ViewOrigin.Generated, resources is null ? [] : [resources], diagnostics);
     }
+
+    static ViewDiagnostic[] EmbeddedWarnings(MarkedScenarioValues? markedValues) => markedValues.HasValue
+        ? [new(
+            false,
+            Screenplay.ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
+            "--marked-scenario-values was not applied because the documents were embedded at build time. Use --from-source to generate them with the option.",
+            null)]
+        : [];
 }

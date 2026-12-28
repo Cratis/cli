@@ -77,7 +77,7 @@ public static class ScreenplayDiagnosticCodes
     public const string UnsupportedFrameworkVersion = "CLI0013";
 
     /// <summary>
-    /// A provider does not support a requested generation option and therefore leaves it unapplied.
+    /// A requested generation option does not apply to the selected provider or document source.
     /// </summary>
     public const string UnsupportedGenerationOption = "CLI0014";
 

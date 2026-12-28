@@ -1,6 +1,9 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Arc.Screenplay;
+using Cratis.Cli.Commands.Screenplay;
+
 namespace Cratis.Cli.Commands.View;
 
 /// <summary>
@@ -54,9 +57,24 @@ public class ViewSettings : GlobalSettings
     [DefaultValue(false)]
     public bool NoBrowser { get; set; }
 
+    /// <summary>
+    /// Gets or sets how source generation handles scenarios that state marked values.
+    /// </summary>
+    [CommandOption("--marked-scenario-values <POLICY>")]
+    [Description(MarkedScenarioValuesOption.Description)]
+    public string? MarkedScenarioValues { get; set; }
+
+    internal MarkedScenarioValues? MarkedValues => MarkedScenarioValuesOption.Resolve(MarkedScenarioValues);
+
     /// <inheritdoc/>
-    public override ValidationResult Validate() =>
-        Port is < 0 or > 65535
-            ? ValidationResult.Error("--port must be between 0 and 65535")
-            : base.Validate();
+    public override ValidationResult Validate()
+    {
+        if (Port is < 0 or > 65535)
+        {
+            return ValidationResult.Error("--port must be between 0 and 65535");
+        }
+
+        var markedValuesValidation = MarkedScenarioValuesOption.Validate(MarkedScenarioValues);
+        return markedValuesValidation.Successful ? base.Validate() : markedValuesValidation;
+    }
 }
