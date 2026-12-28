@@ -62,7 +62,10 @@ public sealed record ViewDocuments(
     }
 
     static ViewDiagnostic[] EmbeddedWarnings(MarkedScenarioValues? markedValues) => markedValues.HasValue
-        ? [new(false, Screenplay.ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
-            "--marked-scenario-values was not applied because the documents were embedded at build time. Use --from-source to generate them with the option.", null)]
+        ? [new(
+            false,
+            Screenplay.ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
+            "--marked-scenario-values was not applied because the documents were embedded at build time. Use --from-source to generate them with the option.",
+            null)]
         : [];
 }
