@@ -6,6 +6,4 @@ namespace Cratis.Cli;
 /// <summary>
 /// Marks settings for commands that interpret remaining arguments themselves.
 /// </summary>
-internal interface IHandlesRemainingArguments
-{
-}
+internal interface IHandlesRemainingArguments;

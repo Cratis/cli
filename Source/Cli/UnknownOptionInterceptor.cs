@@ -28,9 +28,13 @@ internal sealed class UnknownOptionInterceptor(ICommandInterceptor next) : IComm
         next.InterceptResult(context, settings, ref result);
 
     static string? FirstRemainingOption(IRemainingArguments remaining) =>
-        remaining.Parsed.FirstOrDefault()?.Key ?? remaining.Raw.FirstOrDefault();
+        remaining.Parsed.FirstOrDefault()?.Key ?? (remaining.Raw.Count > 0 ? remaining.Raw[0] : null);
 
-    // Spectre's branch defaults do not expose WithData and have no positional arguments.
+    /// <summary>
+    /// Gets the command path. Spectre's branch defaults do not expose WithData and have no positional arguments.
+    /// </summary>
+    /// <param name="context">The context of the selected command.</param>
+    /// <returns>The path of the selected command.</returns>
     static string CommandPath(CommandContext context) =>
         context.Data as string ?? string.Join(' ', context.Arguments.TakeWhile(argument => !argument.StartsWith('-')));
 
