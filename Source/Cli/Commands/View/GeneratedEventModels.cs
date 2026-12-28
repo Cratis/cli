@@ -1,6 +1,7 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Arc.Screenplay;
 using Cratis.Arc.Screenplay.Embedded.Generation;
 using Cratis.Arc.Screenplay.Embedded.Hosting.Catalog;
 using Cratis.Cli.Commands.Screenplay;
@@ -24,12 +25,26 @@ public static class GeneratedEventModels
     /// <param name="output">What the project builds.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The resources holding the generated documents, and everything generating them reported.</returns>
-    public static async Task<(IEventModelResources? Resources, IReadOnlyList<ViewDiagnostic> Diagnostics)> Generate(
+    public static Task<(IEventModelResources? Resources, IReadOnlyList<ViewDiagnostic> Diagnostics)> Generate(
         string projectFile,
         ProjectOutput output,
+        CancellationToken cancellationToken) => Generate(projectFile, output, null, cancellationToken);
+
+    internal static async Task<(IEventModelResources? Resources, IReadOnlyList<ViewDiagnostic> Diagnostics)> Generate(
+        string projectFile,
+        ProjectOutput output,
+        MarkedScenarioValues? markedValues,
         CancellationToken cancellationToken)
     {
         var loaded = await ScreenplayCompilationLoader.Load(projectFile, string.IsNullOrWhiteSpace(output.TargetFramework) ? null : output.TargetFramework, cancellationToken);
+        return GenerateFrom(loaded, output, markedValues);
+    }
+
+    internal static (IEventModelResources? Resources, IReadOnlyList<ViewDiagnostic> Diagnostics) GenerateFrom(
+        LoadedCompilation loaded,
+        ProjectOutput output,
+        MarkedScenarioValues? markedValues)
+    {
         var diagnostics = loaded.Diagnostics.Select(ViewDiagnostic.From).ToList();
         if (loaded.Compilations.Count == 0)
         {
@@ -38,7 +53,10 @@ public static class GeneratedEventModels
 
         var generation = new EmbeddedDocumentGenerator().Generate(
             loaded.Compilations,
-            new EmbeddedDocumentOptions(output.AssemblyName, output.RootNamespace));
+            new EmbeddedDocumentOptions(output.AssemblyName, output.RootNamespace)
+            {
+                MarkedScenarioValues = markedValues
+            });
         diagnostics.AddRange(generation.Diagnostics.Select(ViewDiagnostic.From));
 
         return generation.Documents.Count == 0

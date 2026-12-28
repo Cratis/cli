@@ -1,6 +1,8 @@
 // Copyright (c) Cratis. All rights reserved.
 // Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
+using Cratis.Arc.Screenplay;
+
 namespace Cratis.Cli.Commands.Screenplay;
 
 /// <summary>
@@ -33,6 +35,11 @@ public record ScreenplayGenerationOptions(
     /// Gets a value indicating whether Arc generation includes constructs not yet executable; defaults to <see langword="false"/>.
     /// </summary>
     public bool AuthoringOnlyConstructs { get; init; }
+
+    /// <summary>
+    /// Gets the choice for scenarios that state marked values, or null to leave it up to the generator.
+    /// </summary>
+    public MarkedScenarioValues? MarkedScenarioValues { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether to request a generation report alongside the Screenplay source.

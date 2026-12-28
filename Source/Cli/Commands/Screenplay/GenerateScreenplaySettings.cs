@@ -39,6 +39,13 @@ public class GenerateScreenplaySettings : ScreenplaySourceSettings
     [Description("Write the canonical JSON generation report to a file. Supported by Marten and Critter Stack.")]
     public string? ReportFile { get; set; }
 
+    /// <summary>
+    /// Gets or sets how generation handles scenarios that state marked values.
+    /// </summary>
+    [CommandOption("--marked-scenario-values <POLICY>")]
+    [Description(MarkedScenarioValuesOption.Description)]
+    public string? MarkedScenarioValues { get; set; }
+
     /// <inheritdoc/>
     public override ValidationResult Validate()
     {
@@ -48,9 +55,21 @@ public class GenerateScreenplaySettings : ScreenplaySourceSettings
             return validation;
         }
 
+        var markedValuesValidation = MarkedScenarioValuesOption.Validate(MarkedScenarioValues);
+        if (!markedValuesValidation.Successful)
+        {
+            return markedValuesValidation;
+        }
+
         var reportValidation = Report ? ValidateStandardOutputReport() : null;
         return reportValidation ?? ValidateReportFile(validation);
     }
+
+    internal ScreenplayGenerationOptions ToGenerateOptions() => ToGenerationOptions() with
+    {
+        IncludeReport = Report || ReportFile is not null,
+        MarkedScenarioValues = MarkedScenarioValuesOption.Resolve(MarkedScenarioValues)
+    };
 
     ValidationResult? ValidateStandardOutputReport()
     {

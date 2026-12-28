@@ -65,25 +65,7 @@ public sealed class CritterStackScreenplayGeneration : IScreenplayGeneration
         }
 
         var projects = ScreenplayProjectCompilations.From(loaded, targetPath);
-        var optionDiagnostics = new List<ScreenplayDiagnostic>();
-        if (options.ModulesFromNamespaceRoots)
-        {
-            optionDiagnostics.Add(new(
-                ScreenplayDiagnosticSeverity.Warning,
-                ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
-                "The Marten and Critter Stack providers do not support --modules-from-namespace-roots; the option was not applied",
-                ScreenplayDiagnosticLocations.Target(targetPath)));
-        }
-
-        if (options.AuthoringOnlyConstructs)
-        {
-            optionDiagnostics.Add(new(
-                ScreenplayDiagnosticSeverity.Warning,
-                ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
-                "The Marten and Critter Stack providers do not support --authoring-only-constructs; the option was not applied",
-                ScreenplayDiagnosticLocations.Target(targetPath)));
-        }
-
+        var optionDiagnostics = UnsupportedOptions(options, targetPath);
         var generator = new CritterStackScreenplayGenerator();
         var generatorOptions = new CritterStackScreenplayOptions
         {
@@ -119,6 +101,39 @@ public sealed class CritterStackScreenplayGeneration : IScreenplayGeneration
         Subject = diagnostic.Subject?.Value,
         Outcome = diagnostic.Outcome?.ToString()
     };
+
+    static List<ScreenplayDiagnostic> UnsupportedOptions(ScreenplayGenerationOptions options, string targetPath)
+    {
+        var optionDiagnostics = new List<ScreenplayDiagnostic>();
+        if (options.ModulesFromNamespaceRoots)
+        {
+            optionDiagnostics.Add(new(
+                ScreenplayDiagnosticSeverity.Warning,
+                ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
+                "The Marten and Critter Stack providers do not support --modules-from-namespace-roots; the option was not applied",
+                ScreenplayDiagnosticLocations.Target(targetPath)));
+        }
+
+        if (options.AuthoringOnlyConstructs)
+        {
+            optionDiagnostics.Add(new(
+                ScreenplayDiagnosticSeverity.Warning,
+                ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
+                "The Marten and Critter Stack providers do not support --authoring-only-constructs; the option was not applied",
+                ScreenplayDiagnosticLocations.Target(targetPath)));
+        }
+
+        if (options.MarkedScenarioValues.HasValue)
+        {
+            optionDiagnostics.Add(new(
+                ScreenplayDiagnosticSeverity.Warning,
+                ScreenplayDiagnosticCodes.UnsupportedGenerationOption,
+                "The Marten and Critter Stack providers do not support --marked-scenario-values; the option was not applied",
+                ScreenplayDiagnosticLocations.Target(targetPath)));
+        }
+
+        return optionDiagnostics;
+    }
 
     static IReadOnlyList<ScreenplayDiagnostic> SourceErrors(LoadedCompilation loaded) =>
     [

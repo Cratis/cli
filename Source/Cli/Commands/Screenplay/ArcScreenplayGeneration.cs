@@ -65,7 +65,8 @@ public sealed class ArcScreenplayGeneration : IScreenplayGeneration
                 Module = options.Module,
                 SegmentsToSkip = options.SegmentsToSkip,
                 ModulesFromNamespaceRoots = options.ModulesFromNamespaceRoots,
-                AuthoringOnlyConstructs = options.AuthoringOnlyConstructs
+                AuthoringOnlyConstructs = options.AuthoringOnlyConstructs,
+                MarkedScenarioValues = options.MarkedScenarioValues
             });
 
         return new GeneratedScreenplay(

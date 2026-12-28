@@ -3,6 +3,7 @@
 
 using Cratis.Arc.Screenplay.Embedded.Hosting;
 using Cratis.Arc.Screenplay.Embedded.Hosting.Catalog;
+using Cratis.Cli.Commands.Screenplay;
 
 namespace Cratis.Cli.Commands.View;
 
@@ -19,6 +20,7 @@ namespace Cratis.Cli.Commands.View;
 [LlmOption("--framework", "string", "Target framework to read for a multi-targeted project (default: the first listed).")]
 [LlmOption("--port", "int", "Local port to serve the viewer on (default: 0, a free port).")]
 [LlmOption("--from-source", "bool", "Generate the documents from source even when the output assembly embeds some.")]
+[LlmOption("--marked-scenario-values", "string", MarkedScenarioValuesOption.Description)]
 [LlmOption("--no-browser", "bool", "Do not open a browser window.")]
 public class ViewCommand : AsyncCommand<ViewSettings>
 {
@@ -81,14 +83,15 @@ public class ViewCommand : AsyncCommand<ViewSettings>
 
     static Task<ViewDocuments> Find(string format, string projectFile, ProjectOutput output, ViewSettings settings, CancellationToken cancellationToken)
     {
+        var options = (settings.FromSource, settings.MarkedValues);
         if (!string.Equals(format, OutputFormats.Table, StringComparison.Ordinal))
         {
-            return ViewDocuments.For(projectFile, output, settings.FromSource, cancellationToken);
+            return ViewDocuments.For(projectFile, output, options, cancellationToken);
         }
 
         return AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
             .SpinnerStyle(new Style(OutputFormatter.Accent))
-            .StartAsync("Reading the event model...", _ => ViewDocuments.For(projectFile, output, settings.FromSource, cancellationToken));
+            .StartAsync("Reading the event model...", _ => ViewDocuments.For(projectFile, output, options, cancellationToken));
     }
 }
