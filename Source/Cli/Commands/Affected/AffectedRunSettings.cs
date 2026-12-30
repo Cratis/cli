@@ -62,6 +62,14 @@ public sealed class AffectedRunSettings : AffectedSelectSettings
     [Description("Run with the test runner's original output and without the spec hang watchdog.")]
     public bool NoSpecHangWatchdog { get; set; }
 
+    [CommandOption("--no-build")]
+    [Description("Run the output an earlier step built with the same configuration, framework and build arguments, compiling and restoring nothing. A selected project without its output fails. Not for merge mode.")]
+    public bool NoBuild { get; set; }
+
+    [CommandOption("--shard <INDEX/COUNT>")]
+    [Description("Run one part of the selection, for example 2/4. Every test class belongs to exactly one shard, so COUNT runs with indexes 1 to COUNT together run the selection once. Not for merge mode.")]
+    public string? Shard { get; set; }
+
     /// <inheritdoc/>
     public override ValidationResult Validate()
     {
@@ -73,6 +81,24 @@ public sealed class AffectedRunSettings : AffectedSelectSettings
         if (SpecHangTimeoutSeconds <= SpecHangWarnSeconds)
         {
             return ValidationResult.Error("--spec-hang-timeout-seconds must be greater than --spec-hang-warn-seconds.");
+        }
+
+        if (Shard is not null)
+        {
+            try
+            {
+                global::Cratis.Affected.Shard.Parse(Shard);
+            }
+            catch (ArgumentException exception)
+            {
+                return ValidationResult.Error(exception.Message);
+            }
+        }
+
+        // A merge run builds each project under the coverage collector and writes one map per project from all of its tests.
+        if ((NoBuild || Shard is not null) && string.Equals(Mode, "merge", StringComparison.OrdinalIgnoreCase) && !RunAll)
+        {
+            return ValidationResult.Error("--no-build and --shard cannot be used with --mode merge.");
         }
 
         return base.Validate();

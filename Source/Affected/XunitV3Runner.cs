@@ -21,6 +21,16 @@ public partial class XunitV3Runner(string repositoryRoot, string configuration =
     /// </summary>
     public SpecHangLimits? HangLimits { get; init; }
 
+    /// <summary>
+    /// Gets a value indicating whether the test projects are already built: nothing is compiled or restored, and a project
+    /// without its output fails instead of being built.
+    /// </summary>
+    /// <remarks>
+    /// For a run that an earlier step built, typically on another machine: the output folders are all it needs, so the
+    /// machine that runs the tests needs no package cache and no memory for a compiler.
+    /// </remarks>
+    public bool Prebuilt { get; init; }
+
     [GeneratedRegex(@"^[\p{L}_][\w.+`<>,]*$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TypeNamePattern { get; }
 
@@ -30,6 +40,11 @@ public partial class XunitV3Runner(string repositoryRoot, string configuration =
     /// <inheritdoc/>
     public async Task<TestAssembly> BuildAsync(string project, CancellationToken cancellationToken)
     {
+        if (Prebuilt)
+        {
+            return await LocateAsync(project, cancellationToken);
+        }
+
         foreach (var companion in companionsOf?.Invoke(project) ?? [])
         {
             var companionBuild = await BuildWithAsync(companion, framework, cancellationToken);
@@ -152,6 +167,48 @@ public partial class XunitV3Runner(string repositoryRoot, string configuration =
             ? lines.Select(line => TestMethodPattern.Match(line)).Where(match => match.Success).Select(match => match.Groups["name"].Value)
             : lines.Where(line => TypeNamePattern.IsMatch(line) && !line.StartsWith("xUnit", StringComparison.Ordinal));
         return [.. units.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    }
+
+    async Task<TestAssembly> LocateAsync(string project, CancellationToken cancellationToken)
+    {
+        var (path, evaluated) = await TargetPathOfAsync(project, framework, cancellationToken);
+        if (framework is not null && (path is null || !File.Exists(path)))
+        {
+            // The project does not target the requested framework. A project with one framework was built for it.
+            var own = await SingleFrameworkOfAsync(project, cancellationToken);
+            if (own is not null && own != framework)
+            {
+                var (ownPath, ownEvaluated) = await TargetPathOfAsync(project, own, cancellationToken);
+                (path, evaluated) = (ownPath ?? path, ownPath is null ? evaluated : ownEvaluated);
+            }
+        }
+
+        if (path is null)
+        {
+            throw new AffectedException(evaluated.ExitCode == 0
+                ? $"{project} reported no target path. A project that targets several frameworks needs one of them chosen with --framework."
+                : $"Reading the output path of {project} failed:\n{evaluated.Output}\n{evaluated.Error}");
+        }
+
+        return File.Exists(path)
+            ? new TestAssembly(project, path)
+            : throw new AffectedException($"{project} is not built: {path} does not exist. --no-build runs what an earlier step built with the same configuration, framework and build arguments.");
+    }
+
+    async Task<(string? Path, ProcessResult Evaluated)> TargetPathOfAsync(string project, string? targetFramework, CancellationToken cancellationToken)
+    {
+        // Evaluation only: no restore and no target runs, so it needs neither the packages nor the intermediate files.
+        var arguments = new List<string> { "msbuild", project, $"-p:Configuration={configuration}", "-nologo" };
+        if (targetFramework is not null)
+        {
+            arguments.Add($"-p:TargetFramework={targetFramework}");
+        }
+
+        arguments.AddRange(buildArguments ?? []);
+        arguments.Add("-getProperty:TargetPath");
+        var result = await Task.Run(() => ProcessRunner.Run("dotnet", arguments, repositoryRoot), cancellationToken);
+        var path = result.ExitCode == 0 ? result.Output.Trim() : string.Empty;
+        return (path.Length == 0 ? null : ParseTargetPath(path), result);
     }
 
     async Task<string?> SingleFrameworkOfAsync(string project, CancellationToken cancellationToken)

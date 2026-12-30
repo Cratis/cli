@@ -26,6 +26,8 @@ namespace Cratis.Cli.Commands.Affected;
 [LlmOption("--spec-hang-warn-seconds", "int", "Seconds without progress in a spec class before warning (default 120)")]
 [LlmOption("--spec-hang-timeout-seconds", "int", "Seconds without progress in a spec class before stopping the process (default 300)")]
 [LlmOption("--no-spec-hang-watchdog", "bool", "Run without the spec hang watchdog")]
+[LlmOption("--no-build", "bool", "Run the output an earlier step built, compiling nothing")]
+[LlmOption("--shard", "string", "Run one part of the selection, as index/count (for example 2/4)")]
 public sealed class AffectedRunCommand : AsyncCommand<AffectedRunSettings>
 {
     /// <inheritdoc/>
@@ -41,6 +43,7 @@ public sealed class AffectedRunCommand : AsyncCommand<AffectedRunSettings>
             var affectedConfiguration = AffectedConfiguration.Load(git.Root);
             var runner = new XunitV3Runner(git.Root, settings.Configuration, settings.Framework, affectedConfiguration.BuildArguments, affectedConfiguration.ImplicitReferencesOf)
             {
+                Prebuilt = settings.NoBuild,
                 HangLimits = settings.NoSpecHangWatchdog
                     ? null
                     : new SpecHangLimits(TimeSpan.FromSeconds(settings.SpecHangWarnSeconds), TimeSpan.FromSeconds(settings.SpecHangTimeoutSeconds))
@@ -51,7 +54,7 @@ public sealed class AffectedRunCommand : AsyncCommand<AffectedRunSettings>
 
             var exitCode = options.Mode == PlanMode.Merge && !options.ForceAll
                 ? await UpdateMapsAsync(git, runner, settings, format, interrupt.Token)
-                : await new AffectedRunner(runner).RunAsync(report, settings.ResultsDirectory, interrupt.Token);
+                : await new AffectedRunner(runner, settings.Shard is null ? null : Shard.Parse(settings.Shard), affectedConfiguration.MaxFilterLength).RunAsync(report, settings.ResultsDirectory, interrupt.Token);
             interrupt.Token.ThrowIfCancellationRequested();
             return exitCode;
         }
