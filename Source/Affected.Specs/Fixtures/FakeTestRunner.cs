@@ -15,6 +15,13 @@ public class FakeTestRunner(IReadOnlyList<string> units, bool matchWrongly = fal
 
     public List<string> RunProjects { get; } = [];
 
+    /// <summary>Gets the arguments of every run, in order.</summary>
+    public List<IReadOnlyList<string>> RunArguments { get; } = [];
+
+    /// <summary>Gets the units the filters of every run select; a run without a filter selects them all.</summary>
+    public IEnumerable<string> UnitsRun => RunArguments.SelectMany(arguments =>
+        arguments.Count == 0 ? units : units.Where(unit => arguments.Where((_, index) => index % 2 == 1).Any(query => Matches(query, unit))));
+
     /// <summary>Gets how the watched runs end, in order; none means that specs cannot be watched.</summary>
     public Queue<WatchedRunResult> WatchedResults { get; init; } = [];
 
@@ -55,6 +62,7 @@ public class FakeTestRunner(IReadOnlyList<string> units, bool matchWrongly = fal
     public Task<int> RunAsync(TestAssembly assembly, IReadOnlyList<string> arguments, string? resultsFile, CancellationToken cancellationToken)
     {
         RunProjects.Add(assembly.Project);
+        RunArguments.Add(arguments);
         return Task.FromResult(0);
     }
 

@@ -149,6 +149,38 @@ prefix. Long selections are split into batches of at most `maxFilterLength` char
 Before anything runs, the command asks the runner which tests the generated filter matches and compares that
 with the computed selection. A difference runs the whole project and says why.
 
+## Build once, run in several jobs
+
+A large repository spends most of a pull request run on two things that do not need the same machine: compiling,
+which needs memory and the package cache, and running tests, which needs neither. `cratis affected run` can do the
+second on its own.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--no-build` | Off | Runs the output an earlier step built. Nothing is compiled or restored; a selected project whose output is missing fails the run. |
+| `--shard <INDEX/COUNT>` | All of it | Runs one part of the selection. `COUNT` runs with indexes `1` to `COUNT` together run the selection exactly once. |
+
+With `--no-build` the command only evaluates each selected project to find its output, so the output folders, the
+repository and a .NET SDK are all it needs. Build with the same `--configuration`, `--framework` and
+`buildArguments`, or the evaluated path is not the one that was built.
+
+A shard owns a test class by a hash of the class name. Every shard reaches the same split from the same build
+without sharing anything, and the classes of a slow project spread over all shards, so no weights are needed to
+balance them. A project whose tests are already selected by filters is small: it runs whole in the one shard that
+owns it.
+
+Before a shard runs its part of a project, it asks the runner which classes its filter matches and compares that
+with the classes it owns. On a difference the project is not split: it runs whole in the one shard that owns it,
+and every shard says so in a warning.
+
+```shell
+# one job builds the selected projects and publishes their output folders
+# each of four jobs then runs its part
+cratis affected run --from origin/main --level project --no-build --shard 2/4
+```
+
+Neither option applies to `--mode merge`, which builds each project under the coverage collector.
+
 ## When specs stop making progress
 
 `cratis affected run` warns once when an open xUnit spec class makes no progress for two minutes.
